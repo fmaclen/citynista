@@ -1,3 +1,4 @@
+import { hostsOf, type Anchors } from './anchors';
 import type { CrosswalkData, JoinData, JunctionData, NodeData } from './types';
 
 export class Node {
@@ -10,8 +11,28 @@ export class Node {
 	junction = $state<JunctionData | undefined>(undefined);
 	// `crosswalk` is set on a crosswalk point (core/crosswalks.ts); `joined`
 	// on a footpath end joined to a crosswalk's end or to a car road's side.
-	crosswalk = $state<CrosswalkData | undefined>(undefined);
-	joined = $state<JoinData | undefined>(undefined);
+	// Each is replaced whole, never changed in place, so the graph's index
+	// (`anchors`, core/anchors.ts) follows it.
+	#crosswalk = $state<CrosswalkData | undefined>(undefined);
+	#joined = $state<JoinData | undefined>(undefined);
+	anchors?: Anchors;
+
+	get crosswalk() {
+		return this.#crosswalk;
+	}
+	set crosswalk(crosswalk) {
+		const before = hostsOf(this);
+		this.#crosswalk = crosswalk;
+		this.anchors?.track(this, before, hostsOf(this));
+	}
+	get joined() {
+		return this.#joined;
+	}
+	set joined(joined) {
+		const before = hostsOf(this);
+		this.#joined = joined;
+		this.anchors?.track(this, before, hostsOf(this));
+	}
 
 	constructor(id: string, x: number, y: number) {
 		this.id = id;

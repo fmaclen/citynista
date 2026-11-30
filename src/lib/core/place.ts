@@ -727,19 +727,13 @@ export class PlaceBuilder {
 		// out where a new crosswalk would be drawn.
 		const shown = new Map<string, ShownCrosswalk>();
 		const drawnAt = new Map<string, { at: number; depth: number }>();
-		const depths = new Map<string, number>();
-		for (const node of graph.nodes.values()) {
-			const j = node.joined;
-			if (!j || !('crosswalk' in j)) continue;
-			const depth = depths.get(j.crosswalk) ?? CROSSING_DEPTH;
-			depths.set(j.crosswalk, Math.max(depth, widestAt(graph, node)));
-		}
 		for (const node of graph.nodes.values()) {
 			const c = node.crosswalk;
 			const curve = c && curves.get(c.road);
 			const span = c && spans.get(c.road);
 			const shape = c && this.shapes.get(c.road);
-			const depth = depths.get(node.id) ?? CROSSING_DEPTH;
+			const ends = c ? graph.anchors.on(node.id) : [];
+			const depth = Math.max(CROSSING_DEPTH, ...ends.map((end) => widestAt(graph, end)));
 			const room = crossingRoom(depth);
 			if (!c || !curve || !span || !shape || span.length < 2 * room) continue;
 			const at = crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span, room);
