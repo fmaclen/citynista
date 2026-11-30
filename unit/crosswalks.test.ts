@@ -20,6 +20,8 @@ import { Drawing } from '../src/lib/road-model/drawing';
 import { CROSSING_DEPTH } from '../src/lib/road-model/approach';
 import { MIN_PIECE } from '../src/lib/road-model/paint';
 import { footJoinAt } from '../src/lib/modes/picking';
+import { layPaste } from '../src/lib/modes/place';
+import { hostsOf } from '../src/lib/core/anchors';
 import type { Pt } from '../src/lib/road-model/model';
 
 // Crosswalk points (core/crosswalks.ts): a node on a car road that cuts
@@ -192,6 +194,21 @@ const drawn = (g: Graph) => {
 const gap = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
 const points = (g: Graph) => [...g.nodes.values()].filter((n) => n.crosswalk);
 const joinedEnds = (g: Graph) => [...g.nodes.values()].filter((n) => n.joined);
+// The graph's index of what is attached where (core/anchors.ts) names just
+// what its nodes name.
+function expectIndexed(g: Graph) {
+	const scan = new Map<string, string[]>();
+	for (const n of g.nodes.values())
+		for (const id of hostsOf(n)) scan.set(id, [...(scan.get(id) ?? []), n.id].sort());
+	const index = g.anchors.hosts().map((id): [string, string[]] => [
+		id,
+		g.anchors
+			.on(id)
+			.map((n) => n.id)
+			.sort()
+	]);
+	expect(new Map(index)).toEqual(scan);
+}
 
 test('a crosswalk is where its stripes are drawn: its ring, its joined ends and their joints', () => {
 	const split = new Graph();
@@ -266,6 +283,7 @@ test('splitting or joining roads keeps each crosswalk nearest where it stood, it
 	drawn(bend);
 	const nearest = closestOnRoad(bend, merged, stood.x, stood.y).distance;
 	expect(gap(crosswalkAt(bend, cw)!.point, stood)).toBeCloseTo(nearest, 1);
+	for (const graph of [near, g, bend]) expectIndexed(graph);
 });
 
 // How far p lies from the nearest of the lines.
@@ -409,6 +427,7 @@ test('a change of kind takes the crosswalks with it', () => {
 	g.keepKinds([street]);
 	expect(points(g)).toEqual([]);
 	expect(joinedEnds(g)).toEqual([]);
+	expectIndexed(g);
 	for (const p of lay) expect([...g.nodes.values()].some((n) => gap(n, p) < 1e-9)).toBe(true);
 	// A joined path made a street keeps no join: it stays put as the street moves.
 	const h = new Graph();
@@ -418,8 +437,15 @@ test('a change of kind takes the crosswalks with it', () => {
 	h.keepKinds([path]);
 	const end = h.nodes.get(path.endNodeId)!;
 	expect(end.joined).toBeUndefined();
+	expectIndexed(h);
 	Object.assign(road, { offsetStart: 5, offsetEnd: 5 });
 	expect(roadAt(h, path, 1)!.point).toMatchObject({ x: end.x, y: end.y });
+	// A street started from a lone path end joined to a sidewalk frees it.
+	const lone = h.createNode(20, 4.5);
+	lone.joined = { road: road.id, t: 0.7, side: 'right' };
+	h.createSegment(lone.id, h.createNode(20, 40).id, createLanesFrom('street'));
+	expect(lone.joined).toBeUndefined();
+	expectIndexed(h);
 });
 
 test('a build stores a crosswalk and its joined ends where they are drawn', () => {
@@ -457,4 +483,44 @@ test('a wide path drawn near a road’s end beside a crosswalk joins it rather t
 		{ crosswalk: cw.id, side: 'left' },
 		{ crosswalk: cw.id, side: 'right' }
 	]);
+});
+
+test('a hand-edited city loses its references to streets that are gone or are footpaths', () => {
+	const data = street();
+	data.nodes.push(
+		{ id: 'gone', x: 0, y: 40, crosswalk: { road: 'nowhere', t: 0.5 } },
+		{ id: 'on-path', x: 0, y: -20, crosswalk: { road: 'north', t: 0.5 } },
+		{ id: 'e1', x: 30, y: 4.5, joined: { road: 'nowhere', t: 0.8, side: 'right' } },
+		{ id: 'e2', x: 30, y: 40, joined: { road: 'south', t: 0.5, side: 'left' } },
+		{ id: 'e3', x: 40, y: 40, joined: { crosswalk: 'n', side: 'left' } }
+	);
+	const g = new Graph();
+	g.fromJSON(data);
+	expect(points(g).map((n) => n.id)).toEqual(['cw']);
+	expect(joinedEnds(g).map((n) => n.id)).toEqual(['pn', 'ps']);
+	expectIndexed(g);
+});
+
+test('a copied path end pasted onto a loose path node joins that node to the copied crosswalk', () => {
+	const g = new Graph();
+	const data = street();
+	g.fromJSON(data);
+	const loose = make(g, 100, -5.5, 100, -30, 'path');
+	const copied = (ids: string[], list: { id: string }[]) => list.filter((x) => ids.includes(x.id));
+	const { nodeIds } = layPaste(
+		g,
+		{
+			kind: 'segments',
+			nodes: copied(['a', 'b', 'cw', 'pn', 'n'], data.nodes) as GraphData['nodes'],
+			segments: copied(['street', 'north'], data.segments) as GraphData['segments']
+		},
+		{
+			translation: { dx: 100, dy: 0 },
+			snap: { clipboardNodeId: 'pn', existingNodeId: loose.startNodeId }
+		}
+	);
+	const cw = g.nodes.get(nodeIds.get('cw')!)!;
+	expect(cw.crosswalk?.road).not.toBe('street');
+	expect(g.nodes.get(loose.startNodeId)!.joined).toEqual({ crosswalk: cw.id, side: 'left' });
+	expectIndexed(g);
 });

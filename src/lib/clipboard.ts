@@ -45,9 +45,9 @@ export function copySegments(editor: Editor): SegmentClipboard | null {
 		for (const node of ends) if (node && !nodes.has(node.id)) nodes.set(node.id, node.toJSON());
 		segments.push(segment.toJSON());
 	}
-	for (const node of graph.nodes.values())
-		if (node.crosswalk && segments.some((s) => s.id === node.crosswalk?.road))
-			nodes.set(node.id, node.toJSON());
+	for (const segment of segments)
+		for (const node of graph.anchors.on(segment.id))
+			if (node.crosswalk) nodes.set(node.id, node.toJSON());
 	return segments.length ? { kind: 'segments', nodes: [...nodes.values()], segments } : null;
 }
 

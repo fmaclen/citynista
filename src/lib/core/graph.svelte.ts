@@ -1,4 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
+import { Anchors, drop } from './anchors';
 import { Node } from './node.svelte';
 import { Segment } from './segment.svelte';
 import type { ShownCrosswalk } from './road-line';
@@ -15,6 +16,8 @@ export class Graph {
 	// Where each road the last build drew starts along its segment, and how
 	// long it is (core/place.ts); never saved.
 	spans?: ReadonlyMap<string, { d0: number; length: number; total: number }>;
+	// What each street and crosswalk point has attached (core/anchors.ts).
+	anchors = new Anchors();
 
 	private nodeIdCounter = 0;
 	private segmentIdCounter = 0;
@@ -22,13 +25,15 @@ export class Graph {
 	createNode(x: number, y: number) {
 		const id = `node-${this.nodeIdCounter++}`;
 		const node = new Node(id, x, y);
+		this.anchors.adopt(node);
 		this.nodes.set(id, node);
 		return node;
 	}
 
 	// At a node holding the other kind of road the new segment takes a node
 	// of its own at the same place (core/separate.ts): read its ends off the
-	// segment returned.
+	// segment returned. A car road started from a lone joined path end frees
+	// it (keepKinds below).
 	createSegment(startNodeId: string, endNodeId: string, lanes: Lane[]) {
 		const id = `segment-${this.segmentIdCounter++}`;
 		const segment = new Segment(id, startNodeId, endNodeId, lanes);
@@ -38,35 +43,27 @@ export class Graph {
 		const endNode = this.nodes.get(endNodeId);
 		startNode?.addSegment(id);
 		endNode?.addSegment(id);
-		keepKinds(this, [segment]);
+		this.keepKinds([segment]);
 
 		return segment;
 	}
 
 	// After segments' lanes change: any that changed kind leave the nodes
 	// where the other kind remains, and the crosswalks go with the kind. A
-	// road no longer carrying cars loses its crosswalk points and the ends
-	// joined to its sides (freed where they lie, as are those joined to the
-	// crosswalks), and a footpath end now holding a car road is joined no
-	// more, left where it lies.
+	// road no longer carrying cars loses what is attached to it (drop), and
+	// a footpath end now holding a car road is joined no more, left where it
+	// lies.
 	keepKinds(changed: Iterable<Segment>) {
 		const list = [...changed];
-		for (const node of [...this.nodes.values()]) {
-			const road = node.crosswalk && this.segments.get(node.crosswalk.road);
-			if (road && list.includes(road) && !carries(road.lanes)) this.deleteNode(node.id);
-		}
+		for (const road of list) if (!carries(road.lanes)) drop(this, road.id);
 		keepKinds(this, list);
-		for (const node of this.nodes.values()) {
-			const j = node.joined;
-			if (j && 'road' in j && !this.carries(j.road)) node.joined = undefined;
-			if (node.joined && node.connectedSegments.some((id) => this.carries(id)))
-				node.joined = undefined;
+		for (const road of list) {
+			if (!carries(road.lanes)) continue;
+			for (const id of [road.startNodeId, road.endNodeId]) {
+				const node = this.nodes.get(id);
+				if (node?.joined) node.joined = undefined;
+			}
 		}
-	}
-
-	private carries(segmentId: string) {
-		const segment = this.segments.get(segmentId);
-		return !!segment && carries(segment.lanes);
 	}
 
 	reattach(segmentId: string, from: string, to: string) {
@@ -78,19 +75,11 @@ export class Graph {
 		this.nodes.get(to)?.addSegment(segmentId);
 	}
 
-	// A crosswalk point or a road going leaves the footpath ends joined to it
-	// where they lie, free.
-	private free(id: string) {
-		for (const node of this.nodes.values()) {
-			const j = node.joined;
-			if (j && ('crosswalk' in j ? j.crosswalk : j.road) === id) node.joined = undefined;
-		}
-	}
-
 	deleteNode(nodeId: string) {
 		const node = this.nodes.get(nodeId);
 		if (!node) return;
-		if (node.crosswalk) this.free(nodeId);
+		drop(this, nodeId);
+		this.anchors.release(node);
 
 		const segmentsToDelete = [...node.connectedSegments];
 		for (const segmentId of segmentsToDelete) {
@@ -100,13 +89,10 @@ export class Graph {
 		this.nodes.delete(nodeId);
 	}
 
-	// The crosswalk points on a road go with it.
 	deleteSegment(segmentId: string) {
 		const segment = this.segments.get(segmentId);
 		if (!segment) return;
-		this.free(segmentId);
-		for (const node of [...this.nodes.values()])
-			if (node.crosswalk?.road === segmentId) this.deleteNode(node.id);
+		drop(this, segmentId);
 
 		const startNode = this.nodes.get(segment.startNodeId);
 		const endNode = this.nodes.get(segment.endNodeId);
@@ -119,6 +105,7 @@ export class Graph {
 	clear() {
 		this.nodes.clear();
 		this.segments.clear();
+		this.anchors = new Anchors();
 		this.nodeIdCounter = 0;
 		this.segmentIdCounter = 0;
 	}
@@ -135,6 +122,7 @@ export class Graph {
 
 		for (const nodeData of data.nodes) {
 			const node = Node.fromJSON(nodeData);
+			this.anchors.adopt(node);
 			this.nodes.set(node.id, node);
 
 			const idNum = parseInt(node.id.replace('node-', ''), 10);
@@ -156,6 +144,12 @@ export class Graph {
 			if (!isNaN(idNum) && idNum >= this.segmentIdCounter) {
 				this.segmentIdCounter = idNum + 1;
 			}
+		}
+		// A hand-edited city's references to a street that is gone or is a
+		// footpath, or to a node that is no crosswalk, go.
+		for (const id of this.anchors.hosts()) {
+			const road = this.segments.get(id);
+			if (road ? !carries(road.lanes) : !this.nodes.get(id)?.crosswalk) drop(this, id);
 		}
 	}
 

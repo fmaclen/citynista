@@ -1,7 +1,8 @@
 import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
-import { closestOnRoad, crosswalkAt, nodePoint, roadAt, roadLine } from './road-line';
+import { closestOnRoad, nodePoint, roadAt, roadLine } from './road-line';
+import { rehome } from './anchors';
 import { getTotalWidth } from './lane-template';
 import { carries } from './lane-types';
 
@@ -328,44 +329,7 @@ export function splitSegment(graph: Graph, segment: Segment, t: number, nodeId: 
 	if (rightControl) {
 		right.setControlPoint(rightControl.x, rightControl.y);
 	}
-	moveCrosswalks(graph, [segment.id], [left, right]);
+	rehome(graph, [segment.id], [left, right]);
 	graph.deleteSegment(segment.id);
 	return { left, right };
-}
-
-// Crosswalks on the roads `from`, and footpath ends joined to their sides,
-// move onto whichever of the roads `onto` passes nearest where each is
-// drawn, at its place on it nearest there, each joined end kept on its side
-// of the road: so a road split in two, or two joined into one, leaves every
-// crosswalk and joined end where it was seen. Call it before the old roads
-// are deleted.
-export function moveCrosswalks(graph: Graph, from: string[], onto: Segment[]) {
-	const other = (side: 'left' | 'right') => (side === 'left' ? 'right' : 'left');
-	// The nearest place on `onto` to p, and whether that road's right is the
-	// other way to `normal`.
-	const nearest = (p: { x: number; y: number }, normal: { x: number; y: number }) => {
-		const near = onto
-			.map((road) => ({ road, ...closestOnRoad(graph, road, p.x, p.y) }))
-			.reduce((a, b) => (b.distance < a.distance ? b : a));
-		const n = roadAt(graph, near.road, near.t)!.normal;
-		return { road: near.road.id, t: near.t, flip: n.x * normal.x + n.y * normal.y <= 0 };
-	};
-	for (const n of graph.nodes.values()) {
-		const c = n.crosswalk;
-		const j = n.joined;
-		const road = j && 'road' in j && from.includes(j.road) && graph.segments.get(j.road);
-		const on = road && roadAt(graph, road, j.t);
-		if (on) {
-			const { road, t, flip } = nearest(on.point, on.normal);
-			n.joined = { road, t, side: flip ? other(j.side) : j.side };
-		}
-		const at = c && from.includes(c.road) && crosswalkAt(graph, n);
-		if (!c || !at) continue;
-		const { road: id, t, flip } = nearest(at.point, at.normal);
-		n.crosswalk = { ...c, road: id, t };
-		if (flip)
-			for (const end of graph.nodes.values())
-				if (end.joined && 'crosswalk' in end.joined && end.joined.crosswalk === n.id)
-					end.joined = { ...end.joined, side: other(end.joined.side) };
-	}
 }

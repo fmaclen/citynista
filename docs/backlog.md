@@ -106,17 +106,13 @@ exclusion.
   stripes takes the crosswalk.
 - **later** — A crosswalk drawn away from where it was asked for (near a
   junction) is copied at the place asked for, so on the copy it can sit
-  elsewhere along the street.
+  elsewhere along the street; a path node a pasted end snapped onto follows
+  it there, its paths left unjoined to any they then cross.
 - **later** — On a tight bend the stripes reach past the band's straight
   outline, and a click on that part picks the street.
-- **later** — A copied path end that snaps onto a footpath node as it is
-  pasted loses its join to the copied crosswalk.
 - **later** — On a hairpin a joined end lies up to half a metre from the
   band's edge: the end is read from the road's frame at the crosswalk's
   centre, the band from the road's sampled edges.
-- **later** — A hand-edited city can hold a crosswalk on a footpath, or a
-  join to a road that is gone or to a footpath; only an edit of that road
-  removes them. A crosswalk with no road draws a ring at the origin.
 - **later** — A footpath given a painted lane (hatching, lines) and laid
   across a street paints them over the asphalt. A footpath's joint takes the
   material of its widest footpath's widest lane only.
@@ -193,6 +189,9 @@ exclusion.
 - **later** — A footpath end joined to a street's side near a junction lies on
   the street's line carried on, where its sidewalk has already turned the
   corner (`sidewalkAt` reads the graph's line, not the built corner).
+- **later** — A hand-edited city whose path end names a car road as its
+  crosswalk keeps that join, and one listing two nodes under one id indexes
+  the dropped one's attachments (`fromJSON` in `core/graph.svelte.ts`).
 - **later** — A street reversed in place keeps its joined footpath ends'
   stored side and place along it, so they jump to the other sidewalk and the
   other end's side of the street.
