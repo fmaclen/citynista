@@ -23,6 +23,10 @@ export const CROSSING_DEPTH = 3;
 // Where a junction's crossing sits by default: its middle this far from the
 // road's end, just clear of the corners.
 export const CROSSING_FROM_END = 0.5 + CROSSING_DEPTH / 2;
+// How far from either end of its road a crossing `depth` deep sits at least:
+// a deeper one (a crosswalk point under a wide footpath) half its extra depth
+// further in, so it stays as clear of the corners.
+export const crossingRoom = (depth: number) => CROSSING_FROM_END + (depth - CROSSING_DEPTH) / 2;
 
 const STOP_GAP = 1;
 

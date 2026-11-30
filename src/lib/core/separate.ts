@@ -1,7 +1,8 @@
 // A node holds car roads or footpaths (carries in lane-types.ts), never
-// both: the two networks are built and drawn apart, the car roads exactly as
-// if no footpath existed. The graph keeps it so on every edit, and a graph
-// stored before that held is parted when it is read.
+// both: the two networks are built and drawn apart, the car roads as if no
+// footpath existed but for a crosswalk's depth (core/place.ts). The graph
+// keeps it so as each segment is made, and after lanes change wherever the
+// caller then calls Graph.keepKinds; a stored city is trusted to hold it.
 
 import type { Graph } from './graph.svelte';
 import { carries } from './lane-types';

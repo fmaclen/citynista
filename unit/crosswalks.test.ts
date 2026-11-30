@@ -435,3 +435,26 @@ test('a build stores a crosswalk and its joined ends where they are drawn', () =
 	expect(joinedEnds(g)).toHaveLength(2);
 	for (const end of joinedEnds(g)) expect(gap(end, at[end.joined!.side])).toBeLessThan(1e-9);
 });
+
+test('a wide path drawn near a road’s end beside a crosswalk joins it rather than laying its band over it', () => {
+	// A stem off a T-junction, with a 3 m crosswalk drawn 6.75 m from its
+	// built end. A 6 m path drawn 1 m from that end is drawn with its middle
+	// 3.5 m in, the room its depth needs, its band reaching the crosswalk's;
+	// at the standard room, 2 m in, the two would just clear each other.
+	const g = new Graph();
+	const stem = make(g, 0, 0, 100, 0);
+	for (const y of [-50, 50])
+		g.createSegment(stem.startNodeId, g.createNode(0, y).id, createLanesFrom('street'));
+	drawn(g);
+	const { d0 } = g.spans!.get(stem.id)!;
+	const cw = addCrosswalk(g, stem, (d0 + 6.75) / 100);
+	drawn(g);
+	const path = make(g, d0 + 1, -25, d0 + 1, 25, 'path');
+	path.lanes[0].width = 6;
+	crossStreets(g, path.id);
+	expect(points(g)).toEqual([cw]);
+	expect(joinedEnds(g).map((n) => n.joined)).toEqual([
+		{ crosswalk: cw.id, side: 'left' },
+		{ crosswalk: cw.id, side: 'right' }
+	]);
+});

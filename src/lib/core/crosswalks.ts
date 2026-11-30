@@ -1,8 +1,8 @@
-// Crosswalk points: a crosswalk is a node of the car network lying on one
-// road without cutting it, there because the user put it there. It holds no
-// segment and records its road and how far along it sits (NodeData's
-// `crosswalk`), so it follows every edit of the road, and nothing about the
-// road's lanes, tapers or junctions changes for it. It is drawn square across
+// Crosswalk points: a crosswalk is a node lying on one car road without
+// cutting it, there because the user put it there. It holds no segment, so
+// it belongs to neither network's nodes, and records its road and how far
+// along it sits (NodeData's `crosswalk`), following every edit of the road;
+// nothing about the road's lanes, tapers or junctions changes for it. It is drawn square across
 // the whole road there, or at the nearest place the road has room for it
 // (core/place.ts, road-model/road.ts), and that drawn place is where every
 // editing path finds it (crosswalkAt in road-line.ts, and the node's own
@@ -18,7 +18,7 @@ import { segmentEnds } from './attach';
 import { crossingPlace } from './place';
 import { closestOnRoad, crosswalkAt, crosswalkKey, roadAt, roadLine } from './road-line';
 import { curveOf, distanceAt } from './segment-curve';
-import { CROSSING_DEPTH } from '../road-model/approach';
+import { CROSSING_DEPTH, crossingRoom } from '../road-model/approach';
 
 export function addCrosswalk(graph: Graph, road: Segment, t: number) {
 	const at = roadAt(graph, road, t);
@@ -27,25 +27,30 @@ export function addCrosswalk(graph: Graph, road: Segment, t: number) {
 	return node;
 }
 
-// The crosswalk on `road` a new one `t` along it would be drawn on, if any.
-// A crosswalk is drawn at the nearest place its built road has room for one
-// (crossingPlace in core/place.ts), so near a junction every place asked for
-// is drawn at the same spot. Measured along the road, a new one is refused
-// within an existing one's depth of where that is drawn; one not yet built is
-// read where it would be drawn, moved to the nearest room just as the new
-// place is, so both sides are drawn places.
-export function crosswalkNear(graph: Graph, road: Segment, t: number) {
+// The crosswalk on `road` a new one `t` along it, `depth` deep, would be
+// drawn on, if any. A crosswalk is drawn at the nearest place its built road
+// has room for its depth (crossingRoom in road-model/approach.ts), so near a
+// junction every place asked for at one depth is drawn at the same spot, a
+// deeper crosswalk further from the road's end. Two crosswalks
+// are too close when their bands would overlap: their drawn centres, along
+// the road, less than half the one depth plus half the other apart, the
+// extent road-model/road.ts gives a band. One not yet built is read where
+// it would be drawn at the standard depth, moved to the nearest room just
+// as the new place is, so both sides are drawn places.
+export function crosswalkNear(graph: Graph, road: Segment, t: number, depth = CROSSING_DEPTH) {
 	const ends = segmentEnds(graph, road);
 	if (!ends) return undefined;
 	const curve = curveOf(road, ends.a, ends.b);
 	const span = graph.spans?.get(road.id) ?? { d0: 0, length: curve.length, total: curve.length };
-	const at = crossingPlace({ end: 'start', at: distanceAt(curve, t) }, span);
+	const place = (t: number, depth: number) =>
+		crossingPlace({ end: 'start', at: distanceAt(curve, t) }, span, crossingRoom(depth));
+	const at = place(t, depth);
 	return [...graph.nodes.values()].find((n) => {
 		const c = n.crosswalk;
 		if (c?.road !== road.id) return false;
 		const drawn = graph.shown?.get(crosswalkKey(c));
-		const along = drawn?.along ?? crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span);
-		return Math.abs(along - at) < (drawn?.depth ?? CROSSING_DEPTH);
+		const other = drawn?.depth ?? CROSSING_DEPTH;
+		return Math.abs((drawn?.along ?? place(c.t, other)) - at) < (other + depth) / 2;
 	});
 }
 
@@ -61,6 +66,8 @@ export function crossStreets(graph: Graph, pathId: string) {
 	const path = graph.segments.get(pathId);
 	if (!path || carries(path.lanes)) return [pathId];
 	const line = roadLine(graph, path);
+	// The crosswalks it makes are as deep as it is wide (core/place.ts).
+	const depth = Math.max(CROSSING_DEPTH, path.totalWidth);
 	const hits: { tPath: number; crosswalk: string; before: 'left' | 'right'; within: boolean[] }[] =
 		[];
 	for (const road of graph.segments.values()) {
@@ -76,7 +83,8 @@ export function crossStreets(graph: Graph, pathId: string) {
 				if (!hit) continue;
 				const tRoad = other[j - 1].t + (other[j].t - other[j - 1].t) * hit.v;
 				const tPath = line[i - 1].t + (line[i].t - line[i - 1].t) * hit.u;
-				const crosswalk = crosswalkNear(graph, road, tRoad) ?? addCrosswalk(graph, road, tRoad);
+				const crosswalk =
+					crosswalkNear(graph, road, tRoad, depth) ?? addCrosswalk(graph, road, tRoad);
 				const at = crosswalkAt(graph, crosswalk)!;
 				const ahead = roadAt(graph, path, tPath)!.tangent;
 				// The piece before the crossing lies back along the path.

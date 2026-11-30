@@ -157,9 +157,6 @@ export class Graph {
 				this.segmentIdCounter = idNum + 1;
 			}
 		}
-		// A city stored with a node holding car roads and footpaths reads
-		// with each kind on a node of its own.
-		keepKinds(this, this.segments.values());
 	}
 
 	// Called after every operation that ends a user action. The editor hooks its

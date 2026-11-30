@@ -5,7 +5,12 @@
 // its curb corners or for lanes to find their way across; the junction's
 // connections are the defaults plus the user's edits stored on the node.
 
-import { APPROACH_PAINT, CROSSING_DEPTH, CROSSING_FROM_END } from '../road-model/approach';
+import {
+	APPROACH_PAINT,
+	CROSSING_DEPTH,
+	CROSSING_FROM_END,
+	crossingRoom
+} from '../road-model/approach';
 import { kindOf } from '../road-model/connect';
 import { defaultCrossings, defaults, SHORT_LINK } from '../road-model/defaults';
 import { endsOf, type RoadGeo } from '../road-model/ends';
@@ -531,7 +536,8 @@ export class PlaceBuilder {
 		const lay = (segment: Segment) => {
 			if (segment.startNodeId === segment.endNodeId) return;
 			// Its ends as drawn (an end attached at another road's edge moved
-			// there, a footpath end joined to a crosswalk on its end).
+			// there). A joined footpath end's node already lies where it shows:
+			// the build stores it there before the footpaths are laid.
 			const ends = segmentEnds(graph, segment);
 			if (!ends) return;
 			const { a, b } = ends;
@@ -734,7 +740,7 @@ export class PlaceBuilder {
 			const span = c && spans.get(c.road);
 			const shape = c && this.shapes.get(c.road);
 			const depth = depths.get(node.id) ?? CROSSING_DEPTH;
-			const room = CROSSING_FROM_END + (depth - CROSSING_DEPTH) / 2;
+			const room = crossingRoom(depth);
 			if (!c || !curve || !span || !shape || span.length < 2 * room) continue;
 			const at = crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span, room);
 			const f = frameAt(shape.path, at);

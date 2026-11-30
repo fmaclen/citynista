@@ -12,9 +12,9 @@ import { curveBetween } from '../src/lib/road-model/geometry';
 import { Drawing } from '../src/lib/road-model/drawing';
 
 // Footpaths (segments with no vehicle lane) are a network of their own: a
-// node holds car roads or footpaths, never both (core/separate.ts). The
-// scene e2e/scenes/footpaths.json was stored with paths sharing nodes with
-// streets: at `cross` a street runs north-south and two paths cross it.
+// node holds car roads or footpaths, never both (core/separate.ts). In the
+// scene e2e/scenes/footpaths.json a street runs north-south through `cross`
+// and two paths cross it on a node of their own there.
 
 const scene = () => liveShape(readScene('footpaths'));
 const kindsAt = (graph: ReturnType<typeof scene>, nodeId: string) =>
@@ -22,39 +22,24 @@ const kindsAt = (graph: ReturnType<typeof scene>, nodeId: string) =>
 		graph.nodes.get(nodeId)!.connectedSegments.map((s) => carries(graph.segments.get(s)!.lanes))
 	);
 
-test('a stored node holding a street and footpaths reads as two nodes at one place', () => {
-	const graph = scene();
-	for (const id of graph.nodes.keys()) expect(kindsAt(graph, id).size).toBeLessThanOrEqual(1);
-	// The street stays on `cross`; both paths moved to one node of their own there.
-	expect(graph.nodes.get('cross')!.connectedSegments.sort()).toEqual([
-		'cross-street-a',
-		'cross-street-b'
-	]);
-	const path = graph.segments.get('cross-path-w')!;
-	expect(path.endNodeId).not.toBe('cross');
-	expect(graph.segments.get('cross-path-e')!.startNodeId).toBe(path.endNodeId);
-	const own = graph.nodes.get(path.endNodeId)!;
-	expect([own.x, own.y]).toEqual([0, 0]);
-	// A node's edits naming a path that left it go with it: `corner` held a
-	// connection from the street into the path, and now holds nothing.
-	expect(graph.nodes.get('corner')!.junction).toBeUndefined();
-});
-
 test('a road whose lanes change kind leaves the node where the other kind remains', () => {
 	const graph = scene();
-	// Both paths at `cross` moved to a node of their own there: one of them
-	// made a street moves on to another, the other path stays.
+	// Of the two paths on their own node at `cross`, one made a street moves
+	// on to another, the other path stays.
 	const east = graph.segments.get('cross-path-e')!;
 	const paths = east.startNodeId;
 	east.lanes = createLanesFrom('street');
 	keepKinds(graph, [east]);
 	expect(graph.nodes.get(paths)!.connectedSegments).toEqual(['cross-path-w']);
 	expect(kindsAt(graph, east.startNodeId)).toEqual(new Set([true]));
-	// A street half made a path leaves `cross` to the street's other half.
+	// A street half made a path leaves `cross` to the street's other half,
+	// and the edits there naming it go with it: a footpath node is no junction.
 	const north = graph.segments.get('cross-street-b')!;
+	graph.nodes.get('cross')!.junction = { setbacks: { 'cross-street-a': 2, 'cross-street-b': 4 } };
 	north.lanes = createLanesFrom('path');
 	keepKinds(graph, [north]);
 	expect(graph.nodes.get('cross')!.connectedSegments).toEqual(['cross-street-a']);
+	expect(graph.nodes.get('cross')!.junction).toEqual({ setbacks: { 'cross-street-a': 2 } });
 	expect(graph.nodes.get(north.startNodeId)).toMatchObject({ x: 0, y: 0 });
 });
 

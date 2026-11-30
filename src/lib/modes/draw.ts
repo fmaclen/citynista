@@ -151,7 +151,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	const worldPerPixel = () => editor.sceneManager.worldPerPixel();
 
 	// Whether the road being drawn is a car road: its ends snap to car roads
-	// and their nodes only, a footpath's to footpaths.
+	// and their nodes only, a footpath's to footpaths, or join a car road's
+	// side or a crosswalk's end (footJoinAt in picking.ts).
 	const drawsCar = () => carries(editor.activeBrush?.lanes ?? []);
 
 	// The road body under the cursor, or the node at its end when the cursor

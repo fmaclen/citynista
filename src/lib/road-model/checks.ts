@@ -32,9 +32,9 @@ export function check(scene: Drawing): string[] {
 	scene.build();
 	const out: string[] = [];
 	// Footpaths (roads with no car lane, and their nodes' joints) are a
-	// network apart: they lie under or over the car roads' ground as the
-	// layers stack (layerOf), so the rules between surfaces read the car
-	// pieces alone. Footpaths are held to their own: no crack at a joint,
+	// network apart: they always lie under the car roads' ground (footLayer
+	// in rendering/road-meshes.ts), so the rules between surfaces read the
+	// car pieces alone. Footpaths are held to their own: no crack at a joint,
 	// simple rings, one owner per ground among themselves, and paint (they
 	// have none) only on car asphalt.
 	const roads = scene.place.roads.map((r) => ({

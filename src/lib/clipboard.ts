@@ -3,6 +3,7 @@ import type { JunctionData, NodeData, SegmentData } from './core/types';
 import { cloneLanes } from './core/lane-template';
 import { mapJunction } from './core/junction-data';
 import { outOf } from './core/segment-curve';
+import { holdsKind } from './modes/picking';
 
 // Copied roads as saved, with their nodes and the crosswalks on them
 // (junction edits, crosswalks and joins naming the copied roads and
@@ -124,7 +125,8 @@ function pasteNodeConnections(editor: Editor, clipboard: NodeClipboard) {
 	const node = editor.graph.nodes.get([...editor.selectedNodes][0]);
 	if (!node) return;
 	const arms = sortedArms(editor, node.id);
-	if (arms.length !== clipboard.arms) return;
+	// A footpath node is no junction: it takes no edits.
+	if (arms.length !== clipboard.arms || holdsKind(editor, node, false)) return;
 	const segmentOf = (road: string) => editor.graph.segments.get(arms[Number(road.slice(3))] ?? '');
 	node.junction = mapJunction(
 		clipboard.junction,

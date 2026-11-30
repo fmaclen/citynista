@@ -69,10 +69,13 @@ exclusion.
 - **later** — A footpath shifted off its line (the offset handle) can sit
   clear of its node's joint.
 - **later** — A 1 m footpath's two joints report double cover.
-- **later** — After an old city is read, a footpath node lying under a car
-  node cannot be picked by its ring.
+- **later** — After a road's lanes are changed from footpath to car or back,
+  leaving two nodes at one place, the footpath node cannot be picked by its
+  ring.
 - **later** — A crosswalk on a road too short to hold one is not drawn, and
-  the footpath ends joined to it rest at its stored place.
+  the footpath ends joined to it rest at its stored place; one hidden because
+  a wide path joined it on a short road still refuses a new one placed near
+  it.
 - **later** — A footpath makes crosswalks where it crosses a road's line, not
   its roadway: one that grazes a roadway and comes back makes two, and one
   crossing a roadway without crossing the line (a road with one very wide
@@ -146,9 +149,12 @@ exclusion.
   reload.
 - **later** — A crosswalk widened by its path can cover the stop line of
   another crosswalk a few metres away.
-- **later** — A footpath wider than a junction crosswalk, drawn across a
-  street beside an existing crosswalk, can land its deeper band on that
-  crosswalk: the new band is placed at the standard depth.
+- **later** — A wide path drawn through an existing crosswalk beside another
+  can widen it over its neighbour; a path drawn from sidewalk to sidewalk,
+  leaving no piece, makes a crosswalk of the standard depth whatever its
+  width; one curved stroke of a wide path crossing a street twice close
+  together can lay two bands that overlap; and a new crosswalk is not
+  checked against a junction's own crossings.
 - **later** — A ring of footpath laid with the Circle tool across a street
   makes no crosswalks.
 - **later** — The draw preview shows a whole path where the click will cut

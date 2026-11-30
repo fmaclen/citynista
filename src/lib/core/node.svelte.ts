@@ -8,8 +8,8 @@ export class Node {
 	// The user's edits to the junction this node's segment ends form (see
 	// JunctionData).
 	junction = $state<JunctionData | undefined>(undefined);
-	// Set on a crosswalk point, and on a footpath end joined to one's end
-	// (core/crosswalks.ts).
+	// `crosswalk` is set on a crosswalk point (core/crosswalks.ts); `joined`
+	// on a footpath end joined to a crosswalk's end or to a car road's side.
 	crosswalk = $state<CrosswalkData | undefined>(undefined);
 	joined = $state<JoinData | undefined>(undefined);
 
