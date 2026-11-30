@@ -64,6 +64,10 @@ const NODE_CONNECTION_LANES: Lane[] = [
 	{ id: 'l3', role: 'pedestrian', material: 'concrete', width: 2, direction: 'bidirectional' }
 ];
 
+const PATH_LANES: Lane[] = [
+	{ id: 'p', role: 'pedestrian', material: 'concrete', width: 2, direction: 'bidirectional' }
+];
+
 // Every arm starts at its junction, so l1 (backward) arrives and l2 (forward)
 // leaves.
 const at = (road: string, lane: string): JunctionLaneRef => ({ road, end: 'start', lane });
@@ -94,14 +98,20 @@ const NODE_CONNECTION_GRAPH_DATA: GraphData = {
 		{ id: 'node-b-north', x: 100, y: -110 },
 		{ id: 'node-b-east', x: 180, y: -30 },
 		{ id: 'node-b-south', x: 100, y: 50 },
-		{ id: 'node-b-west', x: 20, y: -30 }
+		{ id: 'node-b-west', x: 20, y: -30 },
+		// Four footpaths meeting, between the two junctions.
+		{ id: 'node-c', x: -60, y: -30 },
+		{ id: 'node-c-north', x: -60, y: -60 },
+		{ id: 'node-c-east', x: -30, y: -30 },
+		{ id: 'node-c-south', x: -60, y: 0 },
+		{ id: 'node-c-west', x: -90, y: -30 }
 	],
-	segments: (['a', 'b'] as const).flatMap((n) =>
+	segments: (['a', 'b', 'c'] as const).flatMap((n) =>
 		(['north', 'east', 'south', 'west'] as const).map((arm) => ({
 			id: `segment-${n}-${arm}`,
 			startNodeId: `node-${n}`,
 			endNodeId: `node-${n}-${arm}`,
-			lanes: NODE_CONNECTION_LANES
+			lanes: n === 'c' ? PATH_LANES : NODE_CONNECTION_LANES
 		}))
 	)
 };
@@ -244,6 +254,9 @@ test.describe('segment copy/paste', () => {
 
 		await selectNode(page, -220, -30);
 		await page.keyboard.press('Meta+c');
+		// A footpath node is no junction: pasting there does nothing.
+		await selectNode(page, -60, -30);
+		await page.keyboard.press('Meta+v');
 		await selectNode(page, 100, -30);
 		await page.keyboard.press('Meta+v');
 
@@ -263,5 +276,6 @@ test.describe('segment copy/paste', () => {
 
 		const graph = await liveGraph(page);
 		expect(graph.nodes.find((node) => node.id === 'node-a')?.junction).toEqual(NODE_A_JUNCTION);
+		expect(graph.nodes.find((node) => node.id === 'node-c')?.junction).toBeUndefined();
 	});
 });

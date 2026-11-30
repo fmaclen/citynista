@@ -26,7 +26,7 @@ const moveTo = (graph: Live, id: string, x: number, y: number) =>
 
 // The trims of a node's roads at it, by segment id.
 function trimsAt(builder: PlaceBuilder, graph: Live, nodeId: string) {
-	const derived = builder.build(graph as never);
+	const derived = builder.build(graph);
 	return graph.nodes.get(nodeId)!.connectedSegments.map((id) => {
 		const s = graph.segments.get(id)!;
 		const span = derived.spans.get(id)!;
@@ -156,7 +156,7 @@ test('a held taper draws as it was while connections change, and follows them on
 	const before = trimsAt(builder, graph, 't');
 	builder.hold('t');
 	// With every connection gone the lanes shift nowhere: no taper is needed.
-	const removed = builder.build(graph as never).junctions.get('t')!.connections;
+	const removed = builder.build(graph).junctions.get('t')!.connections;
 	node.junction = { removed };
 	// Held, the whole drawing is the one a taper set by hand to the lengths
 	// it had would give, not the one this graph draws left to itself.

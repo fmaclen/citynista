@@ -97,6 +97,11 @@ export interface RoadDescription {
 	markings: Marking[];
 	crossings: Crossing[];
 	cut: { start: EndCut; end: EndCut };
+	// A crosswalk point's stop lines or give-way teeth (crosswalkSigns in
+	// approach.ts).
+	signs?: Sign[];
+	// Set on a footpath (no car lane), which paints beneath every car piece.
+	foot?: true;
 	// A point of each ring left covering a hole that could not be sliced away
 	// (toRings in clip.ts); empty when the drawing is sound.
 	faults: Pt[];
@@ -126,4 +131,12 @@ export interface NodeDescription {
 	faults: Pt[];
 }
 
-export type Description = RoadDescription | NodeDescription;
+// A footpath node's joint: one disc of paving (drawing.ts).
+export interface JointDescription {
+	surfaces: Surface[];
+	markings: Marking[];
+	crossings: Crossing[];
+	faults: Pt[];
+}
+
+export type Description = RoadDescription | NodeDescription | JointDescription;

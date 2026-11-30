@@ -1,8 +1,9 @@
 import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
-import { closestOnRoad, nodePoint, roadAt, roadLine } from './road-line';
+import { closestOnRoad, crosswalkAt, nodePoint, roadAt, roadLine } from './road-line';
 import { getTotalWidth } from './lane-template';
+import { carries } from './lane-types';
 
 const SAMPLES = 50;
 // Crossings this close to an existing endpoint are already junctions.
@@ -29,7 +30,9 @@ export interface Crossing {
 // even past a narrow road's edge, and so are crossings of two roads near a
 // node they already share (`nearSharedNode`): they meet there already.
 // Only the changed roads (and the pieces they split into) are looked at, so an
-// edit never rewires roads elsewhere. Returns whether the graph changed.
+// edit never rewires roads elsewhere, and each meets only roads of its own
+// kind: a footpath lying across a car road shares nothing with it
+// (core/separate.ts). Returns whether the graph changed.
 export function resolveCrossings(graph: Graph, changed: Iterable<string>) {
 	const scope = new Set(changed);
 	const scoped = () => [...scope].flatMap((id) => graph.segments.get(id) ?? []);
@@ -75,8 +78,10 @@ function findNodePass(graph: Graph, segments: Segment[]) {
 		const line = sampleRoad(graph, segment);
 		if (!line) continue;
 		const box = boxOf(line);
+		const car = carries(segment.lanes);
 		for (const node of graph.nodes.values()) {
-			if (node.connectedSegments.length === 0) continue;
+			const first = graph.segments.get(node.connectedSegments[0]);
+			if (!first || carries(first.lanes) !== car) continue;
 			if (node.id === segment.startNodeId || node.id === segment.endNodeId) continue;
 			const p = nodePoint(graph, node);
 			if (p.x < box.x0 - reach || p.x > box.x1 + reach) continue;
@@ -149,6 +154,7 @@ export function findCrossingsBetweenSegments(
 		for (const [j, lb] of b.entries()) {
 			// Each pair once, and never a segment against itself.
 			if (la.segment === lb.segment || (b === a && j <= i)) continue;
+			if (carries(la.segment.lanes) !== carries(lb.segment.lanes)) continue;
 			if (!overlaps(la.box, lb.box)) continue;
 			crossings.push(
 				...findPolylineCrossingsBetween(graphA, la.segment, la.line, graphB, lb.segment, lb.line)
@@ -254,7 +260,7 @@ function nearSharedNode(graph: Graph, a: Segment, b: Segment, point: { x: number
 	return false;
 }
 
-function intersectLineSegments(
+export function intersectLineSegments(
 	p1: { x: number; y: number },
 	p2: { x: number; y: number },
 	p3: { x: number; y: number },
@@ -309,8 +315,6 @@ export function splitSegment(graph: Graph, segment: Segment, t: number, nodeId: 
 	const leftLanes = segment.cloneLanes();
 	const rightLanes = segment.cloneLanes();
 
-	graph.deleteSegment(segment.id);
-
 	const left = graph.createSegment(startNodeId, nodeId, leftLanes);
 	if (leftControl) {
 		left.setControlPoint(leftControl.x, leftControl.y);
@@ -324,5 +328,44 @@ export function splitSegment(graph: Graph, segment: Segment, t: number, nodeId: 
 	if (rightControl) {
 		right.setControlPoint(rightControl.x, rightControl.y);
 	}
+	moveCrosswalks(graph, [segment.id], [left, right]);
+	graph.deleteSegment(segment.id);
 	return { left, right };
+}
+
+// Crosswalks on the roads `from`, and footpath ends joined to their sides,
+// move onto whichever of the roads `onto` passes nearest where each is
+// drawn, at its place on it nearest there, each joined end kept on its side
+// of the road: so a road split in two, or two joined into one, leaves every
+// crosswalk and joined end where it was seen. Call it before the old roads
+// are deleted.
+export function moveCrosswalks(graph: Graph, from: string[], onto: Segment[]) {
+	const other = (side: 'left' | 'right') => (side === 'left' ? 'right' : 'left');
+	// The nearest place on `onto` to p, and whether that road's right is the
+	// other way to `normal`.
+	const nearest = (p: { x: number; y: number }, normal: { x: number; y: number }) => {
+		const near = onto
+			.map((road) => ({ road, ...closestOnRoad(graph, road, p.x, p.y) }))
+			.reduce((a, b) => (b.distance < a.distance ? b : a));
+		const n = roadAt(graph, near.road, near.t)!.normal;
+		return { road: near.road.id, t: near.t, flip: n.x * normal.x + n.y * normal.y <= 0 };
+	};
+	for (const n of graph.nodes.values()) {
+		const c = n.crosswalk;
+		const j = n.joined;
+		const road = j && 'road' in j && from.includes(j.road) && graph.segments.get(j.road);
+		const on = road && roadAt(graph, road, j.t);
+		if (on) {
+			const { road, t, flip } = nearest(on.point, on.normal);
+			n.joined = { road, t, side: flip ? other(j.side) : j.side };
+		}
+		const at = c && from.includes(c.road) && crosswalkAt(graph, n);
+		if (!c || !at) continue;
+		const { road: id, t, flip } = nearest(at.point, at.normal);
+		n.crosswalk = { ...c, road: id, t };
+		if (flip)
+			for (const end of graph.nodes.values())
+				if (end.joined && 'crosswalk' in end.joined && end.joined.crosswalk === n.id)
+					end.joined = { ...end.joined, side: other(end.joined.side) };
+	}
 }

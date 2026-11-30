@@ -4,7 +4,9 @@
 // road or junction: the drawing only ever sees lanes, connections and the
 // gaps between them.
 
-import type { JunctionConnection, JunctionLaneRef } from '../core/types';
+import type { Control, JunctionConnection, JunctionLaneRef } from '../core/types';
+
+export type { Control };
 
 export interface Pt {
 	x: number;
@@ -32,6 +34,7 @@ export const isRoadway = (lane: Lane) => lane.kind === 'drive' || lane.surface =
 export const isRaised = (lane: Lane) =>
 	lane.kind === 'buffer' && (lane.surface === 'grass' || lane.surface === 'concrete');
 export const isWalk = (lane: Lane) => lane.kind === 'walk';
+export const isDrive = (lane: Lane) => lane.kind === 'drive';
 
 // A point on a road's line; c1/c2 are the cubic handles of the piece that
 // ends here (a straight piece when absent).
@@ -54,8 +57,17 @@ export interface Road {
 	// runs straight between them.
 	lean?: number;
 	// Crosswalks across the road: where along it (metres from its start) and
-	// between which two sidewalks (lane ids).
-	crossings?: { at: number; lanes: [string, string] }[];
+	// between which two sidewalks (lane ids); a crosswalk point's
+	// (core/crosswalks.ts) runs `whole` from the first lane's outer edge to
+	// the last's, `depth` deep (CROSSING_DEPTH when absent), its traffic
+	// stopped by `control`.
+	crossings?: {
+		at: number;
+		lanes: [string, string];
+		whole?: true;
+		depth?: number;
+		control?: Control;
+	}[];
 	// Set by core/place.ts: changes whenever anything the road's drawing
 	// reads of it does.
 	key?: string;
@@ -82,8 +94,6 @@ export interface Walkway {
 	a: LaneRef;
 	b: LaneRef;
 }
-
-export type Control = 'none' | 'stop' | 'yield' | 'signal';
 
 export interface Junction {
 	id: string;
@@ -117,11 +127,23 @@ export interface DrawnJunction extends Junction {
 	key: string;
 }
 
-// What gets drawn: every road but those merged away inside a junction, and
-// the junctions as drawn.
+// A footpath node's paving: a disc as wide as its widest footpath, centred
+// where they end (core/place.ts). A footpath node is no junction.
+export interface Joint {
+	id: string;
+	at: Pt;
+	width: number;
+	surface: Surface;
+	// The footpaths ending there, by road id.
+	roads: string[];
+}
+
+// What gets drawn: every road but those merged away inside a junction, the
+// junctions as drawn, and the footpaths' joints.
 export interface Place {
 	roads: Road[];
 	junctions: DrawnJunction[];
+	joints: Joint[];
 }
 
 export const endKey = (ref: EndRef) => `${ref.road}:${ref.end}`;

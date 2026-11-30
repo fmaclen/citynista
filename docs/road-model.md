@@ -4,7 +4,7 @@
 
 ## Descriptions
 
-Each drawer hands on a description of one road (`describeRoad`, `road.ts`) or one node (`describeJunction`, `node.ts`): its surfaces, markings, signs, crossings and lane paths as plain shapes in metres, not finished polygons or meshes. That buys three things:
+Each drawer hands on a description of one road (`describeRoad`, `road.ts`), one node (`describeJunction`, `node.ts`) or one footpath joint (`describeJoint`, `drawing.ts`): its surfaces, markings, signs, crossings and lane paths as plain shapes in metres, not finished polygons or meshes. That buys three things:
 
 - **One place makes triangles.** `rendering/road-meshes.ts` is the only code that turns shapes into triangles, so layer order, colours and earcut's limits are handled once, and another renderer (3D, say) could read the same descriptions.
 - **The drawing can be checked.** `checks.ts` and the unit tests read the descriptions the renderer draws, in Node, without a browser.
@@ -25,6 +25,7 @@ Nodes are described first, because each says where the paint of every road endin
 - `LanePath`: one connection's path across a node, with its kind, line and widths.
 - `EndCut`: where a road's paint stops at one end, and where a median stops in its nose.
 - `RoadDescription`: the sampled path, the cross-section at the start, the lane edges, the surfaces, markings and crossings, the two end cuts, and faults.
+- `JointDescription`: a footpath node's disc of paving.
 - `NodeDescription`: the road ends; the curb outline (rings, the curb between neighbouring ends, the mouth across each roadway); paths, surfaces, markings, signs and crossings; each approach's control and badge; the cut it asks of each road; faults.
 
 ## Lane lines (`lines.ts`)
@@ -37,11 +38,16 @@ Which lines run on through a junction is decided where the junction is drawn: at
 
 ## Walkways and car lanes
 
-Where car lanes cross a walkway, the walkway carries on over them as a crossing, zebra stripes laid along the traffic, and the sidewalk itself stops at the lanes' edge. It is never paved over them and never just stops. `crossingOver` (`corners.ts`) is the one place that crossing is made, for all three ways it comes about:
+Where car lanes cross a walkway, the walkway carries on over them as a crossing, zebra stripes laid along the traffic, and the sidewalk itself stops at the lanes' edge. It is never paved over them and never just stops. At a node, `crossingOver` (`corners.ts`) makes that crossing, for both ways it comes about there:
 
 - A junction's corner sidewalk passing the mouth of a road with no sidewalk of its own. Round a road with curb corners it follows the corners and crosses at the mouth, a landing either side. Past a narrow road that stops on the curb line (`stopsOnCurb` in `core/setbacks.ts`) it runs straight on along its own road's curb and crosses whatever asphalt lies in its line, however that road is slanted.
-- A footpath across a street.
-- A sidewalk carried across a node of two sides that a lane cuts through: a road attached at the edge of a road with sidewalks (`lanesAcross` in `node.ts`). These crossings belong to the node. A crossing the user can move or switch off (`crossings` in a node's stored junction) lies across one road between two of its own sidewalks, which a lane with none cannot hold.
+- A sidewalk carried across a node of two sides that a lane cuts through: a road attached at the edge of a road with sidewalks (`lanesAcross` in `node.ts`). These crossings belong to the node. A crossing the user can move or switch off (`crossings` in a node's stored junction) lies across one road between two of its own sidewalks, which a lane with none cannot hold; it is drawn with its road (`describeRoad` in `road.ts`), as a crosswalk point is, not by `crossingOver`.
+
+A footpath crosses a street at a crosswalk point (`core/crosswalks.ts`): a node on the road that cuts nothing, so no lane, taper or junction changes for it: a junction's approach paint never counts it (`crossingReach`). It is one of the road's crossings (`Road.crossings`, `whole`), square across the whole cross-section at its place, or the nearest place the road has room, and as deep as the widest footpath joined to it (`depth`, never under `CROSSING_DEPTH`, which every junction's crossing keeps): zebra over the roadway, a refuge on a median, paving through a verge, nothing over the sidewalks. Its ends are the middles of the band's edges at the road's outer edges, sidewalks or not, and the footpath ends joined to it lie there; the builder works that place out once, after the car roads and before the footpaths, and stores it as the crosswalk's and each joined end's coordinates, so the editor reads the same answer. A crosswalk's control (stop, yield or signal) lays a stop line or give-way teeth across each lane approaching it, its back edge kept clear of the band's depth, and on each side with such a sign the road's lines stop at its back edge (`crosswalkSigns` in `approach.ts`). A footpath end can join a street's side instead: it lies on the middle of the sidewalk there, or half its width in from the road's edge on a side with none (`sidewalkAt` in `core/road-line.ts`), stored by the builder at the same step, and the street's drawing does not change for it.
+
+## Footpaths
+
+A segment with no vehicle lane is a footpath, and footpaths are a network of their own: a node holds car roads or footpaths, never both (`core/separate.ts`), so the car roads are built and drawn as if no footpath existed, but for one thing: a crosswalk point is as deep as the widest footpath joined to it, never under 3 m (`CROSSING_DEPTH`), and its room from the road's ends and its stop lines follow that depth. A footpath is paved whole, node to node, with no trim, taper or setback, and each of its nodes paves a round joint as wide as its widest footpath (`Joint` in `model.ts`), which fills the notch between paths meeting at any angle and rounds a path's end. A footpath node is no junction: it has no connections, walkways, crossings or setbacks. Every footpath piece paints beneath every car piece, whatever its materials, and a joint beneath its paths (`footLayer` in `rendering/road-meshes.ts`): a path ending on a street lies under it, and nothing clips it.
 
 ## Roads attached at an edge
 
@@ -61,6 +67,8 @@ Two things there are deliberate, not gaps to fill. The attached road's own sidew
 - A crossing is one piece with no holes.
 - Every ring is simple and wound positively, no ribbon is folded, and no fault is left.
 - One owner per ground: nothing is drawn twice over the same ground in one layer.
+
+Footpaths are held to their own rules alone: no crack round a joint, simple rings, one owner per ground among footpaths that do not meet at a joint, and no paint. The rules between surfaces read the car pieces only, so a footpath may lie over any car ground.
 
 The unit tests run it on their graphs, and the jitter test (`unit/jitter.ts`) on every frame; what that test excludes is listed under "Known drawing bugs" in `backlog.md`.
 

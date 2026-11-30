@@ -3,14 +3,16 @@ import type { Editor } from '../editor.svelte';
 import type { Segment } from '../core/segment.svelte';
 import type { Node } from '../core/node.svelte';
 import type { Graph } from '../core/graph.svelte';
-import type { GraphData, Lane } from '../core/types';
-import { cloneLanes, oneWay, reverseLanes } from '../core/lane-template';
+import type { GraphData, JoinData, Lane } from '../core/types';
+import { cloneLanes, getTotalWidth, oneWay, reverseLanes } from '../core/lane-template';
 import { splitSegment } from '../core/crossings';
 import { outOf } from '../core/segment-curve';
 import { closestOnRoad, nodePoint, roadAt } from '../core/road-line';
+import { crossStreets } from '../core/crosswalks';
 import { attachShift, roadwayOf, sideToward } from '../core/attach';
 import { attachDots, ghostCursor, roadGhost } from './ghost';
-import { nodeHitAt } from './picking';
+import { footJoinAt, holdsKind, nodeHitAt } from './picking';
+import { carries } from '../core/lane-types';
 
 const MIN_PREVIEW_LENGTH = 1;
 // Snap radii are sized in screen pixels and converted to world units at the
@@ -71,7 +73,9 @@ type SnapResult =
 			edge: Edge | null;
 			attach: Attach | null;
 	  }
-	| { kind: 'free'; x: number; y: number };
+	| { kind: 'free'; x: number; y: number }
+	// A footpath end joined to a car road: at a crosswalk's end or on its side.
+	| { kind: 'join'; x: number; y: number; join: JoinData; edge: null; attach: null };
 
 // Near either edge of a road (its outer quarter on that side), a new road
 // attaches at that edge; in between, at its middle.
@@ -146,6 +150,11 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 	const worldPerPixel = () => editor.sceneManager.worldPerPixel();
 
+	// Whether the road being drawn is a car road: its ends snap to car roads
+	// and their nodes only, a footpath's to footpaths, or join a car road's
+	// side or a crosswalk's end (footJoinAt in picking.ts).
+	const drawsCar = () => carries(editor.activeBrush?.lanes ?? []);
+
 	// The road body under the cursor, or the node at its end when the cursor
 	// is over the road's last stretch (within a node ring of the end, along
 	// it): the whole width of a road's end reaches that node, so its edge
@@ -160,6 +169,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const endSnapDistance = editor.nodeRingRadius();
 
 		for (const segment of editor.graph.segments.values()) {
+			if (carries(segment.lanes) !== drawsCar()) continue;
 			const startNode = editor.graph.nodes.get(segment.startNodeId);
 			const endNode = editor.graph.nodes.get(segment.endNodeId);
 			if (!startNode || !endNode) continue;
@@ -336,7 +346,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		y: number,
 		inward: Pt | null = null
 	) => {
-		const at = roadAt(editor.graph, segment, t);
+		// A footpath never attaches at an edge.
+		const at = drawsCar() ? roadAt(editor.graph, segment, t) : null;
 		if (!at) return null;
 		const r = roadwayOf(segment.lanes);
 		if (r.hi - r.lo < EDGE_MIN_PX * worldPerPixel()) return null;
@@ -391,11 +402,17 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 		// A node snaps inside its ring, the same fixed circle on screen that
 		// select mode clicks; outside it the road body under the cursor snaps.
-		const { node } = nodeHitAt(editor, worldX, worldZ);
+		const car = drawsCar();
+		const { node } = nodeHitAt(editor, worldX, worldZ, (n) => holdsKind(editor, n, car));
 		if (node) {
 			const attach = nodeAttach(node, worldX, worldZ);
 			return { kind: 'node', nodeId: node.id, x: node.x, y: node.y, edge: edgeOf(attach), attach };
 		}
+
+		// A footpath's end joins a car road there (footJoinAt in picking.ts).
+		const width = getTotalWidth(editor.activeBrush?.lanes ?? []);
+		const foot = car ? null : footJoinAt(editor, worldX, worldZ, width);
+		if (foot) return { kind: 'join', ...foot, edge: null, attach: null };
 
 		const { snap, end } = findSegmentSnap(worldX, worldZ);
 		if (end) {
@@ -434,6 +451,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 		const node = graph.createNode(snap.x, snap.y);
 		if (graph === editor.graph) editor.nodeRenderer.createNode(node);
+		if (snap.kind === 'join') node.joined = snap.join;
 
 		if (snap.kind === 'segment') {
 			const segment = graph.segments.get(snap.snap.segment.id);
@@ -531,11 +549,13 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		control: Pt | null,
 		lanes: Lane[]
 	) => {
-		const endId = anchorIn(graph, target);
-		if (startId === endId) return { endId, segment: null };
-		const segment = graph.createSegment(startId, endId, lanes);
+		const anchor = anchorIn(graph, target);
+		if (startId === anchor) return { endId: anchor, segment: null };
+		const segment = graph.createSegment(startId, anchor, lanes);
+		// Its own nodes, where it met the other kind of road (core/separate.ts).
+		const endId = segment.endNodeId;
 		if (control) segment.setControlPoint(control.x, control.y);
-		attach(graph, startId, segment, startEdge);
+		attach(graph, segment.startNodeId, segment, startEdge);
 		attach(graph, endId, segment, target.kind !== 'free' ? target.edge : null);
 		// An end moved to the edge it attaches at takes the curve's handle
 		// with it, so the road still leaves that edge along it.
@@ -548,13 +568,21 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	};
 
 	// The part of the map the pending road touches: the nodes it starts and
-	// ends at, the road it would cut, and every road at those nodes, so the
-	// preview builds the joints there as the click will.
+	// ends at, the road it would cut, every road at those nodes, and the road
+	// or crosswalk an end is joined to, so the preview builds the joints there
+	// as the click will and finds every end where the click lays it.
 	const touched = (startId: string, target: SnapResult): GraphData => {
 		const graph = editor.graph;
 		const nodeIds = new Set([startId]);
 		if (target.kind === 'node') nodeIds.add(target.nodeId);
 		const segmentIds = new Set(target.kind === 'segment' ? [target.snap.segment.id] : []);
+		const joins = [...nodeIds].map((id) => graph.nodes.get(id)?.joined);
+		if (target.kind === 'join') joins.push(target.join);
+		for (const j of joins) {
+			if (j && 'crosswalk' in j) nodeIds.add(j.crosswalk);
+			const road = j && ('road' in j ? j.road : graph.nodes.get(j.crosswalk)?.crosswalk?.road);
+			if (road) segmentIds.add(road);
+		}
 		for (const id of nodeIds)
 			for (const s of graph.nodes.get(id)?.connectedSegments ?? []) segmentIds.add(s);
 		const segments = [...segmentIds].flatMap((id) => graph.segments.get(id) ?? []);
@@ -604,7 +632,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		// What the click attaches to: the node or road lit as if hovered, and
 		// across the road the three attach points with the live one filled.
 		editor.setHoveredNode(target.kind === 'node' ? target.nodeId : null);
-		editor.setHoveredSegment(target.kind === 'segment' ? target.snap.segment.id : null);
+		const joined = target.kind === 'join' && 'road' in target.join ? target.join.road : null;
+		editor.setHoveredSegment(target.kind === 'segment' ? target.snap.segment.id : joined);
 		if (target.kind !== 'free' && target.attach) {
 			dots.show(target.attach.points, target.attach.live);
 		} else {
@@ -668,7 +697,9 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			if (!startNode) return;
 			const control = solveControl(startNode, target);
 			const { lanes, forward, blocked } = plan(startNode, target, control);
-			if (blocked) return;
+			// A click on the start's own place lays nothing.
+			const same = target.kind !== 'node' && target.x === startNode.x && target.y === startNode.y;
+			if (blocked || same) return;
 			const { endId: endNodeId, segment } = layRoad(
 				editor.graph,
 				startNodeId,
@@ -676,11 +707,13 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				control,
 				lanes
 			);
-			if (segment) editor.resolveSegmentCrossings([segment.id]);
+			// A footpath across car roads makes their crosswalks.
+			const laid = segment ? crossStreets(editor.graph, segment.id) : [];
+			if (laid.length) editor.resolveSegmentCrossings(laid);
 
 			editor.rebuildRoads();
 			editor.graph.save();
-			startNodeId = endNodeId;
+			startNodeId = editor.graph.nodes.has(endNodeId) ? endNodeId : null;
 			startEdge = null;
 			chainForward = forward;
 			cutForStart = false;

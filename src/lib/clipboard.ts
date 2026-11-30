@@ -3,10 +3,12 @@ import type { JunctionData, NodeData, SegmentData } from './core/types';
 import { cloneLanes } from './core/lane-template';
 import { mapJunction } from './core/junction-data';
 import { outOf } from './core/segment-curve';
+import { holdsKind } from './modes/picking';
 
-// Copied roads as saved, with their nodes (junction edits naming the copied
-// roads by their old ids), to place as a floating copy or to paste their
-// lanes onto other roads.
+// Copied roads as saved, with their nodes and the crosswalks on them
+// (junction edits, crosswalks and joins naming the copied roads and
+// crosswalks by their old ids), to place as a floating copy or to paste
+// their lanes onto other roads.
 export interface SegmentClipboard {
 	kind: 'segments';
 	nodes: NodeData[];
@@ -43,6 +45,9 @@ export function copySegments(editor: Editor): SegmentClipboard | null {
 		for (const node of ends) if (node && !nodes.has(node.id)) nodes.set(node.id, node.toJSON());
 		segments.push(segment.toJSON());
 	}
+	for (const node of graph.nodes.values())
+		if (node.crosswalk && segments.some((s) => s.id === node.crosswalk?.road))
+			nodes.set(node.id, node.toJSON());
 	return segments.length ? { kind: 'segments', nodes: [...nodes.values()], segments } : null;
 }
 
@@ -108,6 +113,9 @@ function pasteLanes(editor: Editor, clipboard: SegmentClipboard) {
 		const segment = editor.graph.segments.get(id);
 		if (segment) segment.lanes = cloneLanes(source.lanes);
 	}
+	editor.graph.keepKinds(
+		[...editor.selectedSegments].flatMap((id) => editor.graph.segments.get(id) ?? [])
+	);
 	editor.rebuildRoads();
 	editor.refreshSelectionVisuals();
 	editor.graph.save();
@@ -117,7 +125,8 @@ function pasteNodeConnections(editor: Editor, clipboard: NodeClipboard) {
 	const node = editor.graph.nodes.get([...editor.selectedNodes][0]);
 	if (!node) return;
 	const arms = sortedArms(editor, node.id);
-	if (arms.length !== clipboard.arms) return;
+	// A footpath node is no junction: it takes no edits.
+	if (arms.length !== clipboard.arms || holdsKind(editor, node, false)) return;
 	const segmentOf = (road: string) => editor.graph.segments.get(arms[Number(road.slice(3))] ?? '');
 	node.junction = mapJunction(
 		clipboard.junction,

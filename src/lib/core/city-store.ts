@@ -3,7 +3,7 @@ import type { CameraState, CityRecord, CitySummary, GraphData } from './types';
 // The shape of saved cities and examples. Bump it whenever the saved graph's
 // shape changes: anything written with another version is ignored, never
 // migrated, so a library from an older build starts clean.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 // The user's own cities live in localStorage, in dev exactly as in production.
 const INDEX_KEY = 'citynista:cities';

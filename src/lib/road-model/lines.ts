@@ -319,7 +319,7 @@ function frameEdges(sa: EndInfo[], sb: EndInfo[]) {
 // the other's: the paths are put in order across the node at every station,
 // and each station's lines chained into polylines. They are read between the
 // roads with car lanes on either side, each side led by its first such road
-// (a footpath leaving one side has no paths to read across). Where one road
+// (a side of two-way lanes alone has no paths to read across). Where one road
 // meets one, the two outermost edge lines run smoothly from one end to the
 // other, like the verge beside them, instead of tracing whichever paths are
 // outermost (a kink where two of them swap). The sidewalks' paths (`walks`)

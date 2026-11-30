@@ -30,35 +30,13 @@ const GRAPHS: [string, GraphData][] = [
 // Rules a graph already breaks on the current drawing, left out for that
 // graph only.
 const KNOWN: Record<string, string[]> = {
-	// A footpath crossing a street through a node (arc at rest, bend moved
-	// 5 m north or south): a wedge of ground up to 2 cm wide and over half a
-	// metre long between the path's end and the crossing's sidewalk, whose
-	// square end is turned by the first step of its curve.
-	footpaths: ['crack at arc', 'crack at bend'],
 	// tee nudged south, or tee-e or tee-w north: tee-west's and tee-east's
 	// lines cross tee's.
 	'junction-materials': ['lines cross'],
-	// A sidewalk spike at (192.2, 60.9); with the spread sample moved 5 m,
-	// east: segment-284's lines cross segment-285's, west: segment-380's cross
-	// segment-451's. In those frames each pair, two
-	// arms of one junction swung together, lie over each other short of it
-	// (sidewalk, verge and a hair of lane), as do segment-289 and segment-293
-	// (sidewalk); at node-137 and node-184 a wedge of ground up to 4 cm wide
-	// opens between a road's sidewalk and the corner sidewalk. Moved west,
-	// segment-380 and segment-451, lying over each other, both lie over a
-	// sliver of node-181's paving between their mouths (0.05 m², same layer).
-	neighbourhood: [
-		'crack at node-137',
-		'crack at node-184',
-		'sidewalk spike',
-		'lines cross: segment-284 and segment-285',
-		'lines cross: segment-380 and segment-451',
-		'double cover: segment-284 and segment-285',
-		'double cover: segment-380 and segment-451',
-		'double cover: segment-380 and node-181 lane|asphalt and paving|asphalt',
-		'double cover: segment-451 and node-181 lane|asphalt and paving|asphalt',
-		'double cover: segment-289 and segment-293 walk|concrete'
-	],
+	// With the spread sample moved 5 m west: at node-94, where the
+	// collector's turn pocket meets the north-south arterial, the arterial's
+	// lines either side (segment-391, segment-393) cross the junction's.
+	neighbourhood: ['lines cross: segment-391 and node-94', 'lines cross: segment-393 and node-94'],
 	// b or c moved 5 m north or south: the merged junction's own lines cross.
 	'tight-junction': ['lines cross: b+c and b+c'],
 	// a or b moved toward the other, tightening the hairpin: the sidewalk on
@@ -283,15 +261,6 @@ for (const [name, data] of GRAPHS) {
 // same way. Each lists the rules it breaks on the current drawing, left out
 // of its walk.
 const WALKS: Record<string, string[]> = {
-	// Nearing the merge, the footpath's sidewalk runs over asphalt and paint
-	// lands on it; and in the last half metre before the two nodes draw as
-	// one (the path between them 5.5 m long or less), the sidewalk carried
-	// across t lies over j's corner sidewalk, by up to 1.1 m².
-	'short-footpath': [
-		'paint on sidewalk',
-		'sidewalk over asphalt',
-		'double cover: t and j walk|concrete'
-	],
 	// Nearing the merge, sidewalk runs over asphalt, w1j1's lines cross j1's,
 	// and in the last 1.5 m before the two junctions draw as one their corner
 	// sidewalks lie over each other.

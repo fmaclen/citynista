@@ -10,6 +10,7 @@
 	import {
 		Circle,
 		Combine,
+		Footprints,
 		Grid3x3,
 		Plus,
 		Redo2,
@@ -255,6 +256,16 @@
 			aria-pressed={editor.mode === 'split'}
 		>
 			<Scissors class="h-4 w-4" />
+		</Button>
+
+		<Button
+			variant={editor.mode === 'crosswalk' ? 'default' : 'ghost'}
+			size="icon"
+			onclick={press(() => (editor.mode = 'crosswalk'))}
+			title="Crosswalk (click a road to lay one across it)"
+			aria-pressed={editor.mode === 'crosswalk'}
+		>
+			<Footprints class="h-4 w-4" />
 		</Button>
 
 		{#if editor.joinableNodeId}

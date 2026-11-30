@@ -71,18 +71,39 @@ export interface JunctionData {
 	crossings?: JunctionCrossing[];
 	// Each approach's control set by hand (keyed by road end), over the
 	// default.
-	control?: Record<string, 'none' | 'stop' | 'yield' | 'signal'>;
+	control?: Record<string, Control>;
 	// Roads attached at the edge of the others here (by segment id), and which
 	// way they sit off them, looking out of the node along the attached road
 	// (see core/attach.ts).
 	sides?: Record<string, 'left' | 'right'>;
 }
 
+export type Control = 'none' | 'stop' | 'yield' | 'signal';
+
+// A crosswalk point (core/crosswalks.ts): a node lying on car road `road`,
+// `t` of the way along its curve, cutting nothing. `control` is how the
+// traffic approaching it is controlled; absent is none.
+export interface CrosswalkData {
+	road: string;
+	t: number;
+	control?: Control;
+}
+
+// A footpath end joined to a car road, on one side of it (looking along the
+// road's drawing direction): at a crosswalk's end (the crosswalk node), or
+// on the road's sidewalk `t` of the way along it (sidewalkAt in road-line.ts).
+export type JoinData = { side: 'left' | 'right' } & (
+	| { crosswalk: string }
+	| { road: string; t: number }
+);
+
 export interface NodeData {
 	id: string;
 	x: number;
 	y: number;
 	junction?: JunctionData;
+	crosswalk?: CrosswalkData;
+	joined?: JoinData;
 }
 
 export interface SegmentData {

@@ -59,17 +59,6 @@ export function inset(paths: Paths, d: number): Paths {
 	return out;
 }
 
-// A band `half` either side of an open polyline, square at its ends.
-export function offsetLine(points: Pt[], half: number): Paths {
-	if (points.length < 2) return [];
-	const o = new ClipperLib.ClipperOffset(2, 0.05 * SCALE);
-	const path = points.map((p) => ({ X: Math.round(p.x * SCALE), Y: Math.round(p.y * SCALE) }));
-	o.AddPath(path, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenButt);
-	const out: Paths = [];
-	o.Execute(out, half * SCALE);
-	return out;
-}
-
 // Dilate then erode: fills gaps and notches narrower than 2r.
 export const close = (paths: Paths, r: number) => offset(offset(paths, r), -r);
 // Erode then dilate: removes parts thinner than 2r and rounds corners.

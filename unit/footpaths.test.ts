@@ -1,95 +1,134 @@
 import { expect, test } from 'bun:test';
-import { buildModel, readScene } from './model';
-import { area, fromPath, intersect, toPath, union, type Paths } from '../src/lib/road-model/clip';
-import type { Crossing } from '../src/lib/road-model/description';
+import { readdirSync, readFileSync } from 'node:fs';
+import { buildModel, liveShape, pieces, readScene } from './model';
+import { createLanesFrom } from '../src/lib/core/lane-template';
+import { carries } from '../src/lib/core/lane-types';
+import { PlaceBuilder } from '../src/lib/core/place';
+import { keepKinds } from '../src/lib/core/separate';
+import type { GraphData } from '../src/lib/core/types';
+import { check } from '../src/lib/road-model/checks';
+import { inside, toPath } from '../src/lib/road-model/clip';
 import { curveBetween } from '../src/lib/road-model/geometry';
+import { Drawing } from '../src/lib/road-model/drawing';
 
-// Footpaths meeting streets, each drawn the way the editor draws it, side by
-// side in e2e/scenes/footpaths.json along y = 0 (all streets two lanes with
-// a 2 m sidewalk each side, all paths one 2 m walk unless said):
-// - cross (x 0): a straight path crossing a street at a node;
-// - arc (x 120): a path drawn on a curve through a node on a street;
-// - leave (x 240): a path carrying on from a street's end along its middle,
-//   joined to its north sidewalk;
-// - eased (x 360): the same with a slight curve, its taper set long by hand;
-// - corner (x 480): a path turning north off a street's end, joined to both
-//   its sidewalks;
-// - bend (x 610): a 6 m path straight across a street on a curve, at a node
-//   where the street heads south-east, (1, 2) across it.
-// Each test checks its case's drawing off the road model.
+// Footpaths (segments with no vehicle lane) are a network of their own: a
+// node holds car roads or footpaths, never both (core/separate.ts). In the
+// scene e2e/scenes/footpaths.json a street runs north-south through `cross`
+// and two paths cross it on a node of their own there.
 
-const sum = (paths: Paths) => paths.reduce((s, p) => s + Math.abs(area(p)), 0);
+const scene = () => liveShape(readScene('footpaths'));
+const kindsAt = (graph: ReturnType<typeof scene>, nodeId: string) =>
+	new Set(
+		graph.nodes.get(nodeId)!.connectedSegments.map((s) => carries(graph.segments.get(s)!.lanes))
+	);
 
-const build = () => buildModel(readScene('footpaths'));
-
-// A crossing's runs of one kind (its paving: refuges and sidewalk paving).
-const runs = (c: Crossing, kind: 'zebra' | 'paved') =>
-	c.runs.filter((r) => r.kind === kind).flatMap((r) => r.rings.map(toPath));
-// The sidewalk carried across a node: its rings, or its ribbons' outlines.
-const walks = (id: string) =>
-	build()
-		.scene.node(id)!
-		.surfaces.filter((s) => s.role === 'walk')
-		.flatMap((s) =>
-			Array.isArray(s.shape)
-				? s.shape.map(toPath)
-				: [toPath([...s.shape.left, ...[...s.shape.right].reverse()])]
-		);
-
-test('a footpath crossing a street runs on over its sidewalks as paving', () => {
-	const crossing = build().scene.node('cross')!.crossings[0];
-	// Up to the zebra it is the path's own paving.
-	expect(sum(runs(crossing, 'paved'))).toBeGreaterThan(2 * 2 * 1.5);
-	expect(sum(runs(crossing, 'zebra'))).toBeGreaterThan(0);
+test('a road whose lanes change kind leaves the node where the other kind remains', () => {
+	const graph = scene();
+	// Of the two paths on their own node at `cross`, one made a street moves
+	// on to another, the other path stays.
+	const east = graph.segments.get('cross-path-e')!;
+	const paths = east.startNodeId;
+	east.lanes = createLanesFrom('street');
+	keepKinds(graph, [east]);
+	expect(graph.nodes.get(paths)!.connectedSegments).toEqual(['cross-path-w']);
+	expect(kindsAt(graph, east.startNodeId)).toEqual(new Set([true]));
+	// A street half made a path leaves `cross` to the street's other half,
+	// and the edits there naming it go with it: a footpath node is no junction.
+	const north = graph.segments.get('cross-street-b')!;
+	graph.nodes.get('cross')!.junction = { setbacks: { 'cross-street-a': 2, 'cross-street-b': 4 } };
+	north.lanes = createLanesFrom('path');
+	keepKinds(graph, [north]);
+	expect(graph.nodes.get('cross')!.connectedSegments).toEqual(['cross-street-a']);
+	expect(graph.nodes.get('cross')!.junction).toEqual({ setbacks: { 'cross-street-a': 2 } });
+	expect(graph.nodes.get(north.startNodeId)).toMatchObject({ x: 0, y: 0 });
 });
 
-test('a footpath drawn on a curve through a node on a street crosses it there', () => {
-	const node = build().scene.node('arc')!;
-	expect(node.crossings).toHaveLength(1);
-	const zebra = runs(node.crossings[0], 'zebra');
-	expect(sum(zebra)).toBeGreaterThan(0);
-	// Its stripes lie square to the line between the path ends, across the
-	// street (which runs north-south): each one taller than it is wide.
-	for (const stripe of zebra.map(fromPath)) {
-		const xs = stripe.map((p) => p.x);
-		const ys = stripe.map((p) => p.y);
-		expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(Math.max(...xs) - Math.min(...xs));
+test('footpaths are paved node to node, and each of their nodes paves a round joint', () => {
+	const { derived, scene: drawing } = buildModel(readScene('footpaths'));
+	const live = scene();
+	const junctions = new Set(derived.place.junctions.flatMap((j) => j.members));
+	for (const s of live.segments.values()) {
+		if (carries(s.lanes)) continue;
+		const road = derived.place.roads.find((r) => r.id === s.id)!;
+		const [a, b] = [live.nodes.get(s.startNodeId)!, live.nodes.get(s.endNodeId)!];
+		// Untrimmed: the road's line runs from one node to the other.
+		expect(road.points[0]).toMatchObject({ x: a.x, y: a.y });
+		expect(road.points.at(-1)).toMatchObject({ x: b.x, y: b.y });
+		for (const n of [a, b]) {
+			expect(junctions.has(n.id)).toBe(false);
+			const joint = derived.place.joints.find((j) => j.id === n.id)!;
+			expect(joint.roads).toContain(s.id);
+			// The path's square end lies inside the joint's disc.
+			const disc = drawing.joint(n.id)!.surfaces[0].shape as { x: number; y: number }[][];
+			const end = drawing.road(s.id)!;
+			const k = n === a ? 0 : end.along.length - 1;
+			for (const edge of [end.edges[0], end.edges.at(-1)!]) {
+				const p = edge[k];
+				const nudged = { x: p.x + (joint.at.x - p.x) * 0.01, y: p.y + (joint.at.y - p.y) * 0.01 };
+				expect(inside(disc.map(toPath), nudged)).toBe(true);
+			}
+		}
 	}
+	expect(check(drawing)).toEqual([]);
 });
 
-test('a footpath leaving a street off its sidewalk eases across over a taper', () => {
-	const { derived } = build();
-	// It steps 4.5 m across (the sidewalk's middle to the street's), so its
-	// node is at least three times that long.
-	const street = derived.spans.get('leave-street')!;
-	const path = derived.spans.get('leave-path')!;
-	const taper = street.total - street.d0 - street.length + path.d0;
-	expect(taper).toBeGreaterThanOrEqual(3 * 4.5 - 0.01);
+// Every test scene and the neighbourhood example, with every footpath taken
+// out of it.
+const withoutPaths = (data: GraphData): GraphData => ({
+	nodes: data.nodes,
+	segments: data.segments.filter((s) => carries(s.lanes))
 });
 
-test('a footpath set on a long taper by hand follows an eased curve', () => {
-	const band = union(walks('eased'));
-	// A quarter of the way along, an even S has moved about a sixth of the
-	// way across (smoothstep(¼) = 0.16); a straight run with rounded ends
-	// has moved about a fifth.
-	const xs = band.flatMap(fromPath).map((p) => p.x);
-	const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-	// The band's middle where a thin north-south slice cuts it at x.
-	const middle = (x: number) => {
-		const slice = [
-			{ x: x - 0.05, y: -50 },
-			{ x: x + 0.05, y: -50 },
-			{ x: x + 0.05, y: 50 },
-			{ x: x - 0.05, y: 50 }
-		];
-		const ys = intersect(band, [toPath(slice)])
-			.flatMap(fromPath)
-			.map((p) => p.y);
-		return (Math.min(...ys) + Math.max(...ys)) / 2;
+// The first place two values differ by more than a micrometre, or null.
+function differs(a: unknown, b: unknown, at = ''): string | null {
+	if (typeof a === 'number' && typeof b === 'number')
+		return Math.abs(a - b) < 1e-6 ? null : `${at}: ${a} vs ${b}`;
+	if (typeof a !== 'object' || typeof b !== 'object' || !a || !b)
+		return a === b ? null : `${at}: ${String(a)} vs ${String(b)}`;
+	if (a instanceof Map && b instanceof Map)
+		return differs(Object.fromEntries(a), Object.fromEntries(b), at);
+	const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+	for (const k of keys) {
+		const d = differs(
+			(a as Record<string, unknown>)[k],
+			(b as Record<string, unknown>)[k],
+			`${at}.${k}`
+		);
+		if (d) return d;
+	}
+	return null;
+}
+
+const graphs: [string, GraphData][] = [
+	...readdirSync('e2e/scenes').map((f): [string, GraphData] => [
+		f,
+		readScene(f.replace('.json', ''))
+	]),
+	['neighbourhood', JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph]
+];
+
+test('the car roads and junctions draw the same with and without footpaths', () => {
+	const draw = (data: GraphData) => {
+		const derived = new PlaceBuilder().build(liveShape(structuredClone(data)));
+		const drawing = new Drawing(derived.place, derived.geos);
+		drawing.build();
+		const paths = new Set(
+			data.segments.filter((s) => !carries(s.lanes)).map((s) => `road:${s.id}`)
+		);
+		return new Map(
+			[...pieces(drawing)].filter(([id]) => !paths.has(id) && !id.startsWith('joint:'))
+		);
 	};
-	const [y0, y1] = [middle(x0 + 0.3), middle(x1 - 0.3)];
-	const quarter = (middle(x0 + (x1 - x0) / 4) - y0) / (y1 - y0);
-	expect(quarter).toBeLessThan(0.17);
+	let compared = 0;
+	for (const [name, data] of graphs) {
+		if (data.segments.every((s) => carries(s.lanes))) continue;
+		const [a, b] = [draw(data), draw(withoutPaths(data))];
+		expect([name, ...a.keys()]).toEqual([name, ...b.keys()]);
+		for (const [id, piece] of b)
+			expect([name, id, differs(a.get(id), piece)]).toEqual([name, id, null]);
+		compared++;
+	}
+	expect(compared).toBeGreaterThan(3);
 });
 
 test('ends nearly in line are joined by an even S, not a straight run', () => {
@@ -105,47 +144,4 @@ test('ends nearly in line are joined by an even S, not a straight run', () => {
 	// Its handles are a third of the chord, so it moves along evenly.
 	expect(pts[10].x).toBeGreaterThan(14 / 4 - 0.5);
 	expect(pts[10].x).toBeLessThan(14 / 4 + 0.5);
-});
-
-test('a footpath joined to both sidewalks of a street end leaves no paving between', () => {
-	const paving = build()
-		.scene.node('corner')!
-		.surfaces.filter((s) => s.role === 'paving')
-		.flatMap((s) => (Array.isArray(s.shape) ? s.shape.map(toPath) : []));
-	expect(sum(paving)).toBeLessThan(0.01);
-	// Both walks still cross: about 2 m wide each, over the bend.
-	expect(sum(walks('corner'))).toBeGreaterThan(2 * 2 * 5);
-});
-
-test('a wide footpath crossing a street on a curve reads as a straight crossing', () => {
-	const node = build().scene.node('bend')!;
-	// The street carries on through with its lines, either side of the
-	// crossing (about y = 0, 6 m wide): both edge lines and the double yellow.
-	for (const side of [-1, 1]) {
-		const here = node.markings.filter((m) => m.line.every((p) => p.y * side > 3));
-		expect(here.filter((m) => m.colour === 'white')).toHaveLength(2);
-		expect(here.filter((m) => m.colour === 'yellow')).toHaveLength(2);
-	}
-	expect(node.markings).toHaveLength(8);
-	const crossing = node.crossings.find((c) => sum(runs(c, 'zebra')) > 0)!;
-	// The path's paving runs up to the curb.
-	expect(sum(runs(crossing, 'paved'))).toBeGreaterThan(6 * 2 * 2);
-	// The zebra is as wide as the path (6 m, about y = 0)...
-	const stripes = runs(crossing, 'zebra').map(fromPath);
-	for (const p of stripes.flat()) expect(Math.abs(p.y)).toBeLessThan(3.05);
-	// ...and its stripes run along the street: their edges, weighted by
-	// length, lie along (1, 2) to within 10°.
-	let c2 = 0;
-	let s2 = 0;
-	for (const stripe of stripes)
-		stripe.forEach((p, i) => {
-			const q = stripe[(i + 1) % stripe.length];
-			const angle = Math.atan2(q.y - p.y, q.x - p.x);
-			const l = Math.hypot(q.x - p.x, q.y - p.y);
-			c2 += l * Math.cos(2 * angle);
-			s2 += l * Math.sin(2 * angle);
-		});
-	const along = Math.atan2(s2, c2) / 2;
-	const street = Math.atan2(2, 1);
-	expect(Math.abs(Math.sin(along - street))).toBeLessThan(Math.sin((10 * Math.PI) / 180));
 });

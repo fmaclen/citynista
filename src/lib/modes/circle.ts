@@ -10,6 +10,7 @@ import { ENDPOINT_EXCLUSION, splitSegment } from '../core/crossings';
 import { getQuadraticBezierPoint } from '../geometry/bezier';
 import { DIRECTION_HANDLE, disposeHandleObject, handleObject } from '../rendering/handle-shapes';
 import { nodeHitAt } from './picking';
+import { carries } from '../core/lane-types';
 import { ghostCursor, roadGhost } from './ghost';
 
 // The circle tool: click a centre, move out to set the radius, click to lay
@@ -103,10 +104,12 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 	// road's paint crosses a little to one side), and that point is on the
 	// circle. A road whose own end is within ENDPOINT_EXCLUSION of the
 	// crossing is not cut into a sliver: that end node moves onto the circle
-	// there and becomes the ring's node.
-	const crossingsOf = (c: Pt, r: number) => {
+	// there and becomes the ring's node. Only roads of the ring's own kind
+	// (`car`) are met.
+	const crossingsOf = (c: Pt, r: number, car: boolean) => {
 		const found: Crossing[] = [];
 		for (const segment of editor.graph.segments.values()) {
+			if (carries(segment.lanes) !== car) continue;
 			const a = editor.graph.nodes.get(segment.startNodeId);
 			const b = editor.graph.nodes.get(segment.endNodeId);
 			if (!a || !b) continue;
@@ -255,7 +258,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		const r = editor.gridEnabled && !freeHeld ? Math.round(reach / g) * g : reach;
 		if (r < Math.max(getTotalWidth(lanes), ENDPOINT_EXCLUSION * 1.5)) return null;
 		const angle = Math.atan2(y - centre.y, x - centre.x);
-		const crossings = crossingsOf(centre, r);
+		const crossings = crossingsOf(centre, r, carries(lanes));
 		const points = ringPoints(crossings, angle);
 		return { c: centre, r, angle, lanes, oneWay, crossings, points };
 	};

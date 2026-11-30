@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { GraphData } from '../src/lib/core/types';
+import type { Place } from '../src/lib/road-model/model';
 import { openScene, liveGraph, screenAt, type Pt } from './app';
-import { attachedEnd } from '../unit/model';
 
 // Scene two-way-end: a Street from a (0, 0) east to b (60, 0). At a, its
 // north edge (z < 0) carries the lane running out of the road (backward,
@@ -29,6 +29,14 @@ const ghostGraph = (page: Page) =>
 const ghostLook = (page: Page) =>
 	page.evaluate(() => (window as unknown as { __ghostLook: () => Look }).__ghostLook());
 
+// Where the new road's end at a is drawn, moved to the edge it is attached
+// at, in the ghost's road model or the map's.
+const endAtA = (page: Page, model: '__ghostModel' | '__roadModel') =>
+	page.evaluate((m) => {
+		const place = (window as unknown as Record<string, () => Place>)[m]();
+		return Object.values(place.junctions.find((j) => j.id === 'a')!.anchors!)[0];
+	}, model);
+
 const added = (data: GraphData) => data.segments.filter((s) => s.id !== 'street');
 const directions = (data: GraphData) => added(data)[0].lanes.map((l) => l.direction);
 
@@ -40,10 +48,7 @@ test.describe('Drawing at a road edge', () => {
 		await click(page, NORTH);
 		// The north edge: the road's end sits north of a's line, whichever way
 		// the far end goes, flipped (F) or not.
-		const north = async () => {
-			const graph = await ghostGraph(page);
-			expect(attachedEnd(graph, added(graph)[0].id, 'a').y).toBeLessThan(-1);
-		};
+		const north = async () => expect((await endAtA(page, '__ghostModel')).y).toBeLessThan(-1);
 		await hover(page, at(-30, 5));
 		await north();
 		await hover(page, at(-5, 25));
@@ -55,8 +60,7 @@ test.describe('Drawing at a road edge', () => {
 		await page.screenshot({ path: testInfo.outputPath('edge-kept-flipped.png') });
 		await click(page, at(-5, 25));
 
-		const data = await liveGraph(page);
-		expect(attachedEnd(data, added(data)[0].id, 'a').y).toBeLessThan(-1);
+		expect((await endAtA(page, '__roadModel')).y).toBeLessThan(-1);
 	});
 
 	test('a one-way road started at an edge runs with the lane it starts on', async ({

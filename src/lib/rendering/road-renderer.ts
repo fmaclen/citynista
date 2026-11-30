@@ -67,6 +67,12 @@ export class RoadRenderer {
 			live.add(`junction:${j.id}`);
 			this.place(`junction:${j.id}`, description);
 		}
+		for (const joint of derived.place.joints) {
+			const description = scene.joint(joint.id);
+			if (!description || (only && !only.nodes.has(joint.id))) continue;
+			live.add(`joint:${joint.id}`);
+			this.place(`joint:${joint.id}`, description);
+		}
 		for (const [id, piece] of this.pieces) {
 			if (live.has(id)) continue;
 			this.dispose(piece.group);

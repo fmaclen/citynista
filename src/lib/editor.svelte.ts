@@ -8,7 +8,7 @@ import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } fro
 import { cloneLanes, defaultHotbar, HOTBAR_SIZE, reverseLanes } from './core/lane-template';
 import { resolveCrossings } from './core/crossings';
 import { join, joinPlan } from './core/join';
-import { nodePoint } from './core/road-line';
+import { crosswalkBand, nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
 import type { Control } from './road-model/model';
 import { SceneManager, GRID_SUB } from './rendering/scene.svelte';
@@ -31,6 +31,7 @@ import { setupBulldozeMode } from './modes/bulldoze';
 import { setupSplitMode } from './modes/split';
 import { setupConnectorMode, type ConnectorEndpoint } from './modes/connector';
 import { setupPlaceMode } from './modes/place';
+import { carries } from './core/lane-types';
 import {
 	copySegments,
 	copySelection,
@@ -185,6 +186,9 @@ export class Editor {
 	highlightedLane = $state<number | null>(null);
 	// Draw mode only draws with lanes: an armed empty slot leaves the map inert.
 	private drawing = $derived(this.mode === 'draw' && (this.activeBrush?.lanes.length ?? 0) > 0);
+	// Whether the armed brush lays car roads: a draw in progress whose brush
+	// changes kind starts over, its first click undone (core/separate.ts).
+	private drawsCar = $derived(carries(this.activeBrush?.lanes ?? []));
 
 	private modeHandlers: ModeHandlers | null = null;
 	private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
@@ -210,6 +214,7 @@ export class Editor {
 		$effect(() => {
 			const mode = this.mode;
 			void this.drawing;
+			void this.drawsCar;
 			untrack(() => this.setupMode(mode));
 		});
 	}
@@ -226,7 +231,7 @@ export class Editor {
 			this.fps = fps;
 		});
 		const { scene, screenSized } = this.sceneManager;
-		this.nodeRenderer = new NodeRenderer(scene, screenSized);
+		this.nodeRenderer = new NodeRenderer(scene, screenSized, this.sceneManager.beforeFrame);
 		this.roadRenderer = new RoadRenderer(scene);
 		scene.background = new THREE.Color(COLOURS.ground);
 		this.selectionRenderer = new SelectionRenderer(scene, screenSized);
@@ -411,6 +416,9 @@ export class Editor {
 				for (const lane of segment.lanes) if (!before.includes(lane)) delete lane.id;
 				segment.ensureLaneIds();
 			}
+			this.graph.keepKinds(
+				[...this.selectedSegments].flatMap((id) => this.graph.segments.get(id) ?? [])
+			);
 			this.rebuildRoads();
 			this.refreshSelectionVisuals();
 			if (!live) this.graph.save();
@@ -763,15 +771,16 @@ export class Editor {
 	}
 
 	// Draws the map as the graph now stands: roads, junctions, the handles
-	// on the selection, and every node's ring where its roads meet (rings
-	// come and go with their nodes).
+	// on the selection, and every node's ring where its roads meet, or its
+	// band where it is a crosswalk (rings come and go with their nodes).
 	rebuildRoads() {
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.nodeRenderer.keepOnly(this.graph.nodes);
 		for (const node of this.graph.nodes.values()) {
-			this.nodeRenderer.setPosition(node, nodePoint(this.graph, node));
+			const band = node.crosswalk && ((g: number) => crosswalkBand(this.graph, node, g));
+			this.nodeRenderer.setPosition(node, nodePoint(this.graph, node), band);
 		}
 	}
 
@@ -856,8 +865,8 @@ export class Editor {
 			this.modeHandlers = setupCircleMode(this);
 		} else if (mode === 'bulldoze') {
 			this.modeHandlers = setupBulldozeMode(this);
-		} else if (mode === 'split') {
-			this.modeHandlers = setupSplitMode(this);
+		} else if (mode === 'split' || mode === 'crosswalk') {
+			this.modeHandlers = setupSplitMode(this, mode === 'crosswalk');
 		} else if (mode === 'connector') {
 			this.modeHandlers = setupConnectorMode(this);
 		} else if (mode === 'place') {

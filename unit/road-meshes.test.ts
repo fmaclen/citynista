@@ -2,7 +2,14 @@ import { expect, test } from 'bun:test';
 import { AlwaysDepth, BufferGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three';
 import { check } from '../src/lib/road-model/checks';
 import { toPath, toRings } from '../src/lib/road-model/clip';
-import type { Material, RoadDescription, Role } from '../src/lib/road-model/description';
+import type {
+	Description,
+	Material,
+	RoadDescription,
+	Role
+} from '../src/lib/road-model/description';
+import { createLanesFrom } from '../src/lib/core/lane-template';
+import type { Lane } from '../src/lib/core/types';
 import { crossesItself, ribbonOf, samplePath, signedArea } from '../src/lib/road-model/geometry';
 import type { Drawing } from '../src/lib/road-model/drawing';
 import {
@@ -14,7 +21,7 @@ import {
 } from '../src/lib/rendering/road-meshes';
 import { COLOURS } from '../src/lib/rendering/road-palette';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
-import { liveShape, readScene } from './model';
+import { buildModel, liveShape, readScene } from './model';
 
 // A description drawn by hand, as a native drawer will hand one over: the
 // renderer's triangles cover what it describes, and nothing else.
@@ -90,6 +97,41 @@ test('a concrete car lane is painted in the concrete of the sidewalk, not asphal
 	expect(area(batches[0].tris)).toBeCloseTo(30 * 3.5 + 30 * 2, 6);
 });
 
+test('footpaths paint beneath every car piece, and a joint beneath its paths', () => {
+	const lane = (material: Lane['material'], width: number): Lane => ({
+		role: 'pedestrian',
+		material,
+		width,
+		direction: 'bidirectional'
+	});
+	// A street east-west, and over it a path of concrete with a wider grass
+	// lane, turning east at p onto a dirt path.
+	const { scene } = buildModel({
+		nodes: [
+			{ id: 'a', x: -30, y: 0 },
+			{ id: 'b', x: 30, y: 0 },
+			{ id: 'o', x: 0, y: -20 },
+			{ id: 'p', x: 0, y: 20 },
+			{ id: 'q', x: 20, y: 20 }
+		],
+		segments: [
+			{ id: 'street', startNodeId: 'a', endNodeId: 'b', lanes: createLanesFrom('street') },
+			{
+				id: 'path',
+				startNodeId: 'o',
+				endNodeId: 'p',
+				lanes: [lane('concrete', 1.5), lane('grass', 3)]
+			},
+			{ id: 'dirt', startNodeId: 'p', endNodeId: 'q', lanes: [lane('dirt', 2)] }
+		]
+	});
+	const levels = (d: Description) => trianglesOf(d).map((b) => b.level);
+	const street = levels(scene.road('street')!);
+	const paths = [...levels(scene.road('path')!), ...levels(scene.road('dirt')!)];
+	expect(Math.max(...paths)).toBeLessThan(Math.min(...street));
+	expect(Math.max(...levels(scene.joint('p')!))).toBeLessThan(Math.min(...paths));
+});
+
 test('a strip folded over by a tight bend leaves as rings', () => {
 	const left = [
 		{ x: 0, y: 0 },
@@ -112,7 +154,11 @@ test('a strip folded over by a tight bend leaves as rings', () => {
 const rules = (roads: Record<string, RoadDescription>) =>
 	check({
 		build: () => {},
-		place: { roads: Object.keys(roads).map((id) => ({ id })), junctions: [] },
+		place: {
+			roads: Object.keys(roads).map((id) => ({ id, lanes: [{ kind: 'drive' }] })),
+			junctions: [],
+			joints: []
+		},
 		road: (id: string) => roads[id],
 		node: () => undefined
 	} as unknown as Drawing);
@@ -203,7 +249,7 @@ test('a row of give-way teeth that just fits is drawn whole however the road is 
 
 test('the renderer paints every layer in one plane, bottom layer first', () => {
 	const three = new Scene();
-	new RoadRenderer(three).update(liveShape(readScene('setbacks')) as never);
+	new RoadRenderer(three).update(liveShape(readScene('setbacks')));
 	const meshes: Mesh<BufferGeometry, MeshBasicMaterial>[] = [];
 	three.traverse((o) => {
 		if (o instanceof Mesh) meshes.push(o);

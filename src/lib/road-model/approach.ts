@@ -5,16 +5,16 @@
 import { arrowOutline, arrowWidth, type Move } from './arrows';
 import type { EndCut, NodeDescription, Sign } from './description';
 import type { EndInfo, RoadGeo } from './ends';
-import { dot, frameAt, neg, offsetPoint } from './geometry';
+import { crossSection, dot, frameAt, neg, offsetPoint, type PathSample } from './geometry';
 import { INSET } from './lines';
 import {
 	type Connection,
+	type Control,
 	type End,
 	endKey,
 	type Junction,
 	laneKey,
 	type Road,
-	isRoadway,
 	isTravel
 } from './model';
 import { STOP_LINE, YIELD_HEIGHT } from './paint';
@@ -23,6 +23,10 @@ export const CROSSING_DEPTH = 3;
 // Where a junction's crossing sits by default: its middle this far from the
 // road's end, just clear of the corners.
 export const CROSSING_FROM_END = 0.5 + CROSSING_DEPTH / 2;
+// How far from either end of its road a crossing `depth` deep sits at least:
+// a deeper one (a crosswalk point under a wide footpath) half its extra depth
+// further in, so it stays as clear of the corners.
+export const crossingRoom = (depth: number) => CROSSING_FROM_END + (depth - CROSSING_DEPTH) / 2;
 
 const STOP_GAP = 1;
 
@@ -36,13 +40,15 @@ const CROSSING_TO_STOP = 1;
 // How far a stop line's back edge sits behind the crossing or road end in
 // front of it: room enough for a median's nose to come forward past the stop
 // line, so the lines along the median run straight beside its end.
-const STOP_ROOM = CROSSING_TO_STOP + STOP_GAP;
+export const STOP_ROOM = CROSSING_TO_STOP + STOP_GAP;
 
 // How far back from a road's end (its `end`, a road of `length`) the crossing
-// at that end reaches, or 0 when none lies there.
+// at that end reaches, or 0 when none lies there. A crosswalk point's
+// (`whole`) is none: it changes nothing of the junction at either end.
 function crossingReach(road: Road, length: number, end: 'start' | 'end') {
 	let reach = 0;
 	for (const c of road.crossings ?? []) {
+		if (c.whole) continue;
 		const d = end === 'start' ? c.at : length - c.at;
 		// Only the end it is nearer counts it: on a short road between two
 		// junctions, the far end keeps its stop line where it was.
@@ -73,13 +79,50 @@ export const APPROACH_PAINT =
 	STOP_GAP / 2 +
 	Math.max(STOP_GAP / 2, YIELD_HEIGHT);
 
+// What a crosswalk point's control lays on its road (`d` metres along it):
+// a stop line, or a row of give-way teeth pointing back up the road, across
+// the travel lanes running toward it on each side, as at a junction's
+// approach (approachesOf below): the stop line's back edge STOP_ROOM short
+// of the crossing (`depth` deep), the teeth half a stop gap nearer. On a
+// side with a sign the road's lines stop at that back edge (describeRoad in
+// road.ts).
+export function crosswalkSigns(
+	road: Road,
+	path: PathSample,
+	d: number,
+	control: Control,
+	depth = CROSSING_DEPTH
+) {
+	const signs: Sign[] = [];
+	if (control === 'none') return signs;
+	const back = depth / 2 + STOP_ROOM - (control === 'yield' ? STOP_GAP : STOP_LINE) / 2;
+	for (const [dir, k] of [
+		['fwd', -1],
+		['back', 1]
+	] as const) {
+		const s = d + k * back;
+		if (s < 0 || s > path.length) continue;
+		const spans = crossSection(road, s).filter((sp) => sp.lane.dir === dir && isTravel(sp.lane));
+		if (!spans.length) continue;
+		const f = frameAt(path, s);
+		const a = offsetPoint(f.p, f.n, Math.min(...spans.map((sp) => sp.left)) + 0.15);
+		const b = offsetPoint(f.p, f.n, Math.max(...spans.map((sp) => sp.right)) - 0.15);
+		const end: End = dir === 'fwd' ? 'end' : 'start';
+		const lanes = spans.map((sp) => ({ road: road.id, end, lane: sp.lane.id }));
+		const toward = k < 0 ? neg(f.t) : f.t;
+		signs.push(
+			control === 'yield' ? { kind: 'yield', lanes, a, b, toward } : { kind: 'stop', lanes, a, b }
+		);
+	}
+	return signs;
+}
+
 // What a node asks of a road ending at it (`end` of the road `geo`): where
 // its paint stops and its median ends. Lanes carried on across the node
 // (`carried`) run on, their medians up to the outline; lines carried on alone
 // (`linesOn`) meet the node's at the outline, the medians keeping their
 // noses. Otherwise the paint stops `setback` back, at least half a metre
-// short of the outline, clear of anything painted across the node; a
-// walk-only road's paint stops short of the sidewalk it meets.
+// short of the outline, clear of anything painted across the node.
 export function endCut(
 	junction: Junction,
 	geo: RoadGeo,
@@ -90,7 +133,7 @@ export function endCut(
 	const crossing = crossingReach(road, path.length, end) > 0;
 	if (!crossing && carried) return { paint: 0, nose: 0 };
 	if (!crossing && linesOn) return { paint: 0, nose: 0.5 };
-	const paint = road.lanes.some(isRoadway) ? Math.max(0.5, setback) : 2;
+	const paint = Math.max(0.5, setback);
 	// A median's nose stops half a metre behind the paint; at a stop line it
 	// comes forward past it, its lines (the inset round it) stopping half a
 	// metre short of the crossing or the road's end.

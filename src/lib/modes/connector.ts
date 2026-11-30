@@ -17,6 +17,7 @@ import { crossSection, frameAt, offsetPoint, project } from '../road-model/geome
 import { CROSSING_HANDLE, hitsHandle } from '../rendering/handle-shapes';
 import { HANDLE_HIT_SLACK_PX, LANE_DOT_PX } from '../rendering/editor-palette';
 import { pickAt } from './picking';
+import { nodePoint } from '../core/road-line';
 
 // The lane connector: a transient mode scoped to one node (entered by
 // double-clicking it). Each lane shows a dot at its mouth: a filled disc where
@@ -28,7 +29,8 @@ import { pickAt } from './picking';
 // handle: drag the handle to slide it along the road, click it to switch
 // the crossing off (a hollow handle) or on again. Dragging between
 // the two sidewalk dots of one road adds a crossing there. A badge on each
-// approach steps its control through none, stop, yield and signal.
+// approach steps its control through none, stop, yield and signal, as one
+// on a crosswalk point steps the crosswalk's.
 //
 // The mode is modal: while it's open nothing else hovers or selects. Clicking a
 // road or node is ignored (so you can't accidentally grab the road next door);
@@ -54,12 +56,13 @@ export interface ConnectorEndpoint {
 
 type Toggle = { from: ModelLaneRef; to: ModelLaneRef };
 
-// Opens the connector on a node of two or more roads. The node's taper, and
-// with it every lane dot, holds still while its connections are edited; the
-// editor lets it go when the connector closes (`closeConnector`).
+// Opens the connector on a junction (a footpath node is none), or on a
+// crosswalk point, where it shows just its control's badge. The node's
+// taper, and with it every lane dot, holds still while its connections are
+// edited; the editor lets it go when the connector closes (`closeConnector`).
 export function openConnector(editor: Editor, nodeId: string) {
 	const node = editor.graph.nodes.get(nodeId);
-	if (!node || node.connectedSegments.length < 2) return;
+	if (!node || !(node.crosswalk || editor.roadRenderer.derived?.junctions.has(nodeId))) return;
 	editor.clearSelection();
 	editor.roadRenderer.holdTaper(nodeId);
 	editor.connectorNodeId = nodeId;
@@ -95,6 +98,12 @@ function refreshConnectors(editor: Editor) {
 		x: a.badge.x,
 		y: a.badge.y
 	}));
+	const crosswalk = connectorNode(editor);
+	if (crosswalk?.crosswalk) {
+		const at = nodePoint(editor.graph, crosswalk);
+		const control = crosswalk.crosswalk.control ?? 'none';
+		editor.controlBadges = [{ key: 'crosswalk', control, ...at }];
+	}
 	if (!junction || ends.length === 0) {
 		editor.connectorEndpoints = [];
 		editor.connectionRenderer.clear();
@@ -365,10 +374,12 @@ export function cycleControl(editor: Editor, key: string) {
 	if (!node || !current) return;
 	const order: Control[] = ['none', 'stop', 'yield', 'signal'];
 	const next = order[(order.indexOf(current) + 1) % order.length];
-	node.junction = {
-		...node.junction,
-		control: { ...(node.junction?.control ?? {}), [key]: next }
-	};
+	if (node.crosswalk) node.crosswalk = { ...node.crosswalk, control: next };
+	else
+		node.junction = {
+			...node.junction,
+			control: { ...(node.junction?.control ?? {}), [key]: next }
+		};
 	editor.rebuildRoads();
 	editor.graph.save();
 	refreshConnectors(editor);

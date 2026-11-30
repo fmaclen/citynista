@@ -8,12 +8,21 @@ import {
 	RING_THICKNESS_PX
 } from './editor-palette';
 import type { ScreenSized } from './handle-shapes';
+import type { FrameHooks } from './guide-renderer';
+
+type Pt = { x: number; y: number };
+type Band = (grow: number) => Pt[] | null;
 
 // Node markers: outline rings of one fixed size on screen (NODE_RING_PX),
 // modelled in pixels and scaled to world units per pixel each frame by the
 // scene manager. Only revealed rings are registered for that scaling.
 // Cyan means hover, yellow means selected — rings revealed as part of a
 // selection take the selected tone, rings revealed by hover the hover one.
+// A crosswalk point shows no ring: its band of stripes (`band`, its corners
+// round it grown by a given amount) is outlined instead, in the ring's tones
+// and stroke, just outside the stripes. The stroke is a fixed width on
+// screen, so a shown outline is laid out again before any frame drawn at a
+// new zoom.
 const NODE_OPACITY = 0.9;
 
 export type NodeTone = 'hover' | 'selected' | 'danger';
@@ -37,17 +46,44 @@ export class NodeRenderer {
 	private selectedNodes = new Set<string>();
 	private hoveredNode: string | null = null;
 	private revealed = new Map<string, NodeTone>();
+	private bands = new Map<string, Band>();
+	private wpp = 0;
 
-	constructor(scene: THREE.Scene, screenSized: ScreenSized) {
+	constructor(scene: THREE.Scene, screenSized: ScreenSized, beforeFrame: FrameHooks) {
 		this.scene = scene;
 		this.screenSized = screenSized;
+		beforeFrame.add((wpp) => {
+			if (wpp === this.wpp) return;
+			this.wpp = wpp;
+			for (const nodeId of this.bands.keys()) this.outline(nodeId);
+		});
+	}
+
+	// What each revealed node shows: its tone, and whether as an outline.
+	get shown() {
+		return [...this.revealed].map(([id, tone]) => ({ id, tone, outline: this.bands.has(id) }));
+	}
+
+	private outline(nodeId: string) {
+		const mesh = this.meshes.get(nodeId);
+		const band = this.bands.get(nodeId);
+		const [inner, out] = [band?.(0), band?.(RING_THICKNESS_PX * this.wpp)];
+		if (!mesh?.visible || !inner || !out) return;
+		const positions = [0, 1, 2, 3].flatMap((i) => {
+			const j = (i + 1) % 4;
+			return [out[i], out[j], inner[j], out[i], inner[j], inner[i]].flatMap((q) => [q.x, 0, q.y]);
+		});
+		if (mesh.geometry !== this.geometry) mesh.geometry.dispose();
+		mesh.geometry = new THREE.BufferGeometry();
+		mesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
 	}
 
 	createNode(node: Node) {
 		const material = new THREE.MeshBasicMaterial({
 			color: HOVER_COLOR,
 			transparent: true,
-			opacity: NODE_OPACITY
+			opacity: NODE_OPACITY,
+			side: THREE.DoubleSide
 		});
 		const mesh = new THREE.Mesh(this.geometry, material);
 
@@ -63,9 +99,16 @@ export class NodeRenderer {
 		return mesh;
 	}
 
-	// Where the ring shows (see nodePoint); a node without a ring gets one.
-	setPosition(node: Node, p: { x: number; y: number }) {
+	// Where the ring shows (see nodePoint), or the crosswalk's `band`; a node
+	// without a ring gets one.
+	setPosition(node: Node, p: Pt, band?: Band) {
 		const mesh = this.meshes.get(node.id) ?? this.createNode(node);
+		if (band) {
+			this.bands.set(node.id, band);
+			mesh.rotation.x = 0;
+			mesh.position.set(0, NODE_Y_OFFSET, 0);
+			return this.outline(node.id);
+		}
 		if (mesh.position.x !== p.x || mesh.position.z !== p.y)
 			mesh.position.set(p.x, NODE_Y_OFFSET, p.y);
 	}
@@ -81,10 +124,12 @@ export class NodeRenderer {
 			this.scene.remove(mesh);
 			this.screenSized.delete(mesh);
 			(mesh.material as THREE.Material).dispose();
+			if (mesh.geometry !== this.geometry) mesh.geometry.dispose();
 			this.meshes.delete(nodeId);
 		}
 		this.selectedNodes.delete(nodeId);
 		this.revealed.delete(nodeId);
+		this.bands.delete(nodeId);
 		if (this.hoveredNode === nodeId) {
 			this.hoveredNode = null;
 		}
@@ -149,8 +194,9 @@ export class NodeRenderer {
 		const mesh = this.meshes.get(nodeId);
 		if (!mesh) return;
 		mesh.visible = this.revealed.has(nodeId);
-		if (mesh.visible) this.screenSized.set(mesh, Infinity);
+		if (mesh.visible && !this.bands.has(nodeId)) this.screenSized.set(mesh, Infinity);
 		else this.screenSized.delete(mesh);
+		this.outline(nodeId);
 	}
 
 	clear() {
