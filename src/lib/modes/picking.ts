@@ -1,14 +1,23 @@
 import type { Editor } from '../editor.svelte';
 import type { Segment } from '../core/segment.svelte';
 import type { Node } from '../core/node.svelte';
-import { closestOnRoad, crosswalkAt, nodePoint, roadAt, sidewalkAt } from '../core/road-line';
+import {
+	closestOnRoad,
+	crosswalkAt,
+	crosswalkBand,
+	nodePoint,
+	roadAt,
+	sidewalkAt
+} from '../core/road-line';
 import { carries } from '../core/lane-types';
 import type { JoinData } from '../core/types';
 
 // A node's hit area is its ring, a fixed size on screen, so zooming in
-// uncovers the roads between close nodes. A road's is its own half width
-// with a screen-pixel floor: zoomed in, the whole road body is hoverable;
-// zoomed out, it keeps a clickable minimum.
+// uncovers the roads between close nodes; a crosswalk point's is its band
+// (crosswalkBand in road-line.ts), which beats a car node's ring and the road
+// under it, but not a footpath end's ring, half of which lies in the band
+// when the end is joined to it. A road's is its own half width with a screen-pixel floor: zoomed in,
+// the whole road body is hoverable; zoomed out, it keeps a clickable minimum.
 const SEGMENT_HIT_PX = 14;
 
 // Only nodes `takes` keeps are hit, when given.
@@ -21,8 +30,14 @@ export function nodeHitAt(
 	const radius = editor.nodeRingRadius();
 	let best: Node | null = null;
 	let bestScore = 1;
+	let banded: Node | null = null;
 	for (const node of editor.graph.nodes.values()) {
 		if (takes && !takes(node)) continue;
+		const band = node.crosswalk && crosswalkBand(editor.graph, node);
+		if (band) {
+			if (pointInQuad(worldX, worldZ, band)) banded ??= node;
+			continue;
+		}
 		const p = nodePoint(editor.graph, node);
 		const score = Math.hypot(p.x - worldX, p.y - worldZ) / radius;
 		if (score < bestScore) {
@@ -30,6 +45,7 @@ export function nodeHitAt(
 			best = node;
 		}
 	}
+	if (banded && !(best && holdsKind(editor, best, false))) return { node: banded, score: 0 };
 	return { node: best, score: bestScore };
 }
 

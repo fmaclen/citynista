@@ -36,8 +36,10 @@ const translatedNode = (node: NodeData, translation: Translation) => ({
 });
 
 // Lays the copied roads into `graph` where the placement puts them, a copied
-// node it snaps onto taking the existing node's place. Returns the new id of
-// each copied node and road.
+// node it snaps onto taking the existing node's place. A copied crosswalk
+// lies on its road's copy as far along it, and a footpath end joined to a
+// copied crosswalk or road is joined to its copy; one joined to what was not
+// copied is laid loose. Returns the new id of each copied node and road.
 function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: Placement) {
 	const nodeIds = new Map<string, string>();
 	const segmentIds = new Map<string, string>();
@@ -63,6 +65,14 @@ function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: Placemen
 				snapshot.controlY + placement.translation.dy
 			);
 		}
+	}
+	for (const { id, crosswalk: c, joined: j } of clipboard.nodes) {
+		const node = graph.nodes.get(nodeIds.get(id) ?? '');
+		const road = c && segmentIds.get(c.road);
+		if (!node || placement.snap?.clipboardNodeId === id) continue;
+		if (c && road) node.crosswalk = { ...c, road };
+		const to = j && ('crosswalk' in j ? nodeIds.get(j.crosswalk) : segmentIds.get(j.road));
+		if (j && to) node.joined = 'crosswalk' in j ? { ...j, crosswalk: to } : { ...j, road: to };
 	}
 	return { nodeIds, segmentIds };
 }
@@ -96,6 +106,7 @@ export function setupPlaceMode(editor: Editor) {
 		let best: (PlacementSnap & { distance: number; correction: Translation }) | null = null;
 
 		for (const clipboardNode of clipboard.nodes) {
+			if (clipboardNode.crosswalk) continue;
 			const translated = translatedNode(clipboardNode, translation);
 			const car = carNode(clipboardNode.id);
 			for (const existingNode of editor.graph.nodes.values()) {
@@ -230,12 +241,14 @@ export function setupPlaceMode(editor: Editor) {
 }
 
 function clipboardCentroid(clipboard: SegmentClipboard) {
+	// Crosswalk points lie wherever along their road, so they don't move it.
+	const nodes = clipboard.nodes.filter((node) => !node.crosswalk);
 	let x = 0;
 	let y = 0;
-	for (const node of clipboard.nodes) {
+	for (const node of nodes) {
 		x += node.x;
 		y += node.y;
 	}
-	const count = clipboard.nodes.length || 1;
+	const count = nodes.length || 1;
 	return { x: x / count, y: y / count };
 }

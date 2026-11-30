@@ -8,7 +8,7 @@ import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } fro
 import { cloneLanes, defaultHotbar, HOTBAR_SIZE, reverseLanes } from './core/lane-template';
 import { resolveCrossings } from './core/crossings';
 import { join, joinPlan } from './core/join';
-import { nodePoint } from './core/road-line';
+import { crosswalkBand, nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
 import type { Control } from './road-model/model';
 import { SceneManager, GRID_SUB } from './rendering/scene.svelte';
@@ -231,7 +231,7 @@ export class Editor {
 			this.fps = fps;
 		});
 		const { scene, screenSized } = this.sceneManager;
-		this.nodeRenderer = new NodeRenderer(scene, screenSized);
+		this.nodeRenderer = new NodeRenderer(scene, screenSized, this.sceneManager.beforeFrame);
 		this.roadRenderer = new RoadRenderer(scene);
 		scene.background = new THREE.Color(COLOURS.ground);
 		this.selectionRenderer = new SelectionRenderer(scene, screenSized);
@@ -771,15 +771,16 @@ export class Editor {
 	}
 
 	// Draws the map as the graph now stands: roads, junctions, the handles
-	// on the selection, and every node's ring where its roads meet (rings
-	// come and go with their nodes).
+	// on the selection, and every node's ring where its roads meet, or its
+	// band where it is a crosswalk (rings come and go with their nodes).
 	rebuildRoads() {
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.nodeRenderer.keepOnly(this.graph.nodes);
 		for (const node of this.graph.nodes.values()) {
-			this.nodeRenderer.setPosition(node, nodePoint(this.graph, node));
+			const band = node.crosswalk && ((g: number) => crosswalkBand(this.graph, node, g));
+			this.nodeRenderer.setPosition(node, nodePoint(this.graph, node), band);
 		}
 	}
 

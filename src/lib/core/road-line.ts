@@ -15,6 +15,7 @@ import { segmentEnds, type SegmentLike } from './attach';
 import { getTotalWidth } from './lane-template';
 import type { CrosswalkData, JoinData } from './types';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
+import { CROSSING_DEPTH } from '../road-model/approach';
 
 export interface Pt {
 	x: number;
@@ -183,6 +184,21 @@ export function crosswalkAt(graph: Graph, node: { crosswalk?: CrosswalkData }) {
 		y: point.y + normal.y * k * half
 	});
 	return { point, normal, left: edge(-1), right: edge(1) };
+}
+
+// A crosswalk point's band of stripes, the whole road across and its depth
+// along it, `grow` bigger all round: its corners in order round it. It is
+// what shows the crosswalk hovered or selected, and where it is picked.
+export function crosswalkBand(graph: Graph, node: { crosswalk?: CrosswalkData }, grow = 0) {
+	const at = crosswalkAt(graph, node);
+	if (!at) return null;
+	const { point: p, normal: n } = at;
+	const across = (at.right.x - p.x) * n.x + (at.right.y - p.y) * n.y + grow;
+	const along = ('depth' in at ? at.depth : CROSSING_DEPTH) / 2 + grow;
+	return [-1, 1, 1, -1].map((i, k) => ({
+		x: p.x + n.x * i * across - n.y * (k < 2 ? -along : along),
+		y: p.y + n.y * i * across + n.x * (k < 2 ? -along : along)
+	}));
 }
 
 // Where a footpath `width` wide joined to a car road's side meets it, `t`

@@ -4,7 +4,7 @@ import { carries } from '../src/lib/core/lane-types';
 import type { GraphData } from '../src/lib/core/types';
 import { Drawing } from '../src/lib/road-model/drawing';
 import type { Pt } from '../src/lib/road-model/model';
-import { liveGraph, openGraph, roadModel, screenAt } from './app';
+import { editorLook, liveGraph, openGraph, roadModel, screenAt } from './app';
 import { RAMPS } from './ramps';
 
 // Crosswalk points (core/crosswalks.ts): drawing a footpath across a street
@@ -280,6 +280,50 @@ test('a crosswalk is as deep as the widest footpath joined to it', async ({ page
 	await page.screenshot({ path: 'test-results/crosswalk-wide.png' });
 });
 
+test('a crosswalk shows and is picked by its band of stripes, the street beside it by the street', async ({
+	page
+}) => {
+	const view = screenAt(10);
+	const graph = streetOf('street');
+	graph.nodes.push(
+		{ id: 'cw', x: 0, y: 0, crosswalk: { road: 'street', t: 0.5 } },
+		{ id: 'pn', x: 0, y: -5.5, joined: { crosswalk: 'cw', side: 'left' } },
+		{ id: 'n', x: 0, y: -30 }
+	);
+	graph.segments.push({
+		id: 'north',
+		startNodeId: 'pn',
+		endNodeId: 'n',
+		lanes: createLanesFrom('path')
+	});
+	await openGraph(page, graph, 'topdown&model&cam=0,0,10');
+	const shown = async () => (await editorLook(page)).nodes;
+	// Off its middle, on the stripes near the band's corner.
+	const stripes = view(1, 2.5);
+	await page.mouse.move(stripes.x, stripes.y);
+	await expect.poll(shown).toEqual([{ id: 'cw', tone: 'hover', outline: true }]);
+	await page.screenshot({ path: 'test-results/crosswalk-hovered.png' });
+	await page.mouse.click(stripes.x, stripes.y);
+	await page.mouse.move(640, 700);
+	await expect.poll(shown).toEqual([{ id: 'cw', tone: 'selected', outline: true }]);
+	await page.screenshot({ path: 'test-results/crosswalk-selected.png' });
+	// Just past the band, the street.
+	await page.locator('canvas').click({ position: view(3, 0) });
+	const street = (await shown()).filter((n) => n.tone === 'selected');
+	expect(street.map((n) => [n.id, n.outline]).sort()).toEqual([
+		['e', false],
+		['w', false]
+	]);
+	// A path end joined to it lies on the band's edge, and its ring, half in
+	// the band, picks the end.
+	const end = (await liveGraph(page)).nodes.find((n) => n.id === 'pn')!;
+	const ring = view(end.x, end.y + 0.5);
+	await page.mouse.click(ring.x, ring.y);
+	await page.mouse.move(640, 700);
+	await expect.poll(shown).toContainEqual({ id: 'pn', tone: 'selected', outline: false });
+	expect((await shown()).some((n) => n.id === 'cw')).toBe(false);
+});
+
 test('a crosswalk’s badge steps its control, painted before it each way', async ({ page }) => {
 	const view = screenAt(8);
 	const graph = streetOf('street');
@@ -302,6 +346,62 @@ test('a crosswalk’s badge steps its control, painted before it each way', asyn
 	}
 	await page.mouse.dblclick(point.x, point.y);
 	await expect(badge).toHaveText('Signal');
+});
+
+test('a street copied with its crosswalk and the paths joined to it pastes them joined to the copy', async ({
+	page
+}) => {
+	const view = screenAt(2);
+	const graph = streetOf('street');
+	graph.nodes.push(
+		{ id: 'cw', x: 30, y: 0, crosswalk: { road: 'street', t: 0.75, control: 'stop' } },
+		{ id: 'pn', x: 30, y: -5.5, joined: { crosswalk: 'cw', side: 'left' } },
+		{ id: 'n', x: 25, y: -30 },
+		{ id: 'ps', x: 30, y: 5.5, joined: { crosswalk: 'cw', side: 'right' } },
+		{ id: 's', x: 35, y: 30 },
+		{ id: 'pw', x: -30, y: -4.5, joined: { road: 'street', t: 0.25, side: 'left' } },
+		{ id: 'nw', x: -30, y: -30 }
+	);
+	for (const [id, a, b] of [
+		['north', 'pn', 'n'],
+		['south', 'ps', 's'],
+		['west', 'pw', 'nw']
+	])
+		graph.segments.push({ id, startNodeId: a, endNodeId: b, lanes: createLanesFrom('path') });
+	await openGraph(page, graph, 'topdown&model&cam=0,0,2');
+	const canvas = page.locator('canvas');
+	await canvas.click({ position: view(-45, 0) });
+	for (const [x, y] of [
+		[27.5, -18],
+		[32.5, 18],
+		[-30, -18]
+	])
+		await canvas.click({ position: view(x, y), modifiers: ['Shift'] });
+	// The paste is held by the middle of the copied roads' ends, wherever
+	// along them the crosswalk lies.
+	const ends = (await liveGraph(page)).nodes.filter((n) => !n.crosswalk);
+	const middle = {
+		x: ends.reduce((sum, n) => sum + n.x, 0) / ends.length,
+		y: ends.reduce((sum, n) => sum + n.y, 0) / ends.length
+	};
+	await page.keyboard.press('ControlOrMeta+c');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('ControlOrMeta+v');
+	const drop = view(-100, -80);
+	await page.mouse.move(drop.x, drop.y);
+	await page.mouse.click(drop.x, drop.y);
+	const pasted = await liveGraph(page);
+	const copy = pasted.segments.find((s) => carries(s.lanes) && s.id !== 'street')!;
+	const cw = pasted.nodes.find((n) => n.crosswalk?.road === copy.id)!;
+	expect(cw.crosswalk).toMatchObject({ t: 0.75, control: 'stop' });
+	const start = pasted.nodes.find((n) => n.id === copy.startNodeId)!;
+	expect(gap(start, { x: -100 - 60 - middle.x, y: -80 - middle.y })).toBeLessThan(0.5);
+	const joins = pasted.nodes.filter((n) => n.joined && !graph.nodes.some((o) => o.id === n.id));
+	expect(joins.map((n) => n.joined)).toEqual([
+		{ crosswalk: cw.id, side: 'left' },
+		{ crosswalk: cw.id, side: 'right' },
+		{ road: copy.id, t: 0.25, side: 'left' }
+	]);
 });
 
 // What it changes of the ramps is held in unit/crosswalks.test.ts.

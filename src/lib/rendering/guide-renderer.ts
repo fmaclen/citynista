@@ -18,7 +18,7 @@ const RENDER_ORDER = 6;
 // Hooks called with world units per pixel before each frame draws (the
 // scene manager's `beforeFrame`). A plain set: nothing reacts to it, the
 // render loop reads it each frame.
-type FrameHooks = Set<(worldPerPixel: number) => void>;
+export type FrameHooks = Set<(worldPerPixel: number) => void>;
 export function frameHooks(): FrameHooks {
 	return new Set();
 }

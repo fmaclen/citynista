@@ -87,17 +87,33 @@ exclusion.
   bar spans the lanes between the outermost approaching ones; a lane stored
   as running both ways gets none.
 - **later** — With a street's body and its crosswalk both selected, dragging
-  the crosswalk's ring slides the crosswalk and leaves the street.
+  the crosswalk's band slides the crosswalk and leaves the street.
 - **later** — A footpath node already on one crosswalk's end takes the click
   meant for a nearer end of another crosswalk 2 m away.
 - **later** — Near a junction the Crosswalk tool's preview shows where the
-  pointer is, and the stripes land at the nearest room.
+  pointer is, and the stripes land at the nearest room. The preview is a
+  ring, and it does not outline a band it hovers.
+- **later** — A street's curve or offset handle lying inside a crosswalk's
+  band takes the press while the hover shows the band.
+- **later** — A crosswalk dragged onto or within a metre of another leaves the
+  second with little or no area of its own to click.
+- **later** — Zoomed far out, the ring of a path end joined to a crosswalk
+  covers its band and takes every click on it; and where a street's own
+  node is the nearest ring, a press on the joined end's ring over the
+  stripes takes the crosswalk.
+- **later** — A crosswalk drawn away from where it was asked for (near a
+  junction) is copied at the place asked for, so on the copy it can sit
+  elsewhere along the street.
+- **later** — On a tight bend the stripes reach past the band's straight
+  outline, and a click on that part picks the street.
+- **later** — A copied path end that snaps onto a footpath node as it is
+  pasted loses its join to the copied crosswalk.
 - **later** — On a hairpin a joined end lies up to half a metre from the
   band's edge: the end is read from the road's frame at the crosswalk's
   centre, the band from the road's sampled edges.
 - **later** — A hand-edited city can hold a crosswalk on a footpath, or a
   join to a road that is gone or to a footpath; only an edit of that road
-  removes them.
+  removes them. A crosswalk with no road draws a ring at the origin.
 - **later** — A footpath given a painted lane (hatching, lines) and laid
   across a street paints them over the asphalt. A footpath's joint takes the
   material of its widest footpath's widest lane only.
@@ -133,8 +149,6 @@ exclusion.
 - **later** — A footpath wider than a junction crosswalk, drawn across a
   street beside an existing crosswalk, can land its deeper band on that
   crosswalk: the new band is placed at the standard depth.
-- **later** — Copying a street with its crosswalk and joined paths pastes the
-  street and the paths, without the crosswalk or the joins.
 - **later** — A ring of footpath laid with the Circle tool across a street
   makes no crosswalks.
 - **later** — The draw preview shows a whole path where the click will cut
