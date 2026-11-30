@@ -154,8 +154,8 @@ export const TAPER = {
 	SHORTEST: 8,
 	// Metres along per metre of shift: a taper set by hand is never steeper.
 	LEAST_ALONG_PER_SHIFT: 4,
-	// The same two for a footpath easing sideways off a sidewalk (or onto
-	// one), which does so more steeply, and may be set as steep as 1:1.
+	// The same two where only sidewalks ease sideways (no car lane runs on
+	// across the node), which they do more steeply, as steep as 1:1.
 	WALK_ALONG_PER_SHIFT: 3,
 	LEAST_WALK_ALONG_PER_SHIFT: 1,
 	// Metres: a shift smaller than this needs no taper at all.

@@ -39,7 +39,7 @@ function sideRoad(lanes: Lane[], { through = true, into = false, y = 0 } = {}): 
 		]
 	};
 	const graph = liveShape(data);
-	const side = sideToward(graph as never, graph.segments.get('side')!, 'm', { x: 1, y: 0 })!;
+	const side = sideToward(graph, graph.segments.get('side')!, 'm', { x: 1, y: 0 })!;
 	data.nodes[1].junction = { sides: { side } };
 	return data;
 }

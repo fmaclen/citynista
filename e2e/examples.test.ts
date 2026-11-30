@@ -131,13 +131,24 @@ test.describe('Cities', () => {
 	});
 
 	test('an example opens untouched; Save makes a city of your own from it', async ({ page }) => {
-		// The example is the largest map there is, and this opens it twice and
-		// edits and saves it twice: each step rebuilds or redraws all of it.
-		// About 10 s on a quiet machine, three times that on a busy one.
-		test.setTimeout(90_000);
+		// The example is the largest map there is, and this opens it four times
+		// and edits and saves it twice: each step rebuilds or redraws all of it.
+		// About 15 s on a quiet machine, three times that on a busy one.
+		test.setTimeout(120_000);
 		const cities = page.getByRole('toolbar', { name: 'Cities' });
 		const saveAs = page.getByRole('dialog');
+		// Where paths meet streets, on their sidewalks: two cul-de-sacs carried
+		// on to the next crescent, and the park paths at the park road.
+		for (const [name, cam] of [
+			['culdesacs', '-50,-625,3'],
+			['park', '110,80,3']
+		]) {
+			await openEditor(page, `example=neighbourhood&topdown&cam=${cam}`, 'Neighbourhood');
+			await expect(cities.getByLabel('Unsaved changes')).toHaveCount(0);
+			await page.screenshot({ path: `test-results/example-paths-${name}.png` });
+		}
 		await openEditor(page, 'example=neighbourhood&topdown', 'Neighbourhood');
+		await expect(cities.getByLabel('Unsaved changes')).toHaveCount(0);
 
 		// Its name is read-only: the menu's Rename is disabled.
 		await cities.getByText('Neighbourhood', { exact: true }).click();

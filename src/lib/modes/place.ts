@@ -9,6 +9,8 @@ import { mapJunction } from '../core/junction-data';
 import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
 import { SELECT_COLOR } from '../rendering/editor-palette';
 import { roadGhost } from './ghost';
+import { holdsKind } from './picking';
+import { carries } from '../core/lane-types';
 
 const MARKER_COLOR = SELECT_COLOR;
 const MARKER_Y = NODE_Y_OFFSET;
@@ -81,14 +83,23 @@ export function setupPlaceMode(editor: Editor) {
 	const crossingMarkers: THREE.Mesh[] = [];
 	let lastPlacement: Placement | null = null;
 
+	// Whether a copied node holds car roads: it snaps only onto a node of
+	// its own kind (core/separate.ts).
+	const carNode = (id: string) =>
+		clipboard.segments.some(
+			(s) => (s.startNodeId === id || s.endNodeId === id) && carries(s.lanes)
+		);
+
 	const findNodeSnap = (translation: Translation) => {
-		// A pasted node snaps inside an existing node's ring.
+		// A pasted node snaps inside the ring of an existing node of its kind.
 		const radius = editor.nodeRingRadius();
 		let best: (PlacementSnap & { distance: number; correction: Translation }) | null = null;
 
 		for (const clipboardNode of clipboard.nodes) {
 			const translated = translatedNode(clipboardNode, translation);
+			const car = carNode(clipboardNode.id);
 			for (const existingNode of editor.graph.nodes.values()) {
+				if (!holdsKind(editor, existingNode, car)) continue;
 				const distance = Math.hypot(existingNode.x - translated.x, existingNode.y - translated.y);
 				if (distance >= radius) continue;
 				if (best && distance >= best.distance) continue;

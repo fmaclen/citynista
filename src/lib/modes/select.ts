@@ -3,13 +3,14 @@ import type { Editor, HandleRef } from '../editor.svelte';
 import { beginOffsetDrag, dragOffset, type OffsetDrag } from './offset';
 import { dragSetback, setbackHandleAt, type SetbackHandle } from './setback';
 import { segmentEnds } from '../core/attach';
+import { closestOnRoad, crosswalkAt, sidewalkAt, widestAt } from '../core/road-line';
 import { controlHandle } from '../rendering/selection-renderer';
 import type { Segment } from '../core/segment.svelte';
 import type { Node } from '../core/node.svelte';
 import { controlFrame, outOf, toFrame } from '../core/segment-curve';
 import { HOVER_COLOR } from '../rendering/editor-palette';
 import { CURVE_HANDLE, hitsHandle } from '../rendering/handle-shapes';
-import { nodeHitAt, pickAt } from './picking';
+import { footJoinAt, holdsKind, nodeHitAt, pickAt } from './picking';
 import { createMarquee } from './marquee';
 import { openConnector } from './connector';
 
@@ -39,21 +40,46 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let offsetDrag: OffsetDrag | null = null;
 	let offsetMoved: string[] = [];
 	let dragDistance = 0;
+	// Each crosswalk point dragged: its place less the pointer's at the press.
+	const grabs = new Map<string, { x: number; y: number }>();
+	// The footpath node a lone one is dragged onto, if any.
+	let onto: Node | null = null;
 
 	const marquee = createMarquee(editor, MARQUEE_COLOR, 0.4);
 	// Control points expressed in their segment's local frame at drag start,
 	// so curves scale and rotate proportionally with their moving endpoints.
 	const controlFrames = new Map<string, { u: number; v: number }>();
 
+	// A selected node moves with a drag. A footpath node dragged on its own
+	// lands where a drawn end would: on the footpath node under the pointer,
+	// becoming it on release (`weld`), else joined to the car road there
+	// (footJoinAt in picking.ts), else, over open ground, a joined one holds
+	// on (`holdOn`) and any other is free at the pointer. With ⌘/Ctrl held,
+	// the key that frees draw mode's cursor from snapping, a joined one comes
+	// free there too. A joined one moved with anything more stays on what it
+	// is joined to.
+	const lone = () => editor.selectedNodes.size === 1;
+	// A joined end over open ground: on its crosswalk's end where it is, or
+	// on its sidewalk at the place along its road nearest the pointer.
+	const holdOn = (node: Node, x: number, z: number) => {
+		const join = node.joined;
+		const road = join && 'road' in join && editor.graph.segments.get(join.road);
+		if (join && 'crosswalk' in join) {
+			const p = crosswalkAt(editor.graph, editor.graph.nodes.get(join.crosswalk) ?? {});
+			return p && { ...p[join.side], join };
+		}
+		if (!join || !road) return null;
+		const held = { ...join, t: closestOnRoad(editor.graph, road, x, z).t };
+		const p = sidewalkAt(editor.graph, held, widestAt(editor.graph, node));
+		return p && { ...p, join: held };
+	};
+	const dragged = (id: string) =>
+		editor.selectedNodes.has(id) && (lone() || !editor.graph.nodes.get(id)?.joined);
+
 	const captureControlFrames = () => {
 		controlFrames.clear();
 		for (const segment of editor.graph.segments.values()) {
-			if (
-				!editor.selectedNodes.has(segment.startNodeId) &&
-				!editor.selectedNodes.has(segment.endNodeId)
-			) {
-				continue;
-			}
+			if (!dragged(segment.startNodeId) && !dragged(segment.endNodeId)) continue;
 			const frame = controlFrame(editor.graph, segment);
 			if (frame) controlFrames.set(segment.id, frame);
 		}
@@ -416,6 +442,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			dragDistance = 0;
 			dragTarget = { type: 'nodes' };
 			captureControlFrames();
+			grabs.clear();
+			for (const n of [...editor.selectedNodes].map((id) => editor.graph.nodes.get(id)))
+				if (n?.crosswalk) grabs.set(n.id, { x: n.x - worldPos.x, y: n.y - worldPos.z });
 			return;
 		}
 
@@ -478,9 +507,31 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (dragTarget.type === 'nodes') {
 			if (dragDistance > 1) pendingShiftToggle = null;
 
+			const { x, z } = worldPos;
 			for (const nodeId of editor.selectedNodes) {
 				const node = editor.graph.nodes.get(nodeId);
-				if (node) {
+				const road = node?.crosswalk && editor.graph.segments.get(node.crosswalk.road);
+				if (node?.crosswalk && road) {
+					// A crosswalk point goes to the place on its road nearest the
+					// pointer, held off it as it was grabbed, anywhere along it (its
+					// drawn place keeps clear of the ends), unless the road moves
+					// too: then it keeps its place on it.
+					const moving = [road.startNodeId, road.endNodeId].some((id) =>
+						editor.selectedNodes.has(id)
+					);
+					const grab = grabs.get(nodeId);
+					if (moving || !grab) continue;
+					const { t } = closestOnRoad(editor.graph, road, x + grab.x, z + grab.y);
+					node.crosswalk = { ...node.crosswalk, t };
+				} else if (node && lone() && holdsKind(editor, node, false)) {
+					onto = nodeHitAt(editor, x, z, (n) => n !== node && holdsKind(editor, n, false)).node;
+					const foot = onto ? null : footJoinAt(editor, x, z, widestAt(editor.graph, node));
+					const freed = onto || foot || event.metaKey || event.ctrlKey;
+					const held = freed ? null : holdOn(node, x, z);
+					const to = onto ?? foot ?? held ?? { x, y: z };
+					node.joined = onto ? onto.joined : (foot ?? held)?.join;
+					[node.x, node.y] = [to.x, to.y];
+				} else if (node && dragged(nodeId)) {
 					node.x += dx;
 					node.y += dz;
 				}
@@ -519,8 +570,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 					if (movedNodes.has(nodeId)) continue;
 					movedNodes.add(nodeId);
 
+					// A joined end stays on what it is joined to.
 					const node = editor.graph.nodes.get(nodeId);
-					if (node) {
+					if (node && !node.joined) {
 						node.x += dx;
 						node.y += dz;
 					}
@@ -578,6 +630,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 		// Roads moved over a node or across another road join it there.
 		if (isDragging) {
+			if (onto) weld(onto);
 			flushApply();
 			if (dragTarget && dragDistance > 0) editor.resolveSegmentCrossings(movedRoads(dragTarget));
 			editor.graph.save();
@@ -585,7 +638,23 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		isDragging = false;
 		dragTarget = null;
 		dragDistance = 0;
+		onto = null;
 		controlFrames.clear();
+	};
+
+	// The lone footpath node dragged onto another becomes it: its paths end
+	// there, and one between the two goes, drawn so at once.
+	const weld = (to: Node) => {
+		const from = [...editor.selectedNodes][0];
+		for (const id of [...(editor.graph.nodes.get(from)?.connectedSegments ?? [])]) {
+			const s = editor.graph.segments.get(id);
+			if (s?.startNodeId === to.id || s?.endNodeId === to.id) editor.graph.deleteSegment(id);
+			else editor.graph.reattach(id, from, to.id);
+		}
+		editor.graph.deleteNode(from);
+		editor.clearSelection();
+		editor.selectNode(to.id);
+		editor.rebuildRoads();
 	};
 
 	// The roads a drag reshaped: every road at a moved node, or the one
@@ -610,12 +679,12 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	// Double-clicking a node (≥2 arms, junctions and transitions) opens the lane
-	// connector for it.
+	// connector for it; a crosswalk point's opens on its control's badge.
 	const onDoubleClick = (event: MouseEvent) => {
 		if (event.button !== 0) return;
 		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
 		const { node } = nodeHitAt(editor, worldPos.x, worldPos.z);
-		if (node && node.connectedSegments.length >= 2) {
+		if (node && (node.crosswalk || node.connectedSegments.length >= 2)) {
 			openConnector(editor, node.id);
 		} else if (node && node.connectedSegments.length === 1) {
 			// A dangling endpoint: continue its road onward with the same lanes.

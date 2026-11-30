@@ -8,8 +8,11 @@ import { segmentEnds } from '../src/lib/core/attach';
 //   chord (a quarter arc is exactly 25%, so the bar sits just above it);
 // - kink: two roads of one kind meeting at more than 5° off straight, at a
 //   pass-through node or as the through pair of a junction;
-// - stray: a road or path end left in open ground;
-// - overlap: two roads whose ribbons overlap without sharing a node.
+// - stray: a road or path end left in open ground, or a path end on a
+//   street not joined to it (a path end joined to a street's sidewalk or a
+//   crosswalk is met, and so is a street's dead end a path is joined beside);
+// - overlap: two roads of one kind whose ribbons overlap without sharing a
+//   node (footpaths lie beneath car roads, a network apart).
 // Intended exceptions are listed below by location.
 
 type Point = { x: number; y: number };
@@ -18,7 +21,13 @@ interface AuditLane {
 	width: number;
 }
 interface AuditGraph {
-	nodes: { id: string; x: number; y: number; junction?: { sides?: Record<string, string> } }[];
+	nodes: {
+		id: string;
+		x: number;
+		y: number;
+		junction?: { sides?: Record<string, string> };
+		joined?: unknown;
+	}[];
 	segments: {
 		id: string;
 		startNodeId: string;
@@ -155,6 +164,11 @@ export function auditNeighbourhood(graph: AuditGraph) {
 		}
 	}
 
+	// Whether a path end is joined within `reach` of a point: a cul-de-sac
+	// with paths carrying its sidewalks on from its head.
+	const joinedNear = (p: Point, reach: number) =>
+		graph.nodes.some((n) => n.joined && Math.hypot(p.x - n.x, p.y - n.y) < reach);
+
 	// Arms at each node, as outward tangents.
 	const arms = new Map<string, { seg: (typeof segments)[number]; dir: Point }[]>();
 	for (const s of segments) {
@@ -200,7 +214,9 @@ export function auditNeighbourhood(graph: AuditGraph) {
 			}
 		}
 		// Strays: an end with one arm, not on the intended list.
-		if (list.length === 1 && !near(node, INTENDED_ENDS, END_RADIUS)) {
+		const met =
+			list[0] && (list[0].seg.isPath ? !!node.joined : joinedNear(node, list[0].seg.width / 2 + 1));
+		if (list.length === 1 && !near(node, INTENDED_ENDS, END_RADIUS) && !met) {
 			issues.push({
 				kind: 'stray',
 				at: round(node),
@@ -275,6 +291,7 @@ export function auditNeighbourhood(graph: AuditGraph) {
 					for (const q of grid.get(`${gx + dx},${gy + dy}`) ?? []) {
 						if (q.si <= si) continue;
 						const t = segments[q.si];
+						if (s.isPath !== t.isPath) continue;
 						const key = `${si},${q.si}`;
 						if (reported.has(key)) continue;
 						const reach = (s.width + t.width) / 2;

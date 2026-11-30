@@ -32,6 +32,13 @@ const page = await browser.newPage({ viewport: { width: W, height: H } });
 await page.goto(`http://localhost:${port}/?topdown&model`);
 await page.waitForSelector('canvas');
 await page.waitForSelector('nav');
+// While a brush is armed the lane panel shows it over the map's top right,
+// and the draw styles sit above the toolbar, where some of the clicks below
+// land: they go through both to the map.
+await page.addStyleTag({
+	content: `body:has(nav button[aria-label][aria-pressed="true"]) aside,
+		[aria-label="Draw style"] { pointer-events: none; }`
+});
 
 // The top-down view: the world point at the viewport centre, and wheel notches in.
 const camera = { x: 0, y: 0, notches: 0 };
@@ -65,10 +72,11 @@ async function view(x: number, y: number, notches = 0) {
 	camera.y -= dy / SCALE;
 	await page.keyboard.down('Alt');
 	while (dx !== 0 || dy !== 0) {
-		// Short drags stay clear of the lane panel, the city bar and the toolbar.
+		// Short drags left of the middle stay clear of the lane panel, the city
+		// bar and the toolbar.
 		const sx = Math.max(-280, Math.min(280, dx));
 		const sy = Math.max(-220, Math.min(220, dy));
-		const start = { x: W / 2 - Math.trunc(sx / 2), y: H / 2 - Math.trunc(sy / 2) };
+		const start = { x: W / 2 - 240 - Math.trunc(sx / 2), y: H / 2 - Math.trunc(sy / 2) };
 		await page.mouse.move(start.x, start.y);
 		await page.mouse.down();
 		await page.mouse.move(start.x + sx, start.y + sy, { steps: 8 });
@@ -193,9 +201,17 @@ const laneRow = (index: number) => panel.locator('[role="listitem"]').nth(index)
 
 const DIRECTION = 'Direction of travel (relative to drawing direction)';
 
-// Remove lanes by panel row, one after another (rows renumber as they go).
+// Remove lanes by panel row, one after another (rows renumber as they go,
+// once the removed row has slid away).
 async function removeLanes(rows: number[]) {
-	for (const row of rows) await laneRow(row).getByTitle('Remove lane').click();
+	for (const row of rows) {
+		const count = await panel.locator('[role="listitem"]').count();
+		await laneRow(row).getByTitle('Remove lane').click();
+		await page.waitForFunction(
+			(n) => document.querySelectorAll('aside [role="listitem"]').length === n,
+			count - 1
+		);
+	}
 }
 
 // Slide the selected road (from `a` to `b`, as drawn) sideways by `by` metres
@@ -404,12 +420,14 @@ await road('Street', [
 ]);
 await shot('04-merge');
 
-// A footpath crosses the park from the west residential street, over the
-// x=0 street mid-block (a zebra), then curves on to meet the park road.
+// A footpath crosses the park from the west residential street's sidewalk,
+// over the x=0 street mid-block (a zebra), then curves on to the park road's
+// sidewalk. A path end clicked over a street lands on its sidewalk on that
+// side, joined to it.
 await road('Path', [
-	[-200, 70],
+	[-195.5, 70],
 	[80, 70],
-	[145, 100]
+	[165, 83]
 ]);
 await shot('05-paths');
 
@@ -470,18 +488,17 @@ await shot('06-pockets');
 // crosses it, and a spur runs from the park path down to the crescent. Drawn
 // after the pockets, so the avenue crossing lands in the middle of its block
 // rather than leaving no room to split the pockets around it.
-await road('Path', [
-	[-120, -180],
-	[-120, 0],
+await street('Path', [
+	[-120, -175.5],
 	[-120, 70]
 ]);
-await road('Path', [
-	[-200, -60],
-	[-100, -60]
+await street('Path', [
+	[-195.5, -60],
+	[-104.5, -60]
 ]);
-await road('Path', [
+await street('Path', [
 	[-100, 70],
-	[-100, 160]
+	[-100, 155.5]
 ]);
 await shot('07-path-network');
 
@@ -657,6 +674,17 @@ for (const arm of [
 ] as [number, number][][]) {
 	await road('Street', arm, { shift: true });
 }
+// The ring was drawn before the arms, so where they cross it a crosswalk is
+// placed on each by hand.
+await page.getByTitle('Crosswalk (click a road to lay one across it)').click();
+for (const [x, y] of [
+	[0, 185],
+	[-45, 230],
+	[45, 230],
+	[0, 275]
+] as const)
+	await click(x, y);
+await page.keyboard.press('Escape');
 await shot('10-roundabout');
 
 // ---- The wider town. Everything from here is drawn through helpers that
@@ -801,8 +829,8 @@ await pickRoads([
 await removeLanes([0, 2]);
 await deselect();
 await street('Path', [
-	[-150, -300],
-	[-150, -420]
+	[-150, -304.5],
+	[-150, -408]
 ]);
 await shot('16-downtown-north');
 
@@ -836,8 +864,10 @@ await bend([-50, -640], [-50, -670]);
 // so they meet it at a junction instead of attaching beside it.
 const FIRST_CRESCENT = -520 + 40 / 3;
 const SECOND_CRESCENT = -640 - 40 / 3;
-// Cul-de-sacs north off the first crescent, and paths from their heads to the
-// second crescent.
+// Cul-de-sacs north off the first crescent, and paths carrying their two
+// sidewalks on from their heads to the second crescent's. Paths side by
+// side are drawn zoomed in, where a node ring no longer reaches from one to
+// the other.
 for (const x of [-100, 0]) {
 	await street(
 		'Street',
@@ -847,10 +877,12 @@ for (const x of [-100, 0]) {
 		],
 		{ shift: true }
 	);
-	await street('Path', [
-		[x, -600],
-		[x, SECOND_CRESCENT]
-	]);
+	await view(x, -625, 8);
+	for (const side of [-4.5, 4.5])
+		await road('Path', [
+			[x + side, -601],
+			[x + side, SECOND_CRESCENT + 4.5]
+		]);
 }
 // Two more cul-de-sacs north off the second crescent.
 await street(
@@ -908,20 +940,20 @@ await street(
 	{ shift: true }
 );
 await street('Path', [
-	[240, -660],
-	[380, -660]
+	[244.5, -661],
+	[368.5, -660]
 ]);
 await street(
 	'Path',
 	[
-		[-200, -440],
-		[100, -440]
+		[-196, -440],
+		[92.5, -440]
 	],
 	{ shift: true }
 );
 await street('Path', [
 	[0, -440],
-	[0, FIRST_CRESCENT]
+	[0, FIRST_CRESCENT + 4.5]
 ]);
 await shot('17-north-suburb');
 
@@ -951,10 +983,12 @@ await street(
 	],
 	{ shift: true }
 );
-await street('Path', [
-	[-420, 300],
-	[-400, 300]
-]);
+await view(-410, 300, 8);
+for (const y of [295.5, 304.5])
+	await road('Path', [
+		[-419, y],
+		[-404.5, y]
+	]);
 await street(
 	'Street',
 	[
@@ -964,8 +998,8 @@ await street(
 	{ shift: true }
 );
 await street('Path', [
-	[-240, 320],
-	[-240, 380]
+	[-239.5, 324],
+	[-240.3, 375.5]
 ]);
 await street('Street', [
 	[0, 310],
@@ -1058,22 +1092,22 @@ for (const [x, end] of [
 	]);
 }
 await street('Path', [
-	[-100, 580],
-	[100, 590]
+	[-95.5, 581],
+	[95.5, 591]
 ]);
 await street('Path', [
-	[280, 580],
-	[380, 580]
+	[284.5, 581],
+	[368.5, 580]
 ]);
 await street('Path', [
-	[-100, 380],
-	[-100, 520]
+	[-100, 384.5],
+	[-100, 515.5]
 ]);
 await street(
 	'Path',
 	[
-		[-200, 400],
-		[380, 400]
+		[-195.5, 400],
+		[368, 400]
 	],
 	{ shift: true }
 );
@@ -1136,45 +1170,45 @@ await street(
 	],
 	{ shift: true }
 );
+await view(-350, -310, 8);
+for (const y of [-314.9, -305.9])
+	await road('Path', [
+		[-379.5, y],
+		[-324.6, y]
+	]);
 await street('Path', [
-	[-380, -310],
-	[-320, -310]
-]);
-await street('Path', [
-	[-390, -120],
-	[-320, -120]
+	[-385.8, -119],
+	[-324.6, -120]
 ]);
 await page.getByTitle('Split (click a road to cut it at that point)').click();
 await tap(-320, -370);
 await page.keyboard.press('Escape');
 await reach(-320, -395);
 await pocket([-320, -420], [-320, -370], true);
-// A footpath behind the verge of the rural highway, joining the junction
-// where the south-west collector leaves the avenue.
+// A footpath behind the verge of the rural highway, on to the south-west
+// collector's sidewalk where it leaves the avenue.
 await street(
 	'Path',
 	[
 		[-660, 30],
 		[-430, 30],
-		[-380, 100]
+		[-383.3, 97]
 	],
 	{ shift: true }
 );
-await bend([-405, 65], [-380, 30]);
+await bend([-406.65, 63.5], [-383.3, 30]);
+await view(-610, 95, 8);
+for (const x of [-614.9, -605.9])
+	await road('Path', [
+		[x, 158.7],
+		[x, 30]
+	]);
+// One more path across the park, straight from the west street's sidewalk
+// to the park road's.
 await street('Path', [
-	[-610, 160],
-	[-610, 30]
+	[4.5, 110],
+	[197.3, 56.4]
 ]);
-// One more path across the park, straight from the west street to the park
-// road.
-await street(
-	'Path',
-	[
-		[0, 110],
-		[210, 60]
-	],
-	{ shift: true }
-);
 
 // East of the freeway: two more industrial dead ends and a short loop.
 await street('Street', [
@@ -1250,30 +1284,32 @@ await street(
 await street(
 	'Path',
 	[
-		[400, -420],
-		[400, 460]
+		[400, -408],
+		[400, 455.5]
 	],
 	{ shift: true }
 );
-// Footpaths from two dead ends that otherwise stop in open ground: the south
-// band's western stub up to the collector, and the small grid's north end up
-// to the rural highway's footpath.
+// Footpaths from two dead ends that otherwise stop in open ground: from the
+// south band's western stub up to the collector, and the small grid's north
+// end's two sidewalks on to the rural highway's footpath.
 await street(
 	'Path',
 	[
-		[-280, 520],
-		[-280, 380]
+		[-281, 515.5],
+		[-280, 384.5]
 	],
 	{ shift: true }
 );
-await street(
-	'Path',
-	[
-		[-560, 140],
-		[-560, 30]
-	],
-	{ shift: true }
-);
+await view(-560, 85, 8);
+for (const x of [-564.5, -555.5])
+	await road(
+		'Path',
+		[
+			[x, 139],
+			[x, 30]
+		],
+		{ shift: true }
+	);
 await shot('21-west-and-east');
 
 // Frame the saved camera in the normal (tilted, eased) view. Save first: the

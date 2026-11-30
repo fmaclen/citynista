@@ -42,23 +42,12 @@ Each is left out of `bun run test:jitter` (the `KNOWN` and `WALKS` lists in
 `unit/jitter.ts`) or was found by review; fixing one means dropping its
 exclusion.
 
-- **later** — `footpaths`: where a footpath crosses a street through a node
-  (the arc at rest, or the bend moved 5 m north or south), a wedge of ground
-  up to 2 cm wide and over half a metre long opens between the path's end and
-  the crossing's sidewalk.
 - **later** — `junction-materials`: with `tee` nudged south, or `tee-e` or
   `tee-w` nudged north, the lines of `tee-west` and `tee-east` cross `tee`'s.
-- **later** — Neighbourhood example at rest: a sidewalk spike at (192.2, 60.9).
 - **later** — Neighbourhood example, its spread sample of nodes moved 5 m
-  east or west: two arms of one junction swing together and lie over each
-  other short of it, sidewalk, verge and a hair of lane (`segment-284` and
-  `segment-285` east, `segment-380` and `segment-451` west, whose lines cross
-  too, and `segment-289` and `segment-293` sidewalk). Moved west,
-  `segment-380` and `segment-451` also lie over a sliver of `node-181`'s
-  paving.
-- **later** — Neighbourhood example, the same moves: at `node-137` and
-  `node-184` a wedge of ground up to 4 cm wide opens between a road's
-  sidewalk and the corner sidewalk.
+  west: at `node-94`, where the collector's turn pocket meets the north-south
+  arterial, the arterial's lines either side (`segment-391`, `segment-393`)
+  cross the junction's.
 - **later** — `tight-junction`: with `b` or `c` moved 5 m north or south, the
   merged junction's own lines cross.
 - **later** — `tight-bend`: with `a` or `b` moved toward the other, tightening
@@ -66,10 +55,6 @@ exclusion.
   and their paint.
 - **later** — Bends sharper than about 155° make the two roads overlap: the
   bend setback stops growing at `TAPER.SHARPEST`.
-- **later** — `short-footpath`, its junction walked into its neighbour: nearing
-  the merge, the footpath's sidewalk runs over asphalt and paint lands on it;
-  in the last half metre before the two draw as one, the sidewalk carried
-  across `t` lies over `j`'s corner sidewalk, by up to 1.1 m².
 - **later** — `offset`, its junction walked into its neighbour: nearing the
   merge, sidewalk runs over asphalt and `w1j1`'s lines cross `j1`'s; in the
   last 1.5 m before `j1` and `j2` draw as one, their corner sidewalks lie over
@@ -78,6 +63,89 @@ exclusion.
   paints on grass.
 - **later** — A few attached ramps whose curve is pulled across or behind the
   host road connect to a worse lane than before the one-pass `PlaceBuilder`.
+- **later** — Two legs attached at a road's two edges that part at under
+  about 10° leave a thin wedge of ground between them at the node, which the
+  crack rule reads as a crack (`unit/road-model.test.ts` parts them wider).
+- **later** — A footpath shifted off its line (the offset handle) can sit
+  clear of its node's joint.
+- **later** — A 1 m footpath's two joints report double cover.
+- **later** — After an old city is read, a footpath node lying under a car
+  node cannot be picked by its ring.
+- **later** — A crosswalk on a road too short to hold one is not drawn, and
+  the footpath ends joined to it rest at its stored place.
+- **later** — A footpath makes crosswalks where it crosses a road's line, not
+  its roadway: one that grazes a roadway and comes back makes two, and one
+  crossing a roadway without crossing the line (a road with one very wide
+  sidewalk) makes none. One drawn slanting to the far end of a crosswalk
+  makes a second where it crosses the line. One curving back across within
+  a crosswalk's depth shares the one crosswalk and leaves its return leg
+  lying across the asphalt.
+- **later** — A two-way crosswalk within 2.5 m of a free road end gets one
+  stop line, and one drawn at the nearest room to a junction has its stop
+  line reach 25 cm past the road's end.
+- **later** — On a road whose lane directions interleave, a crosswalk's stop
+  bar spans the lanes between the outermost approaching ones; a lane stored
+  as running both ways gets none.
+- **later** — With a street's body and its crosswalk both selected, dragging
+  the crosswalk's ring slides the crosswalk and leaves the street.
+- **later** — A footpath node already on one crosswalk's end takes the click
+  meant for a nearer end of another crosswalk 2 m away.
+- **later** — Near a junction the Crosswalk tool's preview shows where the
+  pointer is, and the stripes land at the nearest room.
+- **later** — On a hairpin a joined end lies up to half a metre from the
+  band's edge: the end is read from the road's frame at the crosswalk's
+  centre, the band from the road's sampled edges.
+- **later** — A hand-edited city can hold a crosswalk on a footpath, or a
+  join to a road that is gone or to a footpath; only an edit of that road
+  removes them.
+- **later** — A footpath given a painted lane (hatching, lines) and laid
+  across a street paints them over the asphalt. A footpath's joint takes the
+  material of its widest footpath's widest lane only.
+- **later** — With a footpath and its crosswalk both selected, sliding the
+  crosswalk leaves the selection band at the path's old end until the
+  selection changes; dragging a path with the street it is joined to, the
+  band trails the path by one frame.
+- **later** — A footpath drawn exactly through the node between two pieces of
+  a street makes a crosswalk on each piece and leaves a short piece of path
+  between them.
+- **later** — A footpath drawn diagonally past a road's free end is judged by
+  where its end lies beside the road's line carried on, so it can keep its
+  whole length with no crosswalk, or lose its outer piece.
+- **later** — A street cut right at a crosswalk sends it to the half whose
+  line is nearer, which is not always the half that can draw it nearer, or
+  at all.
+- **later** — Shift-dragging a footpath end joined to a crosswalk leaves the
+  end in place and straightens its path's curve; dragging one whose path has
+  come to cross another footpath joins the two on release.
+- **later** — Dragging a joined footpath end: ⌘/Ctrl frees it over open
+  ground only (over a street, a crosswalk's end or a footpath node it still
+  joins), and is read when the pointer moves, not when the key changes; a
+  drag away and back can add an undo step and land centimetres off on a
+  curve; a very wide end near a crosswalk beside a road's end flips between
+  the crosswalk and the sidewalk.
+- **later** — Dragging the body of a curved footpath with both ends joined
+  leaves the ends and reshapes the curve.
+- **later** — Two footpaths of one width and different materials welded at a
+  node: the joint takes one material on release and the other after a
+  reload.
+- **later** — A crosswalk widened by its path can cover the stop line of
+  another crosswalk a few metres away.
+- **later** — A footpath wider than a junction crosswalk, drawn across a
+  street beside an existing crosswalk, can land its deeper band on that
+  crosswalk: the new band is placed at the standard depth.
+- **later** — Copying a street with its crosswalk and joined paths pastes the
+  street and the paths, without the crosswalk or the joins.
+- **later** — A ring of footpath laid with the Circle tool across a street
+  makes no crosswalks.
+- **later** — The draw preview shows a whole path where the click will cut
+  it at a crosswalk, and near a junction shows an end joined to a crosswalk
+  at the crosswalk's stored place rather than where it is drawn.
+- **later** — A path brush wider than a One-way lane snaps both sides of the
+  lane to one place, so the lane cannot be crossed with it.
+- **later** — Zoomed out beside a narrow ramp, the sidewalk snap can miss the
+  wider road the cursor is over.
+- **later** — Clicking a pending path's start a second time leaves its lone
+  node in the undo history.
 
 ## Next projects
 
@@ -102,3 +170,9 @@ exclusion.
   description, tied to their connections, but nothing joins them with the
   roads' lanes into one network, and two-way lanes have no path across a
   two-road node.
+- **later** — A footpath end joined to a street's side near a junction lies on
+  the street's line carried on, where its sidewalk has already turned the
+  corner (`sidewalkAt` reads the graph's line, not the built corner).
+- **later** — A street reversed in place keeps its joined footpath ends'
+  stored side and place along it, so they jump to the other sidewalk and the
+  other end's side of the street.

@@ -32,7 +32,13 @@ export function curveOf(segment: Segment, a: Pt, b: Pt): Curve {
 	return { a, c, b, arc, length: arc[STEPS] };
 }
 
-function tAt(curve: Curve, distance: number) {
+// How far along the curve t is, and the t that far along.
+export function distanceAt(curve: Curve, t: number) {
+	const k = Math.min(STEPS - 1, Math.floor(t * STEPS));
+	return curve.arc[k] + (curve.arc[k + 1] - curve.arc[k]) * (t * STEPS - k);
+}
+
+export function tAt(curve: Curve, distance: number) {
 	const d = Math.max(0, Math.min(curve.length, distance));
 	let i = 1;
 	while (i < STEPS && curve.arc[i] < d) i++;

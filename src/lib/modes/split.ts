@@ -4,7 +4,9 @@ import type { Segment } from '../core/segment.svelte';
 import type { ModeHandlers } from './types';
 import { segmentHitAt } from './picking';
 import { splitSegment } from '../core/crossings';
-import { closestOnRoad, roadAt } from '../core/road-line';
+import { addCrosswalk, crosswalkNear } from '../core/crosswalks';
+import { carries } from '../core/lane-types';
+import { roadAt } from '../core/road-line';
 import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
 import { SELECT_COLOR } from '../rendering/editor-palette';
 
@@ -12,7 +14,12 @@ import { SELECT_COLOR } from '../rendering/editor-palette';
 // against the node that replaces it once a tilted camera projects them.
 const MARKER_Y = NODE_Y_OFFSET;
 
-export function setupSplitMode(editor: Editor): ModeHandlers {
+// Split cuts a road where it is clicked, clear of its ends. The Crosswalk
+// tool (`crosswalk`) picks car roads only, adding a crosswalk point there
+// instead (core/crosswalks.ts) and cutting nothing, anywhere along the road
+// but where one already lies (crosswalkNear): one too near an end is drawn
+// at the nearest place with room.
+export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers {
 	const markerMaterial = new THREE.MeshBasicMaterial({
 		color: SELECT_COLOR,
 		transparent: true,
@@ -33,7 +40,12 @@ export function setupSplitMode(editor: Editor): ModeHandlers {
 		marker.visible = false;
 		editor.setHoveredSegment(null);
 
-		const { segment, score } = segmentHitAt(editor, worldX, worldZ);
+		const { segment, score, near } = segmentHitAt(
+			editor,
+			worldX,
+			worldZ,
+			crosswalk ? (s) => carries(s.lanes) : undefined
+		);
 		if (!segment || score >= 1) return;
 		const startNode = editor.graph.nodes.get(segment.startNodeId);
 		const endNode = editor.graph.nodes.get(segment.endNodeId);
@@ -41,10 +53,9 @@ export function setupSplitMode(editor: Editor): ModeHandlers {
 
 		// Where along the road the pointer is (the road as drawn, offset and
 		// all); the cut itself lands on the segment's line, where nodes live.
-		const closest = closestOnRoad(editor.graph, segment, worldX, worldZ);
-		const on = roadAt(editor.graph, segment, closest.t);
-		if (!on) return;
-		if (closest.t < 0.02 || closest.t > 0.98) return;
+		const on = roadAt(editor.graph, segment, near.t);
+		if (!on || (crosswalk && crosswalkNear(editor.graph, segment, near.t))) return;
+		if (!crosswalk && (near.t < 0.02 || near.t > 0.98)) return;
 
 		// Too close to an endpoint would stack nodes — also stops a second click
 		// landing right beside a node just placed (it is now an endpoint here).
@@ -54,12 +65,12 @@ export function setupSplitMode(editor: Editor): ModeHandlers {
 		const gap = 1.5 * Math.min(segment.totalWidth / 2 + 2, editor.nodeRingRadius());
 		const nearStart = Math.hypot(on.line.x - startNode.x, on.line.y - startNode.y);
 		const nearEnd = Math.hypot(on.line.x - endNode.x, on.line.y - endNode.y);
-		if (Math.min(nearStart, nearEnd) < gap) return;
+		if (!crosswalk && Math.min(nearStart, nearEnd) < gap) return;
 
 		editor.setHoveredSegment(segment.id);
 		marker.position.set(on.point.x, MARKER_Y, on.point.y);
 		marker.visible = true;
-		target = { segment, x: on.line.x, y: on.line.y, t: closest.t };
+		target = { segment, x: on.line.x, y: on.line.y, t: near.t };
 	};
 
 	const onMouseMove = (event: MouseEvent) => {
@@ -73,13 +84,15 @@ export function setupSplitMode(editor: Editor): ModeHandlers {
 		updateTarget(worldPos.x, worldPos.z);
 		if (!target) return;
 
-		const node = editor.graph.createNode(target.x, target.y);
-		splitSegment(editor.graph, target.segment, target.t, node.id);
+		const node = crosswalk
+			? addCrosswalk(editor.graph, target.segment, target.t)
+			: editor.graph.createNode(target.x, target.y);
+		if (!crosswalk) splitSegment(editor.graph, target.segment, target.t, node.id);
 		marker.visible = false;
 		target = null;
 		editor.setHoveredSegment(null);
 		editor.rebuildRoads();
-		// Select the fresh node so the cut reads as confirmed.
+		// Select the fresh node so the cut or crosswalk reads as confirmed.
 		editor.clearSelection();
 		editor.selectNode(node.id);
 		editor.graph.save();

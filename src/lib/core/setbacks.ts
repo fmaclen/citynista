@@ -22,10 +22,8 @@ export interface Arm {
 	full: { lo: number; hi: number };
 	roadway: { lo: number; hi: number };
 	half: number;
-	// Whether the road has sidewalks or verges beyond its roadway, and
-	// whether it has no car lanes at all (a footpath).
+	// Whether the road has sidewalks or verges beyond its roadway.
 	walks: boolean;
-	foot: boolean;
 }
 
 // Room past a crossing road's full width for a road's curb corners.
@@ -33,8 +31,7 @@ const CORNER_ROOM = 3;
 // A narrow road without sidewalks of its own that only joins another
 // (stopsOnCurb below) stops on that road's curb line (just inside it), so
 // that road's sidewalk carries straight on across its mouth, as a crosswalk
-// (road-model/corners.ts). A footpath stops right on a car road's curb line:
-// its paving never laps over that road's asphalt.
+// (road-model/corners.ts).
 const CURB_GAP = -0.1;
 // A road with sidewalks stops this far past the mouth of a road that stops
 // on its curb line: its curb turns straight into that road's edge.
@@ -103,9 +100,7 @@ export function setbacks(arms: Arm[]) {
 				? CORNER_ROOM
 				: arm.walks && stopsOnCurb(other)
 					? MOUTH_ROOM
-					: arm.foot && !other.foot
-						? 0
-						: CURB_GAP;
+					: CURB_GAP;
 			const edge = side >= 0 ? span.hi : -span.lo;
 			const clear = Math.max(0, edge + room);
 			const need = cos > 0 ? (clear + arm.half * cos) / sin : clear;
@@ -118,8 +113,9 @@ export function setbacks(arms: Arm[]) {
 
 // The taper a node of two roads needs (long enough for the furthest any
 // connection shifts sideways), and the shortest it may be set to. Sidewalks
-// follow the roadway's taper; where only walks carry on (a footpath leaving
-// a road) the furthest a walk shifts sets it, at a walker's steeper rate.
+// follow the roadway's taper; where only walks carry on (no car lane runs
+// on across the node) the furthest a walk shifts sets it, at a walker's
+// steeper rate.
 export function taperFor(junction: Junction, geos: Map<string, RoadGeo>) {
 	const ends = endsOf(junction, geos);
 	let shift = 0;

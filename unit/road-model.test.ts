@@ -352,14 +352,13 @@ function paintedAcrossMouth(node: NodeDescription, key: string) {
 
 test('two legs attached at the edges of one road merge into it with no lines crossing', () => {
 	// A two-way stem going south from the node; a one-way leg attached at
-	// each of its edges, curving apart to the north; a footpath off east.
+	// each of its edges, curving apart to the north.
 	const graph = graphOf(
 		{
 			s: [0, 100],
 			m: [0, 0, { sides: { west: 'left', east: 'right' } }],
 			w: [-90, -130],
-			e: [90, -130],
-			f: [80, 0]
+			e: [90, -130]
 		},
 		[
 			{
@@ -373,16 +372,15 @@ test('two legs attached at the edges of one road merge into it with no lines cro
 				from: 'm',
 				to: 'w',
 				lanes: [drive('backward'), drive('backward')],
-				control: [-4, -90]
+				control: [-6, -90]
 			},
 			{
 				id: 'east',
 				from: 'm',
 				to: 'e',
 				lanes: [drive('forward'), drive('forward')],
-				control: [4, -90]
-			},
-			{ id: 'path', from: 'm', to: 'f', lanes: createLanesFrom('path') }
+				control: [6, -90]
+			}
 		]
 	);
 	const { scene } = buildModel(graph);
@@ -1049,7 +1047,12 @@ test('every sign at a node names the lanes it is painted across', () => {
 	const kinds = new Map<string, number>();
 	const graphs = [
 		...readdirSync('e2e/scenes').map((file) => sceneGraph(file.replace('.json', ''))),
-		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph
+		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph,
+		// Two one-way roads meeting head on: their lanes go nowhere and end.
+		graphOf({ a: [-50, 0], m: [0, 0], b: [50, 0] }, [
+			{ id: 'w', from: 'a', to: 'm', lanes: [drive('forward')] },
+			{ id: 'e', from: 'b', to: 'm', lanes: [drive('forward')] }
+		])
 	];
 	for (const graph of graphs) {
 		const { scene } = buildModel(graph);

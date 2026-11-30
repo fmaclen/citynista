@@ -1,4 +1,4 @@
-import type { JunctionData, NodeData } from './types';
+import type { CrosswalkData, JoinData, JunctionData, NodeData } from './types';
 
 export class Node {
 	id: string;
@@ -8,6 +8,10 @@ export class Node {
 	// The user's edits to the junction this node's segment ends form (see
 	// JunctionData).
 	junction = $state<JunctionData | undefined>(undefined);
+	// Set on a crosswalk point, and on a footpath end joined to one's end
+	// (core/crosswalks.ts).
+	crosswalk = $state<CrosswalkData | undefined>(undefined);
+	joined = $state<JoinData | undefined>(undefined);
 
 	constructor(id: string, x: number, y: number) {
 		this.id = id;
@@ -35,12 +39,16 @@ export class Node {
 			y: this.y
 		};
 		if (this.junction) data.junction = $state.snapshot(this.junction);
+		if (this.crosswalk) data.crosswalk = { ...this.crosswalk };
+		if (this.joined) data.joined = { ...this.joined };
 		return data;
 	}
 
 	static fromJSON(data: NodeData) {
 		const node = new Node(data.id, data.x, data.y);
 		if (data.junction) node.junction = data.junction;
+		node.crosswalk = data.crosswalk;
+		node.joined = data.joined;
 		return node;
 	}
 }

@@ -9,7 +9,6 @@ import {
 	inside,
 	intersect,
 	offset,
-	offsetLine,
 	open,
 	type Paths,
 	subtract,
@@ -191,28 +190,24 @@ function ribbon(pts: Pt[], i0: number, i1: number, o0: number, o1: number, side:
 // zebra stripes over the lanes it lies across (`over`), never sidewalk
 // paving, and the sidewalk itself stops at their edge. This is the one place
 // a walkway's crossing is made: for a junction's corner sidewalk laid across
-// the mouth of a road with no sidewalk of its own, for a footpath across a
-// street, and for a sidewalk carried across a node of two sides where a lane
-// cuts through it (cornersOf here, lanesAcross in node.ts). `stripes` are the
-// bars to paint; `refuge` is where the walkway rests on a median carried
-// across, and `paved` sidewalk paving that belongs to the crossing but lies
-// on no car lane (a footpath's run over the sidewalk and verge of the street
-// it crosses).
+// the mouth of a road with no sidewalk of its own, and for a sidewalk
+// carried across a node of two sides where a lane cuts through it
+// (cornersOf here, lanesAcross in node.ts). `stripes` are the bars to paint;
+// `refuge` is where the walkway rests on a median carried across.
 export function crossingOver(
 	id: string,
 	line: Pt[],
 	over: Paths,
 	stripes: Paths,
 	faults: Pt[],
-	refuge: Paths = [],
-	paved: Paths = []
+	refuge: Paths = []
 ): Crossing {
 	return {
 		id,
 		line,
 		runs: (
 			[
-				{ kind: 'paved', rings: toRings([...refuge, ...paved], faults, LAP) },
+				{ kind: 'paved', rings: toRings(refuge, faults, LAP) },
 				// No stripes over a refuge: it is paved.
 				{
 					kind: 'zebra',
@@ -328,9 +323,9 @@ export function cornersOf(
 		// is its crossing.
 		let line: Paths | null = null;
 		let stripes: Paths | null = null;
-		let walkOnly = false;
 		const ca = outline.curbs.get(ea.end.key);
 		const cb = outline.curbs.get(eb.end.key);
+		// Every end of a junction is a car road's, with a curb on the outline.
 		if (ca && cb) {
 			// Along the curb outline, outside it, as wide as the gap from curb
 			// to the sidewalk's outer edge.
@@ -464,48 +459,6 @@ export function cornersOf(
 					...subtract(union([...ribbon(pts, 0, 0, ia, ib, outward), ...inside]), pavedAll)
 				);
 			centre = run;
-		} else {
-			walkOnly = true;
-			// A walk-only road at either end: on between them, leaving each
-			// square to its end, so a path drawn on a curve through the node
-			// carries on along it (straight where the two ends line up).
-			const a = ea.lane.point;
-			const b = eb.lane.point;
-			centre = curveBetween(
-				a,
-				neg(ea.end.frame.run),
-				b,
-				eb.end.frame.run,
-				Math.max(2, Math.ceil(dist(a, b) / 1.5))
-			);
-			width = Math.max(ea.lane.right - ea.lane.left, eb.lane.right - eb.lane.left);
-			body = offsetLine(centre, width / 2);
-			// Its zebra stripes run along the road it crosses (that road's
-			// ends' headings, averaged), one on the middle of the crossing,
-			// each long enough for any angle: clipped to the path over the
-			// roadway, the zebra is as wide as the path and spans just the
-			// roadway, however the path meets the road or curves.
-			const along = ends
-				.filter((e) => e !== ea.end && e !== eb.end && e.lanes.some((l) => isRoadway(l.lane)))
-				.reduce(
-					(d, e) => {
-						const s = dot(d, e.frame.out) < 0 ? -1 : 1;
-						return { x: d.x + s * e.frame.out.x, y: d.y + s * e.frame.out.y };
-					},
-					{ x: 0, y: 0 }
-				);
-			const l = Math.hypot(along.x, along.y);
-			if (l > 1e-6) {
-				const across = { x: -along.y / l, y: along.x / l };
-				const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-				const reach = Math.ceil(dist(a, b) / 2 + width) + 0.5;
-				stripes = union(
-					bars(
-						[offsetPoint(m, across, -reach), offsetPoint(m, across, reach)],
-						2 * (dist(a, b) + width)
-					)
-				);
-			}
 		}
 		// What it crosses: the junction's paving, and the roadway of any end but
 		// the two it runs between.
@@ -546,9 +499,6 @@ export function cornersOf(
 		const plain = subtract(subtract(body, solid), blockers);
 		if (ea.end !== eb.end) pavement.push(...plain);
 		if (over.length === 0 && refuge.length === 0) continue;
-		// A walk-only road crossing a road runs on over that road's sidewalk
-		// and verge right up to its zebra, in sidewalk paving.
-		const approach = walkOnly ? subtract(body, union([...solid, ...refuge])) : [];
 		// A walkway laid across another road's mouth pushes that road's stop
 		// line back behind it.
 		if (ea.end !== eb.end) {
@@ -562,17 +512,9 @@ export function cornersOf(
 			}
 		}
 		crossings.push(
-			crossingOver(
-				w.id,
-				centre,
-				over,
-				stripes ?? union(bars(centre, width)),
-				faults,
-				refuge,
-				approach
-			)
+			crossingOver(w.id, centre, over, stripes ?? union(bars(centre, width)), faults, refuge)
 		);
-		across.push(...approach, ...over, ...refuge);
+		across.push(...over, ...refuge);
 	}
 	return { roadways, raised, verges, pavement, crossings, across, crossDepth };
 }

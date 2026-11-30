@@ -108,6 +108,9 @@ function pasteLanes(editor: Editor, clipboard: SegmentClipboard) {
 		const segment = editor.graph.segments.get(id);
 		if (segment) segment.lanes = cloneLanes(source.lanes);
 	}
+	editor.graph.keepKinds(
+		[...editor.selectedSegments].flatMap((id) => editor.graph.segments.get(id) ?? [])
+	);
 	editor.rebuildRoads();
 	editor.refreshSelectionVisuals();
 	editor.graph.save();

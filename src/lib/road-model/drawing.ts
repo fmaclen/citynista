@@ -2,12 +2,30 @@
 // their keys (set by core/place.ts) or a road's end cuts change.
 // rendering/road-renderer.ts turns them into meshes.
 
-import type { EndCut, NodeDescription, RoadDescription } from './description';
+import { toPath, toRings } from './clip';
+import type { EndCut, JointDescription, NodeDescription, RoadDescription } from './description';
 import { samplePath } from './geometry';
 import { endsOf, type RoadGeo } from './ends';
 import { describeJunction } from './node';
-import { endKey, type Junction, type Place, type Surface } from './model';
-import { describeRoad } from './road';
+import { endKey, type Joint, type Junction, type Place, type Surface } from './model';
+import { describeRoad, materialOf } from './road';
+
+// A footpath joint's disc: a polygon of this many sides drawn round the
+// circle as wide as the joint, so the footpaths' square corners, on that
+// circle, lie inside it.
+const JOINT_SIDES = 24;
+
+function describeJoint(joint: Joint): JointDescription {
+	const r = joint.width / 2 / Math.cos(Math.PI / JOINT_SIDES);
+	const ring = Array.from({ length: JOINT_SIDES }, (_, k) => {
+		const a = (2 * Math.PI * k) / JOINT_SIDES;
+		return { x: joint.at.x + r * Math.cos(a), y: joint.at.y + r * Math.sin(a) };
+	});
+	const faults: JointDescription['faults'] = [];
+	const shape = toRings([toPath(ring)], faults);
+	const material = materialOf(joint.surface);
+	return { surfaces: [{ role: 'walk', material, shape }], markings: [], crossings: [], faults };
+}
 
 // A node is paved in the material that carries the most car-lane width
 // across its arms, each arm counting its car lanes where it meets the node.
@@ -33,6 +51,7 @@ export class Drawing {
 	geos: Map<string, RoadGeo>;
 	private roads = new Map<string, { key: string; description: RoadDescription }>();
 	private nodes = new Map<string, { key: string; description: NodeDescription }>();
+	private joints = new Map<string, { key: string; description: JointDescription }>();
 
 	// `geos` are the place's roads with their paths sampled (core/place.ts
 	// hands them over; a place read back without them samples its own).
@@ -73,6 +92,13 @@ export class Drawing {
 			}
 		}
 		this.roads = roads;
+		const joints: typeof this.joints = new Map();
+		for (const joint of this.place.joints) {
+			const key = JSON.stringify(joint);
+			const known = this.joints.get(joint.id);
+			joints.set(joint.id, known?.key === key ? known : { key, description: describeJoint(joint) });
+		}
+		this.joints = joints;
 	}
 
 	road(id: string) {
@@ -81,5 +107,9 @@ export class Drawing {
 
 	node(id: string) {
 		return this.nodes.get(id)?.description;
+	}
+
+	joint(id: string) {
+		return this.joints.get(id)?.description;
 	}
 }

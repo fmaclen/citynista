@@ -12,6 +12,8 @@
 
 import type { Graph } from './graph.svelte';
 import { segmentEnds, type SegmentLike } from './attach';
+import { getTotalWidth } from './lane-template';
+import type { CrosswalkData, JoinData } from './types';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
 
 export interface Pt {
@@ -148,18 +150,99 @@ export function closestOnRoad(graph: Graph, segment: SegmentLike, x: number, y: 
 	return best;
 }
 
+// Where a crosswalk point (core/crosswalks.ts) shows: the middle of its band
+// across its road, the band's right normal, its two ends, the middles of
+// the band's edges either side, how deep the band is along the road, and
+// how far along the built road its middle lies, in metres.
+export interface ShownCrosswalk {
+	point: Pt;
+	normal: Pt;
+	left: Pt;
+	right: Pt;
+	depth: number;
+	along: number;
+}
+
+export const crosswalkKey = (c: CrosswalkData) => `${c.road}@${c.t}`;
+
+// A crosswalk point's place: where the last build drew it (core/place.ts
+// publishes it on the graph as `shown`), or, on a road too short to draw
+// one or not yet built, its stored place across the road. Null once its
+// road is gone.
+export function crosswalkAt(graph: Graph, node: { crosswalk?: CrosswalkData }) {
+	const c = node.crosswalk;
+	const segment = c && graph.segments.get(c.road);
+	const ends = segment && segmentEnds(graph, segment);
+	if (!ends) return null;
+	const drawn = graph.shown?.get(crosswalkKey(c));
+	if (drawn) return drawn;
+	const { point, normal } = shownAt(segment, ends.a, ends.b, c.t);
+	const half = getTotalWidth(segment.lanes) / 2;
+	const edge = (k: number) => ({
+		x: point.x + normal.x * k * half,
+		y: point.y + normal.y * k * half
+	});
+	return { point, normal, left: edge(-1), right: edge(1) };
+}
+
+// Where a footpath `width` wide joined to a car road's side meets it, `t`
+// of the way along: on the middle of the sidewalk on that side (the one
+// nearest the road's edge, outside its roadway), so a path as wide carries
+// it on with no step, or, on a side with none, half the path's width in
+// from the road's edge. Null once the road is gone.
+export function sidewalkAt(
+	graph: Graph,
+	j: { road: string; t: number; side: 'left' | 'right' },
+	width: number
+) {
+	const segment = graph.segments.get(j.road);
+	const at = segment && roadAt(graph, segment, j.t);
+	if (!at) return null;
+	const k = j.side === 'left' ? -1 : 1;
+	let edge = getTotalWidth(segment.lanes) / 2;
+	let off = edge - width / 2;
+	for (const lane of k < 0 ? segment.lanes : [...segment.lanes].reverse()) {
+		if (lane.role === 'vehicle') break;
+		if (lane.role === 'pedestrian') {
+			off = edge - lane.width / 2;
+			break;
+		}
+		edge -= lane.width;
+	}
+	return { x: at.point.x + at.normal.x * k * off, y: at.point.y + at.normal.y * k * off };
+}
+
+// How wide a footpath end is: the widest road ending at its node.
+export const widestAt = (graph: Graph, node: { connectedSegments: string[] }) =>
+	Math.max(0, ...node.connectedSegments.map((id) => graph.segments.get(id)?.totalWidth ?? 0));
+
+// Where a joined footpath end lies: on its crosswalk's end, or on its road's
+// sidewalk for the widest path ending there.
+export function joinedAt(
+	graph: Graph,
+	node: { joined?: JoinData; connectedSegments: string[] }
+): Pt | null {
+	const j = node.joined;
+	if (!j) return null;
+	if ('crosswalk' in j)
+		return crosswalkAt(graph, graph.nodes.get(j.crosswalk) ?? {})?.[j.side] ?? null;
+	return sidewalkAt(graph, j, widestAt(graph, node));
+}
+
 // Where a node shows: in the middle of the road ends that meet there, each
 // on its road (shift and all), so its ring and hit area sit on the roads
-// the user sees rather than on the drawn lines between them.
+// the user sees rather than on the drawn lines between them. A node with no
+// road (a crosswalk point) shows where it is stored.
 export function nodePoint(
 	graph: Graph,
 	node: { id: string; x: number; y: number; connectedSegments: string[] }
 ) {
+	const own = graph.nodes.get(node.id);
 	let x = 0;
 	let y = 0;
 	let n = 0;
 	// Roads attached at an edge don't pull the ring off the others.
-	const sides = graph.nodes.get(node.id)?.junction?.sides ?? {};
+	const sides = own?.junction?.sides ?? {};
 	const mains = node.connectedSegments.filter((id) => !sides[id]);
 	for (const id of mains.length ? mains : node.connectedSegments) {
 		const segment = graph.segments.get(id);

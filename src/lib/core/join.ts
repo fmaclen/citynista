@@ -6,6 +6,7 @@ import type { Graph } from './graph.svelte';
 import { cloneLanes, reverseLanes, serializeLanes } from './lane-template';
 import { mapJunction } from './junction-data';
 import { offsetOutOf } from './road-line';
+import { moveCrosswalks } from './crossings';
 
 // What joining a node would do, or null when it can't be joined: the two
 // segments and their far nodes, and each segment's lanes read in the flow
@@ -86,6 +87,7 @@ export function join(graph: Graph, { node, segA, segB, farA, farB, flowA, flowB 
 			crossings: [...(farA.junction?.crossings ?? []), ...moved]
 		};
 
+	moveCrosswalks(graph, [segA.id, segB.id], [merged]);
 	graph.deleteSegment(segA.id);
 	graph.deleteSegment(segB.id);
 	graph.deleteNode(node.id);

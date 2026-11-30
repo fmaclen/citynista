@@ -22,6 +22,7 @@ import type {
 	Material,
 	RoadDescription,
 	Role,
+	Sign,
 	Surface as Ground
 } from './description';
 import {
@@ -36,7 +37,7 @@ import {
 	type LaneSpan,
 	type PathSample
 } from './geometry';
-import { CROSSING_DEPTH } from './approach';
+import { CROSSING_DEPTH, crosswalkSigns, STOP_ROOM } from './approach';
 import { INSET, laneLines } from './lines';
 import {
 	isRaised,
@@ -415,40 +416,57 @@ export function describeRoad(
 
 	// Crosswalks: straight across between their two sidewalks, zebra over the
 	// roadway, a refuge where they cross a median, paving through any other
-	// lane not of asphalt that is no roadway. Where two overlap, the ground they share is drawn
-	// once, as the earlier one's.
+	// lane not of asphalt that is no roadway. A crosswalk point's (`whole`)
+	// runs from the road's outer edge to the other, over the sidewalks too
+	// but painting nothing on them, its control's stop lines short of it
+	// (crosswalkSigns in approach.ts). Where two overlap, the ground they
+	// share is drawn once, as the earlier one's.
 	const crossings: Crossing[] = [];
+	const signs: Sign[] = [];
 	const depths: [number, number][] = [];
-	const laid: { at: number; body: Paths }[] = [];
-	const half = CROSSING_DEPTH / 2;
+	const laid: { at: number; half: number; body: Paths }[] = [];
 	for (const c of road.crossings ?? []) {
+		const depth = c.depth ?? CROSSING_DEPTH;
+		const half = depth / 2;
 		const d = Math.max(0, Math.min(length, c.at));
 		const spans = crossSection(road, d);
 		const sides = c.lanes.map((id) => spans.findIndex((sp) => sp.lane.id === id));
 		if (sides.includes(-1)) continue;
 		const [p, q] = [Math.min(...sides), Math.max(...sides)];
 		const f = frameAt(path, d);
-		const body = band(p + 1, q, d - half, d + half);
-		const under = laid.filter((l) => Math.abs(l.at - d) < 2 * half).flatMap((l) => l.body);
+		const [k0, k1] = c.whole ? [p, q + 1] : [p + 1, q];
+		const body = band(k0, k1, d - half, d + half);
+		const under = laid.filter((l) => Math.abs(l.at - d) < half + l.half).flatMap((l) => l.body);
 		const fresh = subtract(body, under);
-		laid.push({ at: d, body });
-		// Not the sidewalks it joins: they only touch it.
-		const between = [...others].flatMap(([k, s]) => (k > p && k < q ? s : []));
-		const centre = [offsetPoint(f.p, f.n, spans[p].right), offsetPoint(f.p, f.n, spans[q].left)];
-		depths.push([d - half, d + half]);
+		laid.push({ at: d, half, body });
+		// Not the sidewalks it joins or runs over.
+		const between = [...others].flatMap(([k, s]) =>
+			k >= k0 && k < k1 && !isWalk(lanes[k].lane) ? s : []
+		);
+		// Edge k of the cross-section there.
+		const edge = (k: number) =>
+			offsetPoint(f.p, f.n, k < spans.length ? spans[k].left : spans[k - 1].right);
+		const centre = [edge(k0), edge(k1)];
+		// The lines stop short of it at the stop line's back edge on each side
+		// it stops traffic approaching: lanes forward arrive at its start
+		// side, lanes backward at its end side.
+		const own = c.control ? crosswalkSigns(road, path, d, c.control, depth) : [];
+		const room = (end: 'start' | 'end') =>
+			own.some((s) => 'lanes' in s && s.lanes[0].end === end) ? STOP_ROOM : 0;
+		depths.push([d - half - room('end'), d + half + room('start')]);
+		signs.push(...own);
 		crossings.push({
 			id: `${road.id}#${crossings.length}`,
-			line: sides.map((k) => offsetPoint(f.p, f.n, (spans[k].left + spans[k].right) / 2)),
+			line: c.whole
+				? centre
+				: sides.map((k) => offsetPoint(f.p, f.n, (spans[k].left + spans[k].right) / 2)),
 			runs: (
 				[
 					{ kind: 'paved', rings: toRings(intersect(fresh, between), faults) },
 					{ kind: 'refuge', rings: toRings(intersect(fresh, medians), faults) },
 					{
 						kind: 'zebra',
-						rings: toRings(
-							intersect(bars(centre, CROSSING_DEPTH), intersect(fresh, roadway)),
-							faults
-						)
+						rings: toRings(intersect(bars(centre, depth), intersect(fresh, roadway)), faults)
 					}
 				] as const
 			).filter((run) => run.rings.length > 0),
@@ -525,7 +543,9 @@ export function describeRoad(
 				})
 			),
 		crossings,
+		...(signs.length && { signs }),
 		cut,
+		...(!lanes.some((s) => s.lane.kind === 'drive') && { foot: true as const }),
 		faults
 	};
 }

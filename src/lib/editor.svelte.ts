@@ -31,6 +31,7 @@ import { setupBulldozeMode } from './modes/bulldoze';
 import { setupSplitMode } from './modes/split';
 import { setupConnectorMode, type ConnectorEndpoint } from './modes/connector';
 import { setupPlaceMode } from './modes/place';
+import { carries } from './core/lane-types';
 import {
 	copySegments,
 	copySelection,
@@ -185,6 +186,9 @@ export class Editor {
 	highlightedLane = $state<number | null>(null);
 	// Draw mode only draws with lanes: an armed empty slot leaves the map inert.
 	private drawing = $derived(this.mode === 'draw' && (this.activeBrush?.lanes.length ?? 0) > 0);
+	// Whether the armed brush lays car roads: a draw in progress whose brush
+	// changes kind starts over, its first click undone (core/separate.ts).
+	private drawsCar = $derived(carries(this.activeBrush?.lanes ?? []));
 
 	private modeHandlers: ModeHandlers | null = null;
 	private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
@@ -210,6 +214,7 @@ export class Editor {
 		$effect(() => {
 			const mode = this.mode;
 			void this.drawing;
+			void this.drawsCar;
 			untrack(() => this.setupMode(mode));
 		});
 	}
@@ -411,6 +416,9 @@ export class Editor {
 				for (const lane of segment.lanes) if (!before.includes(lane)) delete lane.id;
 				segment.ensureLaneIds();
 			}
+			this.graph.keepKinds(
+				[...this.selectedSegments].flatMap((id) => this.graph.segments.get(id) ?? [])
+			);
 			this.rebuildRoads();
 			this.refreshSelectionVisuals();
 			if (!live) this.graph.save();
@@ -856,8 +864,8 @@ export class Editor {
 			this.modeHandlers = setupCircleMode(this);
 		} else if (mode === 'bulldoze') {
 			this.modeHandlers = setupBulldozeMode(this);
-		} else if (mode === 'split') {
-			this.modeHandlers = setupSplitMode(this);
+		} else if (mode === 'split' || mode === 'crosswalk') {
+			this.modeHandlers = setupSplitMode(this, mode === 'crosswalk');
 		} else if (mode === 'connector') {
 			this.modeHandlers = setupConnectorMode(this);
 		} else if (mode === 'place') {

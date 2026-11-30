@@ -11,7 +11,15 @@ export interface ModeHandlers {
 
 // 'connector' and 'place' are transient editing modes; they are not toolbar
 // modes.
-export type Mode = 'draw' | 'circle' | 'select' | 'bulldoze' | 'split' | 'connector' | 'place';
+export type Mode =
+	| 'draw'
+	| 'circle'
+	| 'select'
+	| 'bulldoze'
+	| 'split'
+	| 'crosswalk'
+	| 'connector'
+	| 'place';
 
 // How an armed preset lays roads, in the order Tab cycles them. Straight and
 // curve are draw mode (curve bends a road on from the one it continues);
