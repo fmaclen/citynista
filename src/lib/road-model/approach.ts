@@ -45,7 +45,7 @@ export const STOP_ROOM = CROSSING_TO_STOP + STOP_GAP;
 // How far back from a road's end (its `end`, a road of `length`) the crossing
 // at that end reaches, or 0 when none lies there. A crosswalk point's
 // (`whole`) is none: it changes nothing of the junction at either end.
-function crossingReach(road: Road, length: number, end: 'start' | 'end') {
+export function crossingReach(road: Road, length: number, end: 'start' | 'end') {
 	let reach = 0;
 	for (const c of road.crossings ?? []) {
 		if (c.whole) continue;

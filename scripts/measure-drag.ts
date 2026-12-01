@@ -1,0 +1,119 @@
+// Times a drag frame on the neighbourhood example for the cases of issue #58,
+// and a hover, against a preview server on PREVIEW_PORT: build with
+// `bunx vite build --minify false` (names in the profile), serve with
+// `bunx vite preview --port $PREVIEW_PORT`, then `bun scripts/measure-drag.ts`.
+// A frame is the mousemove (for the lane edit, change) handlers plus the
+// costliest animation frame after them, the one that rebuilds; the cheapest
+// is a plain render. Per case: the median of RUNS runs, each the median of
+// STEPS frames, then inclusive ms per frame by function from a profile that
+// leaves out the render loop. SAVE=<prefix> keeps each .cpuprofile.
+import { chromium, type Page } from '@playwright/test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
+
+const port = readFileSync('.env', 'utf8').match(/PREVIEW_PORT=(\d+)/)![1];
+const [RUNS, STEPS, ZOOM] = [5, 20, 4];
+const CASES = [
+	{ name: 'busiest junction (node-118)', at: [200, -300], step: [0.5, 0] },
+	{ name: 'loose footpath node (node-28)', at: [80, 70], step: [0.5, 0] },
+	{ name: 'crosswalk slid (node-29)', at: [0, 69.84], step: [0, 0.5] },
+	{ name: 'lane width (segment-202)', at: [200, -340], step: [0, 0], lane: true },
+	{ name: 'hover (by node-29)', at: [10, 69.84], step: [0.5, 0], hover: true }
+];
+type Timing = { input: number; frames: number[]; last: number };
+const timing = () => {
+	const t: Timing = { input: 0, frames: [], last: -1 };
+	const raf = window.requestAnimationFrame.bind(window);
+	window.requestAnimationFrame = (cb) =>
+		raf((ts) => {
+			const s = performance.now();
+			cb(ts);
+			if (ts !== t.last) t.frames.push(0);
+			t.last = ts;
+			t.frames[t.frames.length - 1] += performance.now() - s;
+		});
+	const add = EventTarget.prototype.addEventListener;
+	EventTarget.prototype.addEventListener = function (type, fn, options) {
+		if ((type !== 'mousemove' && type !== 'change') || typeof fn !== 'function')
+			return add.call(this, type, fn, options);
+		const timed = (e: Event) => {
+			const s = performance.now();
+			fn.call(this, e);
+			t.input += performance.now() - s;
+		};
+		return add.call(this, type, timed, options);
+	};
+	Object.assign(window, { __t: t });
+};
+const t = () => (window as unknown as { __t: Timing }).__t;
+const frames = (page: Page) =>
+	page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+const median = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1];
+
+async function run(page: Page, c: (typeof CASES)[number], before?: () => Promise<unknown>) {
+	const url = `?example=neighbourhood&stats&topdown&cam=${c.at[0]},${c.at[1]},${ZOOM}`;
+	await page.goto(`http://localhost:${port}/${url}`);
+	await page.waitForFunction(() => '__perfMove' in window);
+	const width = page.locator('input[type=number]').first();
+	const at = (i: number) => ({
+		x: 640 + c.step[0] * i * 1.44 * ZOOM,
+		y: 360 + c.step[1] * i * 1.44 * ZOOM
+	});
+	await page.mouse.move(640, 360);
+	if (c.lane) await page.mouse.click(640, 360);
+	else if (!c.hover) await page.mouse.down();
+	await before?.();
+	const times: number[][] = [];
+	for (let i = 1; i <= STEPS; i++) {
+		await frames(page);
+		await page.evaluate(`Object.assign((${t})(), { input: 0, frames: [] })`);
+		if (c.lane) await width.fill(String(3 + (i % 2) / 2)).then(() => width.press('Tab'));
+		else await page.mouse.move(at(i).x, at(i).y);
+		await frames(page);
+		const { input, frames: f } = (await page.evaluate(`(${t})()`)) as Timing;
+		times.push([input + Math.max(...f), input, Math.min(...f)]);
+		if (c.lane) await width.focus();
+	}
+	if (!c.lane && !c.hover) await page.mouse.up();
+	return [0, 1, 2].map((k) => median(times.map((x) => x[k])));
+}
+
+const browser = await chromium.launch({ args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+await page.addInitScript(timing);
+for (const c of CASES) {
+	const runs: number[][] = [];
+	for (let r = 0; r < RUNS; r++) runs.push(await run(page, c));
+	const [frame, input, render] = [0, 1, 2].map((k) => runs.map((x) => x[k]).sort((a, b) => a - b));
+	const ms = (xs: number[]) => xs.map((x) => x.toFixed(1)).join(' ');
+	console.log(
+		`\n${c.name}: frame ${ms([frame[RUNS >> 1]])} ms (runs ${ms(frame)}),`,
+		`input ${ms([median(input)])}, render ${ms([median(render)])}, load ${loadavg()[0].toFixed(1)}`
+	);
+	const cdp = await page.context().newCDPSession(page);
+	await run(page, c, async () => {
+		await cdp.send('Profiler.enable');
+		await cdp.send('Profiler.setSamplingInterval', { interval: 100 });
+		await cdp.send('Profiler.start');
+	});
+	const { profile } = await cdp.send('Profiler.stop');
+	if (process.env.SAVE)
+		writeFileSync(`${process.env.SAVE}-${CASES.indexOf(c)}.cpuprofile`, JSON.stringify(profile));
+	const node = new Map(profile.nodes.map((n) => [n.id, n]));
+	const parent = new Map(profile.nodes.flatMap((n) => (n.children ?? []).map((k) => [k, n.id])));
+	const spent = new Map<string, number>();
+	profile.samples!.forEach((id, i) => {
+		const stack = new Set<string>();
+		for (let n: number | undefined = id; n !== undefined; n = parent.get(n)) {
+			const f = node.get(n)!.callFrame;
+			if (f.url)
+				stack.add(`${f.functionName || '(anon)'} ${f.url.split('/').pop()}:${f.lineNumber + 1}`);
+		}
+		if ([...stack].some((k) => k.startsWith('animate '))) return;
+		for (const k of stack)
+			spent.set(k, (spent.get(k) ?? 0) + profile.timeDeltas![i] / 1000 / STEPS);
+	});
+	for (const [k, v] of [...spent].sort((a, b) => b[1] - a[1]).slice(0, 30))
+		console.log(`  ${v.toFixed(1).padStart(6)}  ${k}`);
+}
+await browser.close();
