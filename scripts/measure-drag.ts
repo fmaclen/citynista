@@ -1,12 +1,14 @@
 // Times a drag frame on the neighbourhood example for the cases of issue #58,
-// and a hover, against a preview server on PREVIEW_PORT: build with
-// `bunx vite build --minify false` (names in the profile), serve with
-// `bunx vite preview --port $PREVIEW_PORT`, then `bun scripts/measure-drag.ts`.
-// A frame is the mousemove (for the lane edit, change) handlers plus the
-// costliest animation frame after them, the one that rebuilds; the cheapest
-// is a plain render. Per case: the median of RUNS runs, each the median of
-// STEPS frames, then inclusive ms per frame by function from a profile that
-// leaves out the render loop. SAVE=<prefix> keeps each .cpuprofile.
+// a hover, and three groups of nodes selected and dragged together, against a
+// preview server on PREVIEW_PORT: build with `bunx vite build --minify false`
+// (names in the profile), serve with `bunx vite preview --port
+// $PREVIEW_PORT`, then `bun scripts/measure-drag.ts`. A frame is the
+// mousemove (for the lane edit, change) handlers plus the costliest animation
+// frame after them, the one that rebuilds; the cheapest is a plain render.
+// Per case: the median of RUNS runs, each the median of STEPS frames, then
+// inclusive ms per frame by function from a profile that leaves out the
+// render loop but for the rebuild it runs. SAVE=<prefix> keeps each
+// .cpuprofile.
 import { chromium, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
@@ -18,7 +20,26 @@ const CASES = [
 	{ name: 'loose footpath node (node-28)', at: [80, 70], step: [0.5, 0] },
 	{ name: 'crosswalk slid (node-29)', at: [0, 69.84], step: [0, 0.5] },
 	{ name: 'lane width (segment-202)', at: [200, -340], step: [0, 0], lane: true },
-	{ name: 'hover (by node-29)', at: [10, 69.84], step: [0.5, 0], hover: true }
+	{ name: 'hover (by node-29)', at: [10, 69.84], step: [0.5, 0], hover: true },
+	// Groups boxed on empty ground and dragged together: the four by four grid
+	// of small streets with node-118 at a corner (its junctions, crosswalks
+	// and footpath nodes), dragged by node-16; then a block (node-16, -19,
+	// -112, -118 and -122) and ten junctions, dragged by node-118.
+	{
+		name: 'street grid',
+		at: [100, -180],
+		step: [0.5, 0],
+		zoom: 1.3,
+		box: [-140, -315, 285, -45]
+	},
+	{
+		name: 'block of junctions',
+		at: [200, -300],
+		step: [0.5, 0],
+		zoom: 1.5,
+		box: [85, -315, 215, -165]
+	},
+	{ name: 'ten junctions', at: [200, -300], step: [0.5, 0], zoom: 1.5, box: [60, -450, 320, -155] }
 ];
 type Timing = { input: number; frames: number[]; last: number };
 const timing = () => {
@@ -51,14 +72,26 @@ const frames = (page: Page) =>
 const median = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1];
 
 async function run(page: Page, c: (typeof CASES)[number], before?: () => Promise<unknown>) {
-	const url = `?example=neighbourhood&stats&topdown&cam=${c.at[0]},${c.at[1]},${ZOOM}`;
+	const zoom = c.zoom ?? ZOOM;
+	const url = `?example=neighbourhood&stats&topdown&cam=${c.at[0]},${c.at[1]},${zoom}`;
 	await page.goto(`http://localhost:${port}/${url}`);
 	await page.waitForFunction(() => '__perfMove' in window);
 	const width = page.locator('input[type=number]').first();
 	const at = (i: number) => ({
-		x: 640 + c.step[0] * i * 1.44 * ZOOM,
-		y: 360 + c.step[1] * i * 1.44 * ZOOM
+		x: 640 + c.step[0] * i * 1.44 * zoom,
+		y: 360 + c.step[1] * i * 1.44 * zoom
 	});
+	const screen = (x: number, y: number) => ({
+		x: 640 + (x - c.at[0]) * 1.44 * zoom,
+		y: 360 + (y - c.at[1]) * 1.44 * zoom
+	});
+	if (c.box) {
+		const [a, b] = [screen(c.box[0], c.box[1]), screen(c.box[2], c.box[3])];
+		await page.mouse.move(a.x, a.y);
+		await page.mouse.down();
+		await page.mouse.move(b.x, b.y, { steps: 5 });
+		await page.mouse.up();
+	}
 	await page.mouse.move(640, 360);
 	if (c.lane) await page.mouse.click(640, 360);
 	else if (!c.hover) await page.mouse.down();
@@ -109,7 +142,13 @@ for (const c of CASES) {
 			if (f.url)
 				stack.add(`${f.functionName || '(anon)'} ${f.url.split('/').pop()}:${f.lineNumber + 1}`);
 		}
-		if ([...stack].some((k) => k.startsWith('animate '))) return;
+		// The render loop also runs a drag's rebuild before it draws: that stays.
+		const keys = [...stack];
+		if (
+			keys.some((k) => k.startsWith('animate ')) &&
+			!keys.some((k) => k.startsWith('applyChanges '))
+		)
+			return;
 		for (const k of stack)
 			spent.set(k, (spent.get(k) ?? 0) + profile.timeDeltas![i] / 1000 / STEPS);
 	});

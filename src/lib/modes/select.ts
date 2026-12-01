@@ -72,7 +72,11 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const join = node.joined;
 		const road = join && 'road' in join && editor.graph.segments.get(join.road);
 		if (join && 'crosswalk' in join) {
-			const p = crosswalkAt(editor.graph, editor.graph.nodes.get(join.crosswalk) ?? {});
+			const p = crosswalkAt(
+				editor.graph,
+				editor.roadRenderer.derived,
+				editor.graph.nodes.get(join.crosswalk) ?? {}
+			);
 			return p && { ...p[join.side], join };
 		}
 		if (!join || !road) return null;
@@ -370,26 +374,25 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		}
 	};
 
+	// The rebuild first: it stores where joined path ends show, which the
+	// selection band follows. scripts/measure-drag.ts finds a drag's rebuild
+	// in its profile by this name.
 	const applyChanges = () => {
-		editor.refreshSelectionVisuals();
 		editor.rebuildRoads();
+		editor.refreshSelectionVisuals();
 	};
 
 	// A drag mutates node positions cheaply on every mousemove but the rebuild
 	// is heavy, so coalesce rebuilds to one per animation frame — high-frequency
-	// mousemoves otherwise saturate the main thread and tank the frame rate.
-	let applyRaf: number | null = null;
+	// mousemoves otherwise saturate the main thread and tank the frame rate. It
+	// runs at the start of the frame, before the frame draws.
+	const scene = editor.sceneManager;
 	const scheduleApply = () => {
-		if (applyRaf !== null) return;
-		applyRaf = requestAnimationFrame(() => {
-			applyRaf = null;
-			applyChanges();
-		});
+		scene.nextFrame = applyChanges;
 	};
 	const flushApply = () => {
-		if (applyRaf === null) return;
-		cancelAnimationFrame(applyRaf);
-		applyRaf = null;
+		if (scene.nextFrame !== applyChanges) return;
+		scene.nextFrame = null;
 		applyChanges();
 	};
 
@@ -452,7 +455,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			grabs.clear();
 			for (const n of [...editor.selectedNodes].map((id) => editor.graph.nodes.get(id)))
 				if (n?.crosswalk) {
-					const depth = crosswalkAt(editor.graph, n)?.depth;
+					const depth = crosswalkAt(editor.graph, editor.roadRenderer.derived, n)?.depth;
 					grabs.set(n.id, { x: n.x - worldPos.x, y: n.y - worldPos.z, depth });
 				}
 			return;
@@ -532,7 +535,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 					const grab = grabs.get(nodeId);
 					if (moving || !grab) continue;
 					const near = closestOnRoad(editor.graph, road, x + grab.x, z + grab.y);
-					const { t } = crosswalkPlace(editor.graph, road, near.t, grab.depth)!;
+					const drawn = editor.roadRenderer.derived;
+					const { t } = crosswalkPlace(editor.graph, drawn, road, near.t, grab.depth)!;
 					node.crosswalk = { ...node.crosswalk, t };
 				} else if (node && lone() && holdsKind(editor, node, false)) {
 					onto = nodeHitAt(editor, x, z, (n) => n !== node && holdsKind(editor, n, false)).node;
@@ -715,10 +719,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	const cleanup = () => {
-		if (applyRaf !== null) {
-			cancelAnimationFrame(applyRaf);
-			applyRaf = null;
-		}
+		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
 		isDragging = false;
 		dragTarget = null;
 		taperDrag = null;

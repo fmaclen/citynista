@@ -14,7 +14,7 @@
 import type { Graph } from './graph.svelte';
 import type { Node } from './node.svelte';
 import type { Segment } from './segment.svelte';
-import { closestOnRoad, crosswalkAt, roadAt } from './road-line';
+import { closestOnRoad, crosswalkAt, roadAt, type Drawn } from './road-line';
 import type { CrosswalkData, JoinData } from './types';
 
 interface Refs {
@@ -71,9 +71,11 @@ export class Anchors {
 // move onto whichever of the roads `onto` passes nearest where each is
 // drawn, at its place on it nearest there, each joined end kept on its side
 // of the road: so a road split in two, or two joined into one, leaves every
-// crosswalk and joined end where it was seen. Call it before the old roads
-// are deleted.
-export function rehome(graph: Graph, from: string[], onto: Segment[]) {
+// crosswalk and joined end where it was seen. A crosswalk is where the last
+// build (`drawn`) drew it; one it did not draw (cut again in the same edit,
+// or laid since) is at its stored place on its road. Call it before the old
+// roads are deleted.
+export function rehome(graph: Graph, drawn: Drawn | null, from: string[], onto: Segment[]) {
 	const other = (side: 'left' | 'right') => (side === 'left' ? 'right' : 'left');
 	// The nearest place on `onto` to p, and whether that road's right is the
 	// other way to `normal`.
@@ -94,7 +96,7 @@ export function rehome(graph: Graph, from: string[], onto: Segment[]) {
 				n.joined = { road, t, side: flip ? other(j.side) : j.side };
 			}
 			const c = n.crosswalk;
-			const at = c && crosswalkAt(graph, n);
+			const at = c && crosswalkAt(graph, drawn, n);
 			if (!c || !at) continue;
 			const { road: to, t, flip } = nearest(at.point, at.normal);
 			n.crosswalk = { ...c, road: to, t };

@@ -168,25 +168,45 @@ export interface ShownCrosswalk {
 
 export const crosswalkKey = (c: CrosswalkData) => `${c.road}@${c.t}`;
 
-// A crosswalk point's place: where the last build drew it (core/place.ts
-// publishes it on the graph as `shown`), or, on a road too short to draw
-// one or not yet built, its stored place across the road, standard deep and
-// `along` where it would be drawn at that depth on the road as last built.
-// Null once its road is gone.
-export function crosswalkAt(graph: Graph, node: { crosswalk?: CrosswalkData }) {
+// Where a road built by core/place.ts starts along its segment (`d0`), how
+// long it is, and the segment's whole length.
+export interface Span {
+	d0: number;
+	length: number;
+	total: number;
+}
+
+// What a build (core/place.ts) worked out of where things are drawn: each
+// crosswalk point, by crosswalkKey, and each car road's span. The readers
+// below are handed the build they mean; with none, each reads as on a road
+// not yet built.
+export interface Drawn {
+	shown: ReadonlyMap<string, ShownCrosswalk>;
+	spans: ReadonlyMap<string, Span>;
+}
+
+// A crosswalk point's place: where `drawn` drew it, or, on a road too short
+// to draw one or not yet built, its stored place across the road, standard
+// deep and `along` where it would be drawn at that depth on the road as
+// built. Null once its road is gone.
+export function crosswalkAt(
+	graph: Graph,
+	drawn: Drawn | null,
+	node: { crosswalk?: CrosswalkData }
+) {
 	const c = node.crosswalk;
 	const segment = c && graph.segments.get(c.road);
 	const ends = segment && segmentEnds(graph, segment);
 	if (!ends) return null;
-	const drawn = graph.shown?.get(crosswalkKey(c));
-	if (drawn) return drawn;
+	const shown = drawn?.shown.get(crosswalkKey(c));
+	if (shown) return shown;
 	const { point, normal } = shownAt(segment, ends.a, ends.b, c.t);
 	const half = getTotalWidth(segment.lanes) / 2;
 	const edge = (k: number) => ({
 		x: point.x + normal.x * k * half,
 		y: point.y + normal.y * k * half
 	});
-	const { along } = crosswalkPlace(graph, segment, c.t)!;
+	const { along } = crosswalkPlace(graph, drawn, segment, c.t)!;
 	return { point, normal, left: edge(-1), right: edge(1), depth: CROSSING_DEPTH, along };
 }
 
@@ -195,7 +215,7 @@ export function crosswalkAt(graph: Graph, node: { crosswalk?: CrosswalkData }) {
 // closer to either end of the road than half its depth and a little.
 export function crossingPlace(
 	c: Pick<JunctionCrossing, 'end' | 'at'>,
-	span: { d0: number; length: number; total: number },
+	span: Span,
 	room = CROSSING_FROM_END
 ) {
 	if (c.at === undefined) return c.end === 'start' ? room : span.length - room;
@@ -204,14 +224,20 @@ export function crossingPlace(
 }
 
 // Where a crosswalk `depth` deep asked for `t` along `road` is drawn: the
-// nearest place the road as last built has room for that depth
+// nearest place the road as `drawn` built it has room for that depth
 // (crossingRoom in road-model/approach.ts), in metres along the built road
 // (`along`) and along the segment (`t`). Null once the road is gone.
-export function crosswalkPlace(graph: Graph, road: Segment, t: number, depth = CROSSING_DEPTH) {
+export function crosswalkPlace(
+	graph: Graph,
+	drawn: Drawn | null,
+	road: Segment,
+	t: number,
+	depth = CROSSING_DEPTH
+) {
 	const ends = segmentEnds(graph, road);
 	if (!ends) return null;
 	const curve = curveOf(road, ends.a, ends.b);
-	const span = graph.spans?.get(road.id) ?? { d0: 0, length: curve.length, total: curve.length };
+	const span = drawn?.spans.get(road.id) ?? { d0: 0, length: curve.length, total: curve.length };
 	const room = crossingRoom(depth);
 	const along = crossingPlace({ end: 'start', at: distanceAt(curve, t) }, span, room);
 	return { along, t: tAt(curve, span.d0 + along) };
@@ -252,12 +278,13 @@ export const widestAt = (graph: Graph, node: { connectedSegments: string[] }) =>
 // sidewalk for the widest path ending there.
 export function joinedAt(
 	graph: Graph,
+	drawn: Drawn | null,
 	node: { joined?: JoinData; connectedSegments: string[] }
 ): Pt | null {
 	const j = node.joined;
 	if (!j) return null;
 	if ('crosswalk' in j)
-		return crosswalkAt(graph, graph.nodes.get(j.crosswalk) ?? {})?.[j.side] ?? null;
+		return crosswalkAt(graph, drawn, graph.nodes.get(j.crosswalk) ?? {})?.[j.side] ?? null;
 	return sidewalkAt(graph, j, widestAt(graph, node));
 }
 

@@ -144,7 +144,7 @@ export function footJoinAt(editor: Editor, x: number, z: number, width: number) 
 	let best: { x: number; y: number; join: JoinData } | null = null;
 	let reach = editor.nodeRingRadius();
 	for (const n of editor.graph.nodes.values()) {
-		const at = crosswalkAt(editor.graph, n);
+		const at = crosswalkAt(editor.graph, editor.roadRenderer.derived, n);
 		for (const side of ['left', 'right'] as const) {
 			const p = at?.[side];
 			const d = p ? Math.hypot(p.x - x, p.y - z) : Infinity;

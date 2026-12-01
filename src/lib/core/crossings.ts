@@ -1,7 +1,7 @@
 import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
-import { closestOnRoad, nodePoint, roadAt, roadLine } from './road-line';
+import { closestOnRoad, nodePoint, roadAt, roadLine, type Drawn } from './road-line';
 import { rehome } from './anchors';
 import { getTotalWidth } from './lane-template';
 import { carries } from './lane-types';
@@ -34,11 +34,11 @@ export interface Crossing {
 // edit never rewires roads elsewhere, and each meets only roads of its own
 // kind: a footpath lying across a car road shares nothing with it
 // (core/separate.ts). Returns whether the graph changed.
-export function resolveCrossings(graph: Graph, changed: Iterable<string>) {
+export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Iterable<string>) {
 	const scope = new Set(changed);
 	const scoped = () => [...scope].flatMap((id) => graph.segments.get(id) ?? []);
 	const split = (segment: Segment, t: number, nodeId: string) => {
-		const halves = splitSegment(graph, segment, t, nodeId);
+		const halves = splitSegment(graph, drawn, segment, t, nodeId);
 		if (!halves || !scope.delete(segment.id)) return;
 		scope.add(halves.left.id);
 		scope.add(halves.right.id);
@@ -287,7 +287,13 @@ export function intersectLineSegments(
 // keep their exact shape: de Casteljau subdivision of a quadratic yields two
 // quadratics whose control points are the lerped legs. Returns the two
 // halves: start to the node, and the node to the end.
-export function splitSegment(graph: Graph, segment: Segment, t: number, nodeId: string) {
+export function splitSegment(
+	graph: Graph,
+	drawn: Drawn | null,
+	segment: Segment,
+	t: number,
+	nodeId: string
+) {
 	const startNode = graph.nodes.get(segment.startNodeId);
 	const endNode = graph.nodes.get(segment.endNodeId);
 	if (!startNode || !endNode) return;
@@ -329,7 +335,7 @@ export function splitSegment(graph: Graph, segment: Segment, t: number, nodeId: 
 	if (rightControl) {
 		right.setControlPoint(rightControl.x, rightControl.y);
 	}
-	rehome(graph, [segment.id], [left, right]);
+	rehome(graph, drawn, [segment.id], [left, right]);
 	graph.deleteSegment(segment.id);
 	return { left, right };
 }

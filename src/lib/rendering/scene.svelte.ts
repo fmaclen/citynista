@@ -78,6 +78,9 @@ export class SceneManager {
 	// Called with world units per pixel before each frame draws, for overlays
 	// laid out in screen pixels that a scale alone can't keep (dashed guides).
 	readonly beforeFrame = frameHooks();
+	// Work done once, first thing in the next frame (a drag's coalesced
+	// rebuild), so that frame draws its result rather than the one before.
+	nextFrame: (() => void) | null = null;
 
 	private container: HTMLElement;
 	private animationFrameId: number | null = null;
@@ -568,6 +571,10 @@ export class SceneManager {
 		const dt = this.lastFrameTime === 0 ? 0 : Math.min(0.1, (now - this.lastFrameTime) / 1000);
 		this.lastFrameTime = now;
 		this.stepCamera(dt);
+
+		const work = this.nextFrame;
+		this.nextFrame = null;
+		work?.();
 
 		if (now - this.lastPersistTime > 250) {
 			this.maybePersistCamera();

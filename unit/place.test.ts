@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createLanesFrom } from '../src/lib/core/lane-template';
 import { PlaceBuilder } from '../src/lib/core/place';
 import type { GraphData, Lane } from '../src/lib/core/types';
 import { check } from '../src/lib/road-model/checks';
@@ -33,6 +34,36 @@ function trimsAt(builder: PlaceBuilder, graph: Live, nodeId: string) {
 		return [id, s.startNodeId === nodeId ? span.d0 : span.total - span.d0 - span.length];
 	});
 }
+
+test('a crossing stored on a node no road ends at is not drawn, before or after it goes', () => {
+	// A hand-edited city: a node with no roads holds a crossing for a street.
+	// Only a road's own end can hold one, so a cached build has seen every
+	// holder.
+	const graph = liveShape({
+		nodes: [
+			{ id: 'a', x: 0, y: 0 },
+			{ id: 'b', x: 80, y: 0 },
+			{
+				id: 'loose',
+				x: 10,
+				y: 40,
+				junction: { crossings: [{ road: 'street', end: 'start', at: 20, lanes: ['l0', 'l3'] }] }
+			}
+		],
+		segments: [
+			{
+				id: 'street',
+				startNodeId: 'a',
+				endNodeId: 'b',
+				lanes: createLanesFrom('street').map((l, i) => ({ ...l, id: `l${i}` }))
+			}
+		]
+	});
+	const builder = new PlaceBuilder();
+	expect(builder.build(graph).geos.get('street')!.road.crossings ?? []).toHaveLength(0);
+	graph.deleteNode('loose');
+	expect(builder.build(graph).geos.get('street')!.road.crossings ?? []).toHaveLength(0);
+});
 
 test('a node dragged to a place directly or by a detour draws the same there', () => {
 	// The far end of the road the ramp is attached beside: moving it swings

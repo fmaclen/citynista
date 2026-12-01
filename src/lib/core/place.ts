@@ -49,7 +49,7 @@ import {
 	offsetAt,
 	widestAt
 } from './road-line';
-import type { ShownCrosswalk } from './road-line';
+import type { Drawn, ShownCrosswalk, Span } from './road-line';
 import {
 	type Curve,
 	curveOf,
@@ -62,7 +62,7 @@ import {
 } from './segment-curve';
 import type { Segment } from './segment.svelte';
 import { type Arm, linkSetbacks, setbacks, taperFor } from './setbacks';
-import type { JunctionCrossing, JunctionData, Lane as EditorLane } from './types';
+import type { Control, JunctionCrossing, JunctionData, Lane as EditorLane } from './types';
 
 // The role says what a lane carries, the material what it is made of. A
 // buffer's material also decides its shape: asphalt is a painted (hatched)
@@ -357,7 +357,7 @@ function junctionOf(
 	return junction;
 }
 
-export interface Derived {
+export interface Derived extends Drawn {
 	place: Place;
 	// Every road, merged away or not, with its sampled path.
 	geos: Map<string, RoadGeo>;
@@ -365,9 +365,6 @@ export interface Derived {
 	junctions: Map<string, Junction>;
 	// Each node's crossings, defaults and hand-placed alike.
 	crossings: Map<string, NodeCrossing[]>;
-	// Each road along its segment: where it starts (d0), how long it is, and
-	// the segment's whole length.
-	spans: Map<string, { d0: number; length: number; total: number }>;
 }
 
 // A crossing as the editor sees it: stored or default (`auto`), on or off,
@@ -381,27 +378,45 @@ interface NodeCrossing extends JunctionCrossing {
 
 // The stored distance from the node for a crossing `place` metres along its
 // road (the inverse of crossingPlace).
-export function crossingAt(
-	end: 'start' | 'end',
-	place: number,
-	span: { d0: number; length: number; total: number }
-) {
+export function crossingAt(end: 'start' | 'end', place: number, span: Span) {
 	const along = span.d0 + place;
 	return end === 'start' ? along : span.total - along;
 }
+
+type Shape = { key: string; road: Road; path: PathSample; version: number };
+
+// The car roads as built: each a copy of its shape carrying its junctions'
+// crossings, with its path, span and curve, and the junctions they meet at.
+interface Cars {
+	curves: Map<string, Curve>;
+	roads: Road[];
+	geos: Map<string, RoadGeo>;
+	spans: Map<string, Span>;
+	junctions: Map<string, Junction>;
+	junctionKeys: Map<string, string>;
+	crossings: Map<string, NodeCrossing[]>;
+	// Each road's shape version, which `crossed` keys its roads by.
+	shapeKeys: Map<string, string>;
+}
+
+// Where a crosswalk point is drawn along its road, as the road lays its band.
+type Band = { node: string; road: string; at: number; depth: number; control?: Control };
+
+// Whether two stages' inputs are the same, item by item.
+const unchanged = (a: unknown[], b: unknown[]) =>
+	a.length === b.length && a.every((x, i) => x === b[i]);
 
 export class PlaceBuilder {
 	private junctionCache = new Map<string, { key: string; junction: Junction }>();
 	// Per cross-section some road has: its curb, read once.
 	private sections = new Map<string, ReturnType<typeof curbOf>>();
-	// Each segment's curve, and its road's shape (with the path sampled
-	// along it), kept while what they're made from stays the same; junction
-	// keys name roads by the shape's number.
-	private curveCache = new Map<string, { key: string; curve: Curve }>();
-	private shapes = new Map<
-		string,
-		{ key: string; road: Road; path: PathSample; version: number }
-	>();
+	// Each car road's and each footpath's curve, and its road's shape (with
+	// the path sampled along it), kept while what they're made from stays
+	// the same; junction keys name roads by the shape's number.
+	private carCurves = new Map<string, { key: string; curve: Curve }>();
+	private footCurves = new Map<string, { key: string; curve: Curve }>();
+	private carShapes = new Map<string, Shape>();
+	private footShapes = new Map<string, Shape>();
 	// Each road's shape and crossings together, numbered.
 	private roadVersions = new Map<string, { json: string; shape: string; version: number }>();
 	// Each junction's default crossings, kept while it and the links it ends
@@ -422,6 +437,20 @@ export class PlaceBuilder {
 		string,
 		{ key: string; junction: Junction; need: number; least: number; clear: number[] }
 	>();
+	// Each stage's last output, kept while what it read stays the same.
+	private lastCars: { inputs: unknown[]; cars: Cars } | null = null;
+	private lastFeet: {
+		inputs: unknown[];
+		roads: Road[];
+		geos: Map<string, RoadGeo>;
+		joints: Joint[];
+	} | null = null;
+	private lastCrossed: {
+		inputs: unknown[];
+		roads: Road[];
+		geos: Map<string, RoadGeo>;
+		junctions: DrawnJunction[];
+	} | null = null;
 	// How far each road may be set to stop short of a node (node id, then
 	// segment id), for the handles: at a node of two roads, its side of the
 	// taper; at a junction of more, its setback.
@@ -451,13 +480,8 @@ export class PlaceBuilder {
 		return text;
 	}
 
-	// A segment's road untrimmed. Its key is what the trimmed shape's is
-	// made of, less the trims: the curve (its drawn ends, so an end slid
-	// along its host's edge by attachShift, and the control point), the
-	// shifts at both ends and the lanes with their ids.
-	private wholeRoad(segment: Segment, curve: Curve, curveKey: string) {
-		const ids = segment.lanes.map((l) => l.id).join();
-		const key = `${curveKey}|${segment.offsetStart},${segment.offsetEnd}|${segment.lanesKey}|${ids}`;
+	// A segment's road untrimmed, keyed on what it is made of (lay).
+	private wholeRoad(segment: Segment, curve: Curve, key: string) {
 		let cached = this.wholeRoads.get(segment.id);
 		if (cached?.key !== key) {
 			const road = roadOf(segment, curve, 0, 0);
@@ -478,10 +502,10 @@ export class PlaceBuilder {
 		groups: [Arm[], Arm[]],
 		stored: JunctionData | undefined,
 		curves: Map<string, Curve>,
-		curveKeys: Map<string, string>
+		madeOf: Map<string, string>
 	) {
 		const whole = arms.map((a) =>
-			this.wholeRoad(a.segment, curves.get(a.segment.id)!, curveKeys.get(a.segment.id)!)
+			this.wholeRoad(a.segment, curves.get(a.segment.id)!, madeOf.get(a.segment.id)!)
 		);
 		const key = `${whole.map((w) => w.version).join()}|${this.json(stored)}`;
 		const cached = this.linkCache.get(nodeId);
@@ -525,30 +549,91 @@ export class PlaceBuilder {
 		return s;
 	}
 
-	build(graph: Graph): Derived {
+	// The curves of `segments`, from their ends as drawn (an end attached at
+	// another road's edge moved there), each kept in `cache` while its ends
+	// and control point stay put, and what each road is made of besides its
+	// trims (`madeOf`): that curve, the shifts at both ends and the lanes
+	// with their ids. `inputs` lists all a stage reads of them: that and
+	// their nodes.
+	private lay(graph: Graph, segments: Segment[], cache: typeof this.carCurves) {
 		const curves = new Map<string, Curve>();
-		const curveKeys = new Map<string, string>();
-		const lay = (segment: Segment) => {
-			if (segment.startNodeId === segment.endNodeId) return;
-			// Its ends as drawn (an end attached at another road's edge moved
-			// there). A joined footpath end's node already lies where it shows:
-			// the build stores it there before the footpaths are laid.
+		const madeOf = new Map<string, string>();
+		const inputs: unknown[] = [];
+		for (const segment of segments) {
+			if (segment.startNodeId === segment.endNodeId) continue;
 			const ends = segmentEnds(graph, segment);
-			if (!ends) return;
+			if (!ends) continue;
 			const { a, b } = ends;
 			const key = `${a.x},${a.y},${b.x},${b.y},${segment.controlX},${segment.controlY}`;
-			let cached = this.curveCache.get(segment.id);
+			let cached = cache.get(segment.id);
 			if (cached?.key !== key) {
 				cached = { key, curve: curveOf(segment, a, b) };
-				this.curveCache.set(segment.id, cached);
+				cache.set(segment.id, cached);
 			}
 			curves.set(segment.id, cached.curve);
-			curveKeys.set(segment.id, key);
+			const ids = segment.lanes.map((l) => l.id).join();
+			const made = `${key}|${segment.offsetStart},${segment.offsetEnd}|${segment.lanesKey}|${ids}`;
+			madeOf.set(segment.id, made);
+			inputs.push(segment, segment.startNodeId, segment.endNodeId, made);
+		}
+		for (const id of [...cache.keys()]) if (!curves.has(id)) cache.delete(id);
+		return { curves, madeOf, inputs };
+	}
+
+	// A road's shape trimmed `d0` past its start and `d1` short of its end,
+	// kept in `cache` while that and what it is made of (lay) stay the same.
+	private shapeOf(
+		segment: Segment,
+		curve: Curve,
+		made: string,
+		d0: number,
+		d1: number,
+		cache: Map<string, Shape>
+	) {
+		const key = `${made}|${d0}|${d1}`;
+		let shape = cache.get(segment.id);
+		if (shape?.key !== key) {
+			const road = roadOf(segment, curve, d0, d1);
+			shape = { key, road, path: samplePath(road), version: ++this.version };
+			cache.set(segment.id, shape);
+		}
+		return shape;
+	}
+
+	// The drawing in stages: the car roads; `settle`, which places the
+	// crosswalk points and the footpath ends joined to the car roads, run
+	// every build; the car roads' crosswalk bands and junctions as drawn
+	// (`crossed`); and the footpaths, which run to where those ends were
+	// placed. Each stage but `settle` is skipped while what it reads is
+	// unchanged.
+	build(graph: Graph): Derived {
+		const carRoads: Segment[] = [];
+		const footpaths: Segment[] = [];
+		for (const segment of graph.segments.values())
+			(carries(segment.lanes) ? carRoads : footpaths).push(segment);
+		const built = this.cars(graph, carRoads);
+		const { shown, bands } = this.settle(graph, built);
+		const crossed = this.crossed(built, bands);
+		const paths = this.feet(graph, footpaths);
+		const place: Place = {
+			roads: [...crossed.roads, ...paths.roads],
+			junctions: crossed.junctions,
+			joints: paths.joints
 		};
-		// The car roads first: the footpaths' ends joined to crosswalks lie
-		// where the car roads' build draws them (below).
-		const feet = [...graph.segments.values()].filter((s) => !carries(s.lanes));
-		for (const segment of graph.segments.values()) if (carries(segment.lanes)) lay(segment);
+		const geos = new Map([...crossed.geos, ...paths.geos]);
+		const { junctions, crossings, spans } = built;
+		return { place, geos, junctions, crossings, spans, shown };
+	}
+
+	// The car roads, each trimmed back from its nodes, and the junctions
+	// they meet at. Only car roads are arms of a node, so a footpath node is
+	// no junction.
+	private cars(graph: Graph, segments: Segment[]): Cars {
+		const { curves, madeOf, inputs } = this.lay(graph, segments, this.carCurves);
+		for (const s of segments)
+			inputs.push(graph.nodes.get(s.startNodeId)?.junction, graph.nodes.get(s.endNodeId)?.junction);
+		inputs.push(this.held);
+		if (this.lastCars && unchanged(this.lastCars.inputs, inputs)) return this.lastCars.cars;
 		// Setbacks per segment end.
 		const trims = new Map<string, number>();
 		const armsAt = new Map<string, Arm[]>();
@@ -637,7 +722,7 @@ export class PlaceBuilder {
 		for (const [nodeId, groups] of links) {
 			const node = graph.nodes.get(nodeId)!;
 			const arms = armsAt.get(nodeId)!;
-			const link = this.linkOf(nodeId, arms, groups, node.junction, curves, curveKeys);
+			const link = this.linkOf(nodeId, arms, groups, node.junction, curves, madeOf);
 			linked.set(nodeId, link.junction);
 			const lead = [groups[0][0], groups[1][0]];
 			const rooms = groups.map((group) => Math.min(...group.map((arm) => roomOf(arm))));
@@ -674,10 +759,10 @@ export class PlaceBuilder {
 		const roads: Road[] = [];
 		const shapeKeys = new Map<string, string>();
 		// Where each road starts along its segment, and how long it is.
-		const spans = new Map<string, { d0: number; length: number; total: number }>();
-		const shapeOf = (segment: Segment) => {
+		const spans = new Map<string, Span>();
+		for (const segment of segments) {
 			const curve = curves.get(segment.id);
-			if (!curve) return;
+			if (!curve) continue;
 			let d0 = trims.get(`${segment.id}:start`) ?? 0;
 			let d1 = trims.get(`${segment.id}:end`) ?? 0;
 			// Never trim a road away: two close junctions share what length
@@ -691,82 +776,17 @@ export class PlaceBuilder {
 				d0 *= k;
 				d1 *= k;
 			}
-			// Junctions are keyed on the road's shape (numbered); its crossings
-			// come later, onto a fresh copy each build.
-			const ids = segment.lanes.map((l) => l.id).join();
-			const shifts = `${segment.offsetStart},${segment.offsetEnd}`;
-			const key = `${curveKeys.get(segment.id)}|${d0}|${d1}|${shifts}|${segment.lanesKey}|${ids}`;
-			let shape = this.shapes.get(segment.id);
-			if (shape?.key !== key) {
-				const road = roadOf(segment, curve, d0, d1);
-				shape = { key, road, path: samplePath(road), version: ++this.version };
-				this.shapes.set(segment.id, shape);
-			}
+			// Junctions are keyed on the road's shape (numbered). Its junction
+			// crossings go onto this copy below, which is kept while the stage
+			// is skipped; its crosswalk bands are added in `crossed`.
+			const made = madeOf.get(segment.id)!;
+			const shape = this.shapeOf(segment, curve, made, d0, d1, this.carShapes);
 			roads.push({ ...shape.road });
 			spans.set(segment.id, { d0, length: curve.length - d0 - d1, total: curve.length });
 			shapeKeys.set(segment.id, String(shape.version));
-		};
-		for (const segment of graph.segments.values()) if (carries(segment.lanes)) shapeOf(segment);
-		// Crosswalk points (core/crosswalks.ts): each is drawn square across
-		// the whole of its road at its place, or the nearest place the built
-		// road has room for one; none on a road too short. That is the one
-		// answer for where it is, published on the graph (`shown`, read by
-		// crosswalkAt in road-line.ts) before the footpaths are laid. The
-		// crosswalk node and each footpath end joined to it are stored there
-		// too (its middle, the end's side), so every reader of a node's place
-		// finds them where they show; so is each footpath end joined to a
-		// road's side, on its sidewalk (joinedAt in road-line.ts). A crosswalk
-		// is as deep as the widest footpath joined to it, never shallower than
-		// CROSSING_DEPTH, and needs room for that depth along its road. Each
-		// road's span is published too (`spans`), for crosswalkNear to work
-		// out where a new crosswalk would be drawn.
-		const shown = new Map<string, ShownCrosswalk>();
-		const drawnAt = new Map<string, { at: number; depth: number }>();
-		for (const node of graph.nodes.values()) {
-			const c = node.crosswalk;
-			const curve = c && curves.get(c.road);
-			const span = c && spans.get(c.road);
-			const shape = c && this.shapes.get(c.road);
-			const ends = c ? graph.anchors.on(node.id) : [];
-			const depth = Math.max(CROSSING_DEPTH, ...ends.map((end) => widestAt(graph, end)));
-			const room = crossingRoom(depth);
-			if (!c || !curve || !span || !shape || span.length < 2 * room) continue;
-			const at = crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span, room);
-			const f = frameAt(shape.path, at);
-			const across = crossSection(shape.road, at);
-			const left = offsetPoint(f.p, f.n, across[0].left);
-			const right = offsetPoint(f.p, f.n, across[across.length - 1].right);
-			const point = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
-			shown.set(crosswalkKey(c), { point, normal: f.n, left, right, depth, along: at });
-			drawnAt.set(node.id, { at, depth });
 		}
-		graph.shown = shown;
-		graph.spans = spans;
-		for (const node of graph.nodes.values()) {
-			const at = node.crosswalk ? crosswalkAt(graph, node)?.point : joinedAt(graph, node);
-			if (at && (at.x !== node.x || at.y !== node.y)) [node.x, node.y] = [at.x, at.y];
-		}
-		for (const segment of feet) lay(segment);
-		for (const id of [...this.curveCache.keys()]) if (!curves.has(id)) this.curveCache.delete(id);
-		for (const segment of feet) shapeOf(segment);
-		// Each footpath node's joint, off the widest footpath ending there.
-		const joints: Joint[] = [];
-		for (const node of graph.nodes.values()) {
-			let joint: Joint | null = null;
-			const roads: string[] = [];
-			for (const id of node.connectedSegments) {
-				const segment = graph.segments.get(id);
-				const curve = curves.get(id);
-				if (!segment || !curve || carries(segment.lanes)) continue;
-				roads.push(id);
-				const end: End = segment.startNodeId === node.id ? 'start' : 'end';
-				if (segment.totalWidth > (joint?.width ?? 0)) joint = jointOf(node.id, segment, curve, end);
-			}
-			if (joint) joints.push({ ...joint, roads });
-		}
-
 		const geos = new Map<string, RoadGeo>(
-			roads.map((r) => [r.id, { road: r, path: this.shapes.get(r.id)!.path }])
+			roads.map((r) => [r.id, { road: r, path: this.carShapes.get(r.id)!.path }])
 		);
 		const junctions = new Map<string, Junction>();
 		const junctionKeys = new Map<string, string>();
@@ -788,7 +808,7 @@ export class PlaceBuilder {
 			if (!armsAt.has(id) || links.has(id)) this.junctionCache.delete(id);
 		for (const id of [...this.linkCache.keys()]) if (!links.has(id)) this.linkCache.delete(id);
 		for (const id of [...this.wholeRoads.keys()]) if (!curves.has(id)) this.wholeRoads.delete(id);
-		for (const id of [...this.shapes.keys()]) if (!shapeKeys.has(id)) this.shapes.delete(id);
+		for (const id of [...this.carShapes.keys()]) if (!shapeKeys.has(id)) this.carShapes.delete(id);
 
 		// Crossings: each junction's defaults, as stored edits move or switch
 		// them, and those added by hand, placed on their roads.
@@ -802,12 +822,15 @@ export class PlaceBuilder {
 		const crossings = new Map<string, NodeCrossing[]>();
 		const crossingCache: typeof this.crossingCache = new Map();
 		const byId = new Map(roads.map((r) => [r.id, r]));
-		// Every junction, and any dead end holding a crossing of its own.
+		// Every junction, and any dead end holding a crossing of its own: a
+		// node a car road ends at, so its edits are among this stage's inputs
+		// (a crossing stored on a node no car road ends at is not drawn).
+		const ends = new Set(segments.flatMap((s) => [s.startNodeId, s.endNodeId]));
 		const holders = [
 			...junctions.keys(),
-			...[...graph.nodes.values()]
-				.filter((n) => !junctions.has(n.id) && n.junction?.crossings?.length)
-				.map((n) => n.id)
+			...[...ends].filter(
+				(id) => !junctions.has(id) && graph.nodes.get(id)?.junction?.crossings?.length
+			)
 		];
 		for (const nodeId of holders) {
 			const junction = junctions.get(nodeId);
@@ -839,36 +862,91 @@ export class PlaceBuilder {
 			crossings.set(nodeId, all);
 		}
 		this.crossingCache = crossingCache;
-		// Crosswalk points, where they were drawn above.
-		for (const node of graph.nodes.values()) {
+		const built = { curves, roads, geos, spans, junctions, junctionKeys, crossings, shapeKeys };
+		this.lastCars = { inputs, cars: built };
+		return built;
+	}
+
+	// Crosswalk points (core/crosswalks.ts): each is drawn square across the
+	// whole of its road at its place, or the nearest place the built road
+	// has room for one; none on a road too short. That is the one answer for
+	// where it is (`shown`, read by crosswalkAt in road-line.ts). A crosswalk
+	// is as deep as the widest footpath joined to it, never shallower than
+	// CROSSING_DEPTH, and needs room for that depth along its road.
+	//
+	// The one stage that writes, and only node coordinates: each crosswalk
+	// node and each footpath end joined to it are stored where they show
+	// (its middle, the end's side), and so is each footpath end joined to a
+	// road's side, on its sidewalk (joinedAt in road-line.ts), so every
+	// reader of a node's place finds them there and the footpaths run to them.
+	private settle(graph: Graph, cars: Cars) {
+		const shown = new Map<string, ShownCrosswalk>();
+		const bands: Band[] = [];
+		// In the graph's order, as a reload reads it: the first of two
+		// overlapping crosswalk bands on a road owns the ground they share.
+		const anchored = [...graph.nodes.values()].filter((n) => n.crosswalk || n.joined);
+		for (const node of anchored) {
 			const c = node.crosswalk;
-			const road = c && byId.get(c.road);
-			const drawn = drawnAt.get(node.id);
-			if (!c || !road || !drawn) continue;
+			const curve = c && cars.curves.get(c.road);
+			const span = c && cars.spans.get(c.road);
+			const shape = c && cars.geos.get(c.road);
+			const ends = c ? graph.anchors.on(node.id) : [];
+			const depth = Math.max(CROSSING_DEPTH, ...ends.map((end) => widestAt(graph, end)));
+			const room = crossingRoom(depth);
+			if (!c || !curve || !span || !shape || span.length < 2 * room) continue;
+			const at = crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span, room);
+			const f = frameAt(shape.path, at);
+			const across = crossSection(shape.road, at);
+			const left = offsetPoint(f.p, f.n, across[0].left);
+			const right = offsetPoint(f.p, f.n, across[across.length - 1].right);
+			const point = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
+			shown.set(crosswalkKey(c), { point, normal: f.n, left, right, depth, along: at });
+			bands.push({ node: node.id, road: c.road, at, depth, control: c.control });
+		}
+		const drawn = { shown, spans: cars.spans };
+		for (const node of anchored) {
+			const at = node.crosswalk
+				? crosswalkAt(graph, drawn, node)?.point
+				: joinedAt(graph, drawn, node);
+			if (at && (at.x !== node.x || at.y !== node.y)) [node.x, node.y] = [at.x, at.y];
+		}
+		return { shown, bands };
+	}
+
+	// The car roads with their crosswalk points' bands, keyed, and the
+	// junctions they meet at as drawn.
+	private crossed(cars: Cars, bands: Band[]) {
+		const inputs: unknown[] = [cars];
+		for (const b of bands) inputs.push(b.node, b.road, b.at, b.depth, b.control);
+		if (this.lastCrossed && unchanged(this.lastCrossed.inputs, inputs)) return this.lastCrossed;
+		const roads = cars.roads.map((r) => ({ ...r }));
+		const byId = new Map(roads.map((r) => [r.id, r]));
+		for (const { node, road: id, at, depth, control } of bands) {
+			const road = byId.get(id)!;
 			const lanes: [string, string] = [road.lanes[0].id, road.lanes[road.lanes.length - 1].id];
-			const control = c.control && c.control !== 'none' ? { control: c.control } : {};
+			const stop = control && control !== 'none' ? { control } : {};
 			road.crossings = [
 				...(road.crossings ?? []),
-				{ node: node.id, ...drawn, lanes, whole: true, ...control }
+				{ node, at, depth, lanes, whole: true, ...stop }
 			];
 		}
-		const roadKeys = new Map<string, string>();
 		for (const road of roads) {
 			const json = JSON.stringify(road.crossings ?? []);
 			const known = this.roadVersions.get(road.id);
-			const shape = shapeKeys.get(road.id)!;
+			const shape = cars.shapeKeys.get(road.id)!;
 			const version =
 				known?.json === json && known.shape === shape ? known.version : ++this.version;
 			this.roadVersions.set(road.id, { json, shape, version });
-			roadKeys.set(road.id, String(version));
+			road.key = String(version);
 		}
-		for (const id of [...this.roadVersions.keys()])
-			if (!roadKeys.has(id)) this.roadVersions.delete(id);
+		for (const id of [...this.roadVersions.keys()]) if (!byId.has(id)) this.roadVersions.delete(id);
 
 		// Junctions too close together draw as one (road-model/merge.ts). A drawn
 		// junction's key holds its nodes' keys (the shapes of the roads they
 		// end, the roads merged away between them included) and all it reads
 		// of those roads' crossings: how far one reaches back from each end.
+		const { junctions, junctionKeys } = cars;
+		const geos = new Map(roads.map((r) => [r.id, { ...cars.geos.get(r.id)!, road: r }]));
 		const touching = new Map<string, { key: string; touching: boolean }>();
 		const merged = effectiveJunctions(roads, [...junctions.values()], geos, (road, a, b, test) => {
 			const key = `${junctionKeys.get(a.id)}|${junctionKeys.get(b.id)}`;
@@ -892,12 +970,49 @@ export class PlaceBuilder {
 				].join('|')
 			})
 		);
-		for (const road of roads) road.key = roadKeys.get(road.id);
-		const place: Place = {
+		this.lastCrossed = {
+			inputs,
 			roads: roads.filter((r) => !merged.hidden.has(r.id)),
-			junctions: drawn,
-			joints
+			geos,
+			junctions: drawn
 		};
-		return { place, geos, junctions, crossings, spans };
+		return this.lastCrossed;
+	}
+
+	// The footpaths, paved node to node and never trimmed, and each footpath
+	// node's joint, off the widest footpath ending there.
+	private feet(graph: Graph, segments: Segment[]) {
+		const { curves, madeOf, inputs } = this.lay(graph, segments, this.footCurves);
+		if (this.lastFeet && unchanged(this.lastFeet.inputs, inputs)) return this.lastFeet;
+		const roads: Road[] = [];
+		const geos = new Map<string, RoadGeo>();
+		const nodes = new Set<string>();
+		for (const segment of segments) {
+			const curve = curves.get(segment.id);
+			if (!curve) continue;
+			const shape = this.shapeOf(segment, curve, madeOf.get(segment.id)!, 0, 0, this.footShapes);
+			const road = { ...shape.road, key: String(shape.version) };
+			roads.push(road);
+			geos.set(road.id, { road, path: shape.path });
+			nodes.add(segment.startNodeId).add(segment.endNodeId);
+		}
+		for (const id of [...this.footShapes.keys()]) if (!geos.has(id)) this.footShapes.delete(id);
+		const joints: Joint[] = [];
+		for (const id of nodes) {
+			const node = graph.nodes.get(id);
+			let joint: Joint | null = null;
+			const ends: string[] = [];
+			for (const sid of node?.connectedSegments ?? []) {
+				const segment = graph.segments.get(sid);
+				const curve = curves.get(sid);
+				if (!segment || !curve) continue;
+				ends.push(sid);
+				const end: End = segment.startNodeId === id ? 'start' : 'end';
+				if (segment.totalWidth > (joint?.width ?? 0)) joint = jointOf(id, segment, curve, end);
+			}
+			if (joint) joints.push({ ...joint, roads: ends });
+		}
+		this.lastFeet = { inputs, roads, geos, joints };
+		return this.lastFeet;
 	}
 }

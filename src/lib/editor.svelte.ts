@@ -800,7 +800,7 @@ export class Editor {
 	// or another road crossed mid-span, so overlapping roads become real
 	// intersections.
 	resolveSegmentCrossings(changed: Iterable<string>) {
-		if (!resolveCrossings(this.graph, changed)) return;
+		if (!resolveCrossings(this.graph, this.roadRenderer.derived, changed)) return;
 		this.clearSelection();
 		this.rebuildRoads();
 	}
@@ -1058,7 +1058,7 @@ export class Editor {
 	joinNode(nodeId: string) {
 		const plan = joinPlan(this.graph, nodeId);
 		if (!plan) return;
-		const merged = join(this.graph, plan);
+		const merged = join(this.graph, this.roadRenderer.derived, plan);
 		this.clearSelection();
 		this.selectSegment(merged.id);
 		this.rebuildRoads();
