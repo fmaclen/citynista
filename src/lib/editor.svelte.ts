@@ -8,7 +8,7 @@ import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } fro
 import { cloneLanes, defaultHotbar, HOTBAR_SIZE, reverseLanes } from './core/lane-template';
 import { resolveCrossings } from './core/crossings';
 import { join, joinPlan } from './core/join';
-import { crosswalkBand, nodePoint } from './core/road-line';
+import { nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
 import type { Control } from './road-model/model';
 import { SceneManager, GRID_SUB } from './rendering/scene.svelte';
@@ -772,16 +772,21 @@ export class Editor {
 
 	// Draws the map as the graph now stands: roads, junctions, the handles
 	// on the selection, and every node's ring where its roads meet, or its
-	// band where it is a crosswalk (rings come and go with their nodes).
+	// band where it is a drawn crosswalk (rings come and go with their nodes).
 	rebuildRoads() {
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.nodeRenderer.keepOnly(this.graph.nodes);
-		for (const node of this.graph.nodes.values()) {
-			const band = node.crosswalk && ((g: number) => crosswalkBand(this.graph, node, g));
-			this.nodeRenderer.setPosition(node, nodePoint(this.graph, node), band);
-		}
+		for (const node of this.graph.nodes.values())
+			this.nodeRenderer.setPosition(node, nodePoint(this.graph, node), this.crosswalkBody(node));
+	}
+
+	// A crosswalk point's body as its road draws it (road-model/road.ts):
+	// four corners in order round it. Null where none is drawn.
+	crosswalkBody(node: { id: string; crosswalk?: { road: string } }) {
+		const road = node.crosswalk && this.roadRenderer.scene?.road(node.crosswalk.road);
+		return road?.crossings.find((c) => c.node === node.id)?.body[0] ?? null;
 	}
 
 	// A node ring's radius in world units at the current zoom: a fixed size on

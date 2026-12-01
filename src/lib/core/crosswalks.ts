@@ -14,11 +14,8 @@ import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
 import { intersectLineSegments, splitSegment } from './crossings';
 import { carries } from './lane-types';
-import { segmentEnds } from './attach';
-import { crossingPlace } from './place';
-import { closestOnRoad, crosswalkAt, crosswalkKey, roadAt, roadLine } from './road-line';
-import { curveOf, distanceAt } from './segment-curve';
-import { CROSSING_DEPTH, crossingRoom } from '../road-model/approach';
+import { closestOnRoad, crosswalkAt, crosswalkPlace, roadAt, roadLine } from './road-line';
+import { CROSSING_DEPTH } from '../road-model/approach';
 
 export function addCrosswalk(graph: Graph, road: Segment, t: number) {
 	const at = roadAt(graph, road, t);
@@ -29,28 +26,19 @@ export function addCrosswalk(graph: Graph, road: Segment, t: number) {
 
 // The crosswalk on `road` a new one `t` along it, `depth` deep, would be
 // drawn on, if any. A crosswalk is drawn at the nearest place its built road
-// has room for its depth (crossingRoom in road-model/approach.ts), so near a
+// has room for its depth (crosswalkPlace in road-line.ts), so near a
 // junction every place asked for at one depth is drawn at the same spot, a
 // deeper crosswalk further from the road's end. Two crosswalks
 // are too close when their bands would overlap: their drawn centres, along
 // the road, less than half the one depth plus half the other apart, the
-// extent road-model/road.ts gives a band. One not yet built is read where
-// it would be drawn at the standard depth, moved to the nearest room just
-// as the new place is, so both sides are drawn places.
+// extent road-model/road.ts gives a band. Each one there is read where it
+// is drawn (crosswalkAt in road-line.ts), so both sides are drawn places.
 export function crosswalkNear(graph: Graph, road: Segment, t: number, depth = CROSSING_DEPTH) {
-	const ends = segmentEnds(graph, road);
-	if (!ends) return undefined;
-	const curve = curveOf(road, ends.a, ends.b);
-	const span = graph.spans?.get(road.id) ?? { d0: 0, length: curve.length, total: curve.length };
-	const place = (t: number, depth: number) =>
-		crossingPlace({ end: 'start', at: distanceAt(curve, t) }, span, crossingRoom(depth));
-	const at = place(t, depth);
+	const at = crosswalkPlace(graph, road, t, depth)?.along;
+	if (at === undefined) return undefined;
 	return [...graph.nodes.values()].find((n) => {
-		const c = n.crosswalk;
-		if (c?.road !== road.id) return false;
-		const drawn = graph.shown?.get(crosswalkKey(c));
-		const other = drawn?.depth ?? CROSSING_DEPTH;
-		return Math.abs((drawn?.along ?? place(c.t, other)) - at) < (other + depth) / 2;
+		const o = n.crosswalk?.road === road.id && crosswalkAt(graph, n);
+		return o && Math.abs(o.along - at) < (o.depth + depth) / 2;
 	});
 }
 

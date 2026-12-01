@@ -41,7 +41,14 @@ import { roadwayOf, segmentEnds } from './attach';
 
 import type { Graph } from './graph.svelte';
 import { carries } from './lane-types';
-import { crosswalkAt, crosswalkKey, joinedAt, offsetAt, widestAt } from './road-line';
+import {
+	crossingPlace,
+	crosswalkAt,
+	crosswalkKey,
+	joinedAt,
+	offsetAt,
+	widestAt
+} from './road-line';
 import type { ShownCrosswalk } from './road-line';
 import {
 	type Curve,
@@ -370,19 +377,6 @@ interface NodeCrossing extends JunctionCrossing {
 	on: boolean;
 	auto: boolean;
 	place?: number;
-}
-
-// Where a crossing lies along its road, in metres from the road's start: at
-// its stored distance from the node, or just past the corners, and never
-// closer to either end of the road than half its depth and a little.
-export function crossingPlace(
-	c: Pick<JunctionCrossing, 'end' | 'at'>,
-	span: { d0: number; length: number; total: number },
-	room = CROSSING_FROM_END
-) {
-	if (c.at === undefined) return c.end === 'start' ? room : span.length - room;
-	const along = (c.end === 'start' ? c.at : span.total - c.at) - span.d0;
-	return Math.max(room, Math.min(span.length - room, along));
 }
 
 // The stored distance from the node for a crossing `place` metres along its
@@ -853,7 +847,10 @@ export class PlaceBuilder {
 			if (!c || !road || !drawn) continue;
 			const lanes: [string, string] = [road.lanes[0].id, road.lanes[road.lanes.length - 1].id];
 			const control = c.control && c.control !== 'none' ? { control: c.control } : {};
-			road.crossings = [...(road.crossings ?? []), { ...drawn, lanes, whole: true, ...control }];
+			road.crossings = [
+				...(road.crossings ?? []),
+				{ node: node.id, ...drawn, lanes, whole: true, ...control }
+			];
 		}
 		const roadKeys = new Map<string, string>();
 		for (const road of roads) {

@@ -4,7 +4,7 @@ import { createLanesFrom } from '../src/lib/core/lane-template';
 import { carries } from '../src/lib/core/lane-types';
 import type { Control, GraphData } from '../src/lib/core/types';
 import { check } from '../src/lib/road-model/checks';
-import { intersect, toPath, union, area } from '../src/lib/road-model/clip';
+import { inside, intersect, offset, toPath, union, area } from '../src/lib/road-model/clip';
 import type { Crossing, NodeDescription, Surface } from '../src/lib/road-model/description';
 import { crossSection, frameAt, offsetPoint, project } from '../src/lib/road-model/geometry';
 import { buildModel, editorDrawing, liveShape } from './model';
@@ -228,7 +228,7 @@ function expectIndexed(g: Graph) {
 	expect(new Map(index)).toEqual(scan);
 }
 
-test('a crosswalk is where its stripes are drawn: its ring, its joined ends and their joints', () => {
+test('a crosswalk is where its stripes are drawn: its band, its ring, its joined ends and their joints', () => {
 	const split = new Graph();
 	const street = make(split, -50, 0, 50, 0);
 	crossStreets(split, make(split, 0, -35, 0, 35, 'path').id);
@@ -242,7 +242,19 @@ test('a crosswalk is where its stripes are drawn: its ring, its joined ends and 
 	for (const g of [split, curved]) {
 		const { scene } = drawn(g);
 		const cw = points(g)[0];
-		const [left, right] = scene.road(cw.crosswalk!.road)!.crossings[0].line;
+		const crossing = scene.road(cw.crosswalk!.road)!.crossings.find((c) => c.node === cw.id)!;
+		const [left, right] = crossing.line;
+		// Its band, outlined and picked as drawn, is square at its middle, its
+		// ends on the band's edges and its stripes within it, round a bend too.
+		const [band] = crossing.body;
+		const mid = (p: Pt, q: Pt) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+		expect(band).toHaveLength(4);
+		expect(gap(mid(band[0], band[3]), left) + gap(mid(band[1], band[2]), right)).toBeLessThan(1e-9);
+		const stripes = runOf(crossing, 'zebra');
+		expect(stripes.length).toBeGreaterThan(0);
+		expect(sum(intersect(stripes, [toPath(band)]))).toBeCloseTo(sum(stripes), 3);
+		const lines = scene.road(cw.crosswalk!.road)!.markings.flatMap((m) => m.line);
+		expect(lines.filter((p) => inside(offset([toPath(band)], -0.01), p))).toEqual([]);
 		const at = crosswalkAt(g, cw)!;
 		expect(gap(at.left, left) + gap(at.right, right)).toBeLessThan(1e-9);
 		expect(
