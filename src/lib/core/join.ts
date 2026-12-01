@@ -5,7 +5,7 @@
 import type { Graph } from './graph.svelte';
 import { cloneLanes, reverseLanes, serializeLanes } from './lane-template';
 import { mapJunction } from './junction-data';
-import { offsetOutOf } from './road-line';
+import { offsetOutOf, type Drawn } from './road-line';
 import { rehome } from './anchors';
 
 // What joining a node would do, or null when it can't be joined: the two
@@ -34,7 +34,11 @@ type JoinPlan = NonNullable<ReturnType<typeof joinPlan>>;
 
 // Joins the node: one road from A's far node to B's replaces the two, and the
 // node goes. Returns the merged road.
-export function join(graph: Graph, { node, segA, segB, farA, farB, flowA, flowB }: JoinPlan) {
+export function join(
+	graph: Graph,
+	drawn: Drawn | null,
+	{ node, segA, segB, farA, farB, flowA, flowB }: JoinPlan
+) {
 	const merged = graph.createSegment(farA.id, farB.id, cloneLanes(flowA));
 	merged.offsetStart = offsetOutOf(segA, farA.id);
 	merged.offsetEnd = -offsetOutOf(segB, farB.id);
@@ -87,7 +91,7 @@ export function join(graph: Graph, { node, segA, segB, farA, farB, flowA, flowB 
 			crossings: [...(farA.junction?.crossings ?? []), ...moved]
 		};
 
-	rehome(graph, [segA.id, segB.id], [merged]);
+	rehome(graph, drawn, [segA.id, segB.id], [merged]);
 	graph.deleteSegment(segA.id);
 	graph.deleteSegment(segB.id);
 	graph.deleteNode(node.id);

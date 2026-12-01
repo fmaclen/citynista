@@ -319,6 +319,9 @@ export function cornersOf(
 		let centre: Pt[] = [];
 		let width = 0;
 		let body: Paths = [];
+		// The rounding past the wider sidewalk's width: no paving, but what it
+		// lays across the roads is still crossing.
+		let excess: Paths = [];
 		// Where a sidewalk carried straight on lies: only what it crosses there
 		// is its crossing.
 		let line: Paths | null = null;
@@ -393,11 +396,14 @@ export function cornersOf(
 			// Its inner edge follows the curb (past any verge), at the roads'
 			// own widths all the way round. Where the two roads' sidewalk edges
 			// meet ahead of both ends, the outer edge also rounds that corner in
-			// one curve inside it, filling any dent where the curb turns
-			// tightly; the curve never leaves the corner, so it can't bulge or
-			// end in a point. Where an end runs past the other's edge, or the
-			// band crosses another road's mouth on the way, the band alone is
-			// the corner.
+			// one curve inside it, which never leaves the corner, so it can't
+			// end in a point. Its paving is held within the farther of the two
+			// sidewalks' outer edges from the curb: between sidewalks of one
+			// width the corner keeps that width, and between a narrower and a
+			// wider one the curve carries the one smoothly into the other. What
+			// it crosses and where lines stop are read off the whole curve.
+			// Where an end runs past the other's edge, or the band crosses
+			// another road's mouth on the way, the band alone is the corner.
 			const band = union([
 				...ribbon(pts, ia, ib, oa, ob, outward),
 				...(ia > 0.3 || ib > 0.3 ? [] : inside)
@@ -410,12 +416,13 @@ export function cornersOf(
 						outerEdge(eb.end, eb.lane, cb.arrive),
 						neg(eb.end.frame.run)
 					);
-			body = subtract(
-				outer
-					? union([...band, toPath([...edgeAlong(pts, ia, ib, outward), ...[...outer].reverse()])])
-					: band,
-				cutAway
-			);
+			const rounding = outer
+				? [toPath([...edgeAlong(pts, ia, ib, outward), ...[...outer].reverse()])]
+				: [];
+			const farthest = Math.max(oa, ob);
+			const held = ribbon(pts, ia, ib, farthest, farthest, outward);
+			body = subtract(union([...band, ...intersect(rounding, held)]), cutAway);
+			excess = subtract(subtract(rounding, held), cutAway);
 			// Where it runs back over a road it takes on that road's own
 			// sidewalk there exactly, and is smoothed together with it below,
 			// so the two meet without a sliver or a tooth.
@@ -466,7 +473,7 @@ export function cornersOf(
 			...asphalt,
 			...ends.filter((e) => e !== ea.end && e !== eb.end).flatMap((e) => roadways.get(e)!)
 		]);
-		const over = intersect(line ? intersect(body, line) : body, solid);
+		const over = intersect(line ? intersect(body, line) : union([...body, ...excess]), solid);
 		// Along a curb chain the stripes are laid along each road they cross
 		// (square to its mouth), so they never fan or cross where the chain
 		// turns a corner.

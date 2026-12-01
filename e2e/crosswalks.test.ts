@@ -169,6 +169,31 @@ test('the Crosswalk tool places one by hand, and a path drawn onto its end joins
 	expect((await crosswalks(page)).points).toHaveLength(2);
 });
 
+test('a footpath selected with its crosswalk keeps its band on its end as the crosswalk slides', async ({
+	page
+}) => {
+	await openGraph(page, streetOf('street'), 'topdown&model&cam=0,0,4');
+	await brush(page, 'Path');
+	await draw(page, at, { x: 0, y: -30 }, { x: 0, y: 30 });
+	await page.locator('body').press('Escape');
+	// The path's northern piece, then the crosswalk.
+	const canvas = page.locator('canvas');
+	await canvas.click({ position: at(0, -20) });
+	await canvas.click({ position: at(0, 0), modifiers: ['Shift'] });
+	const [from, to] = [at(0, 0), at(12, 0)];
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 6 });
+	await page.mouse.up();
+	const graph = await liveGraph(page);
+	const end = graph.nodes.find((n) => n.joined && n.y < 0)!;
+	expect(end.x).toBeGreaterThan(5);
+	const path = graph.segments.find((s) => [s.startNodeId, s.endNodeId].includes(end.id))!;
+	const band = (await editorLook(page)).selection.find((s) => s.id === path.id)!;
+	const near = path.startNodeId === end.id ? band.from : band.to;
+	expect(gap(near, end)).toBeLessThan(0.05);
+});
+
 test('a street dragged with its crosswalk takes it along once', async ({ page }) => {
 	const graph = streetOf('street');
 	graph.nodes.push({ id: 'cw', x: 0, y: 0, crosswalk: { road: 'street', t: 0.5 } });

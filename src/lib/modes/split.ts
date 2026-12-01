@@ -54,7 +54,11 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		// Where along the road the pointer is (the road as drawn, offset and
 		// all); the cut itself lands on the segment's line, where nodes live.
 		const on = roadAt(editor.graph, segment, near.t);
-		if (!on || (crosswalk && crosswalkNear(editor.graph, segment, near.t))) return;
+		if (
+			!on ||
+			(crosswalk && crosswalkNear(editor.graph, editor.roadRenderer.derived, segment, near.t))
+		)
+			return;
 		if (!crosswalk && (near.t < 0.02 || near.t > 0.98)) return;
 
 		// Too close to an endpoint would stack nodes — also stops a second click
@@ -87,7 +91,8 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		const node = crosswalk
 			? addCrosswalk(editor.graph, target.segment, target.t)
 			: editor.graph.createNode(target.x, target.y);
-		if (!crosswalk) splitSegment(editor.graph, target.segment, target.t, node.id);
+		if (!crosswalk)
+			splitSegment(editor.graph, editor.roadRenderer.derived, target.segment, target.t, node.id);
 		marker.visible = false;
 		target = null;
 		editor.setHoveredSegment(null);

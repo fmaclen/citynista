@@ -148,6 +148,8 @@ export class SelectionRenderer {
 	private scene: THREE.Scene;
 	private screenSized: ScreenSized;
 	private visuals = new Map<string, SegmentVisual>();
+	// Where each selected road's band runs from and to.
+	private ends = new Map<string, [Pt, Pt]>();
 	private hover: Highlight | null = null;
 	private guideMaterial = createEditorLineMaterial(HANDLE_FILL);
 	// The curvature handle under the pointer or in hand.
@@ -183,6 +185,10 @@ export class SelectionRenderer {
 	}
 
 	showSegment(segment: Segment, startNode: Pt, endNode: Pt, laneIndex: number | null = null) {
+		this.ends.set(segment.id, [
+			{ x: startNode.x, y: startNode.y },
+			{ x: endNode.x, y: endNode.y }
+		]);
 		let visual = this.visuals.get(segment.id);
 
 		if (!visual) {
@@ -260,6 +266,7 @@ export class SelectionRenderer {
 	}
 
 	hideSegment(segmentId: string) {
+		this.ends.delete(segmentId);
 		const visual = this.visuals.get(segmentId);
 		if (!visual) return;
 
@@ -271,6 +278,11 @@ export class SelectionRenderer {
 
 		this.scene.remove(visual.group);
 		this.visuals.delete(segmentId);
+	}
+
+	// Each selected road's band: where it runs from and to.
+	get shown() {
+		return [...this.ends].map(([id, [from, to]]) => ({ id, from, to }));
 	}
 
 	clear() {

@@ -4,7 +4,7 @@
 // through, and the road itself isn't drawn. Pulled apart, they are two again.
 // Nothing is stored; the stored junctions stay as they are.
 
-import { intersect, offset, toPath, union } from './clip';
+import { fromPath, intersect, offset, toPath, union } from './clip';
 import { defaultWalkways } from './defaults';
 import { endsOf, type RoadGeo } from './ends';
 import { outlineOf } from './outline';
@@ -27,15 +27,31 @@ export function effectiveJunctions(
 	const owner = (road: string, end: 'start' | 'end') => owners.get(`${road}:${end}`);
 	const hidden = new Set<string>();
 	// Outlines, to tell whether two junctions joined by a short road nearly
-	// touch; worked out only for junctions that have one.
-	const outlines = new Map<string, ReturnType<typeof union>>();
+	// touch; worked out only for junctions that have one. Each keeps its box
+	// grown by as much as the outline is (a round-join offset stays inside
+	// it), so two whose boxes miss are told apart without growing either.
+	const outlines = new Map<string, { paths: ReturnType<typeof union>; box: number[] }>();
 	const outline = (j: Junction) => {
 		let o = outlines.get(j.id);
 		if (!o) {
-			o = union([toPath(outlineOf(endsOf(j, geos)).polygon)]);
+			const paths = union([toPath(outlineOf(endsOf(j, geos)).polygon)]);
+			const pts = paths.flatMap(fromPath);
+			const r = MERGE_GAP / 2 + 0.01;
+			const [xs, ys] = [pts.map((p) => p.x), pts.map((p) => p.y)];
+			const box = [
+				Math.min(...xs) - r,
+				Math.max(...xs) + r,
+				Math.min(...ys) - r,
+				Math.max(...ys) + r
+			];
+			o = { paths, box };
 			outlines.set(j.id, o);
 		}
 		return o;
+	};
+	const near = (a: Junction, b: Junction) => {
+		const [p, q] = [outline(a).box, outline(b).box];
+		return p[0] <= q[1] && q[0] <= p[1] && p[2] <= q[3] && q[2] <= p[3];
 	};
 	for (const road of roads) {
 		const a = owner(road.id, 'start');
@@ -49,7 +65,11 @@ export function effectiveJunctions(
 				a,
 				b,
 				() =>
-					intersect(offset(outline(a), MERGE_GAP / 2), offset(outline(b), MERGE_GAP / 2)).length > 0
+					near(a, b) &&
+					intersect(
+						offset(outline(a).paths, MERGE_GAP / 2),
+						offset(outline(b).paths, MERGE_GAP / 2)
+					).length > 0
 			);
 		if (length >= MERGE_GAP && !touching) continue;
 

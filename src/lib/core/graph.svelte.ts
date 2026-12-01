@@ -2,7 +2,6 @@ import { SvelteMap } from 'svelte/reactivity';
 import { Anchors, drop } from './anchors';
 import { Node } from './node.svelte';
 import { Segment } from './segment.svelte';
-import type { ShownCrosswalk } from './road-line';
 import { keepKinds } from './separate';
 import { carries } from './lane-types';
 import type { GraphData, Lane } from './types';
@@ -10,12 +9,6 @@ import type { GraphData, Lane } from './types';
 export class Graph {
 	nodes = new SvelteMap<string, Node>();
 	segments = new SvelteMap<string, Segment>();
-	// Where the last build drew each crosswalk point, by crosswalkKey
-	// (crosswalkAt in road-line.ts); never saved.
-	shown?: ReadonlyMap<string, ShownCrosswalk>;
-	// Where each road the last build drew starts along its segment, and how
-	// long it is (core/place.ts); never saved.
-	spans?: ReadonlyMap<string, { d0: number; length: number; total: number }>;
 	// What each street and crosswalk point has attached (core/anchors.ts).
 	anchors = new Anchors();
 

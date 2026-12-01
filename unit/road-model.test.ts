@@ -505,6 +505,27 @@ test('a node between two identical roads draws each lane on in its own material'
 	}
 });
 
+test('a corner between sidewalks of one width keeps that width round a wide angle', () => {
+	// The example's five-road junction: every road has a 2 m sidewalk, and
+	// round every curb the corner's sidewalk ends 2 m out, never bulging past it.
+	const node = buildModel(
+		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph
+	).scene.node('node-118')!;
+	const asphalt = node.outline.rings.map(toPath);
+	const walk = union(node.surfaces.filter((s) => s.role === 'walk').flatMap(groundOf));
+	for (const { line } of node.outline.corners)
+		for (let i = 2; i < line.length - 2; i++) {
+			const [p, q] = [line[i - 1], line[i]];
+			const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+			let n = { x: -(q.y - p.y) / l, y: (q.x - p.x) / l };
+			if (inside(asphalt, { x: q.x + n.x * 0.05, y: q.y + n.y * 0.05 })) n = { x: -n.x, y: -n.y };
+			const at = (d: number) => ({ x: q.x + n.x * d, y: q.y + n.y * d });
+			const where = `${q.x.toFixed(1)}, ${q.y.toFixed(1)}`;
+			expect(inside(walk, at(1.9)), `paved at ${where}`).toBe(true);
+			expect(inside(walk, at(2.15)), `bulge at ${where}`).toBe(false);
+		}
+});
+
 test('a node paves only where lanes carry on: a sidewalk ending there leaves ground', () => {
 	// A street (sidewalk, two lanes, sidewalk) bending into two bare lanes.
 	const bare = (): Lane[] => [drive('backward'), drive('forward')];

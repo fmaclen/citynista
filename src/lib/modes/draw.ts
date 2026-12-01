@@ -455,7 +455,9 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 		if (snap.kind === 'segment') {
 			const segment = graph.segments.get(snap.snap.segment.id);
-			if (segment) splitSegment(graph, segment, snap.snap.t, node.id);
+			// The preview's graph is a copy of the editor's, so the editor's
+			// build is where its crosswalks are drawn too.
+			if (segment) splitSegment(graph, editor.roadRenderer.derived, segment, snap.snap.t, node.id);
 		}
 
 		return node.id;
@@ -708,7 +710,9 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				lanes
 			);
 			// A footpath across car roads makes their crosswalks.
-			const laid = segment ? crossStreets(editor.graph, segment.id) : [];
+			const laid = segment
+				? crossStreets(editor.graph, editor.roadRenderer.derived, segment.id)
+				: [];
 			if (laid.length) editor.resolveSegmentCrossings(laid);
 
 			editor.rebuildRoads();

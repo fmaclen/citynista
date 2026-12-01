@@ -123,10 +123,6 @@ exclusion.
 - **later** — A footpath given a painted lane (hatching, lines) and laid
   across a street paints them over the asphalt. A footpath's joint takes the
   material of its widest footpath's widest lane only.
-- **later** — With a footpath and its crosswalk both selected, sliding the
-  crosswalk leaves the selection band at the path's old end until the
-  selection changes; dragging a path with the street it is joined to, the
-  band trails the path by one frame.
 - **later** — A footpath drawn exactly through the node between two pieces of
   a street makes a crosswalk on each piece and leaves a short piece of path
   between them.
@@ -169,14 +165,50 @@ exclusion.
   wider road the cursor is over.
 - **later** — Clicking a pending path's start a second time leaves its lone
   node in the undo history.
+- **later** — Neighbourhood example, `node-16` or `node-112` moved 0.5 m
+  east: the zebra from `segment-211` to `segment-212` at `node-122` breaks
+  into eleven uneven bars, some a few centimetres deep; at rest it is seven
+  even bars.
+- **later** — Where a corner joins a road with a grass strip between its
+  roadway and sidewalk to one without, the strip runs out round the corner
+  and the sidewalk takes its place: on a tee of two Streets and an Avenue
+  whose sidewalks are 2 m behind its 1 m strip, about 2.5 m of concrete
+  halfway round, between two 2 m sidewalks (the corner is held within the
+  farther sidewalk edge from the curb). Better: the ground the strip leaves
+  becomes grass (with #72).
+- **later** — A corner between sidewalks of different widths is paved out
+  to the wider one's edge for much of its way round, not blended from one
+  width to the other: on a junction of Streets with 3, 2 and 4 m sidewalks,
+  the corner between the 4 and 3 m ones is 4 m wide halfway round where a
+  blend gives 3.5. Holding the paving to the blended band alone leaves a
+  notch where such a corner meets the wider road's sidewalk, so the blend
+  needs a smooth shape of its own (with #72).
+- **later** — Where a corner's sidewalk meets a road whose sidewalk has a
+  grass strip on its road side, its edge against the strip steps off the
+  road's own: on the example, at `node-110` where the street ends on the
+  avenue, 1–2 cm at the seam and about 7 cm a metre into the junction (the
+  inner edge blends the strip's width along the curb). Small, but every such
+  misalignment becomes a seam to stitch once the roads are built as 3D
+  meshes.
 
 ## Next projects
 
-- **next** — Corner sidewalks built from curb runs instead of polygon
-  clipping. They are most of a junction's drawing time (a drag frame on the
-  example's busiest node is about 77 ms) and the source of the sidewalk
-  spikes, wedges and overlaps above; with them out of `road-model/node.ts`,
-  the node drawer's two paths could merge further.
+- **next** — #72: every corner sidewalk built as rings from its curb and
+  trimmed once per junction, instead of cut on its own. Corners are most of
+  a junction's drawing time (a drag frame on the example's busiest node is
+  about 80 ms) and the source of the sidewalk spikes, wedges and overlaps
+  above; with them out of `road-model/node.ts`, the node drawer's two paths
+  could merge further.
+- **later** — A rebuild where nothing changed still takes about 1.3 ms in
+  `PlaceBuilder.build` on the example (2.3 ms for all of `rebuildRoads`):
+  each stage's check that its inputs are unchanged walks every road, 0.74 ms
+  for the 237 car roads (their drawn ends, lanes and nodes' junction edits),
+  0.22 ms re-placing the 66 joined path ends, 0.09 ms for the footpaths. An
+  edit counter or dirty flags on the graph would let a stage skip without
+  walking it.
+- **later** — Dragging a loose footpath node spends 2.4 ms a frame in
+  `footJoinAt`, whose road hit test (`segmentHitAt`, `closestOnRoad`) samples
+  every road's line; the build is 2.2 ms of a 7.4 ms frame.
 - **idea** — Pedestrian lanes need a pass of their own: how they connect,
   end and cross does not work well yet. Until then they connect only where
   the user makes the connection (see `docs/road-model.md`, attached roads).

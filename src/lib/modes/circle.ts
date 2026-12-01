@@ -228,7 +228,13 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 			}
 			const { piece, span } = kept.get(x.segment) ?? { piece: x.segment, span: 1 };
 			const node = editor.graph.createNode(x.point.x, x.point.y);
-			const halves = splitSegment(editor.graph, piece, x.t / span, node.id);
+			const halves = splitSegment(
+				editor.graph,
+				editor.roadRenderer.derived,
+				piece,
+				x.t / span,
+				node.id
+			);
 			if (halves) kept.set(x.segment, { piece: halves.left, span: x.t });
 			ids.set(x, node.id);
 		}
