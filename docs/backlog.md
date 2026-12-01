@@ -108,11 +108,18 @@ exclusion.
   junction) is copied at the place asked for, so on the copy it can sit
   elsewhere along the street; a path node a pasted end snapped onto follows
   it there, its paths left unjoined to any they then cross.
-- **later** — On a tight bend the stripes reach past the band's straight
-  outline, and a click on that part picks the street.
-- **later** — On a hairpin a joined end lies up to half a metre from the
-  band's edge: the end is read from the road's frame at the crosswalk's
-  centre, the band from the road's sampled edges.
+- **later** — Two crosswalks stored at the same place on one road (one
+  dragged to where it can last be drawn, at a road end where a wider one was
+  asked for) share one drawn answer (`crosswalkKey` is road and place, not
+  node), so the wider one's joined ends and depth read the other's.
+- **later** — A crosswalk not yet built reads its middle at the place asked
+  for but its spacing at the nearest room; one on a road too short to draw
+  it jumps, when dragged, to where the road would have room.
+- **later** — On a tight bend a crosswalk's stop line is laid by distance
+  along the road, so on the inside of the bend it can reach into the band;
+  two crosswalks far enough apart along the road can lay bands that overlap
+  there (the ground they share drawn once, as the earlier one's); and on a
+  hairpin a lane line can stop up to its depth short of the band.
 - **later** — A footpath given a painted lane (hatching, lines) and laid
   across a street paints them over the asphalt. A footpath's joint takes the
   material of its widest footpath's widest lane only.

@@ -61,11 +61,15 @@ export type Sign =
 
 export interface Crossing {
 	id: string;
+	// A crosswalk point's node.
+	node?: string;
 	// Its middle, sidewalk to sidewalk.
 	line: Line;
 	// A zebra's rings are its stripes.
 	runs: { kind: 'zebra' | 'paved' | 'refuge'; rings: Ring[] }[];
-	// All of it: markings stop here, and it must stay one piece.
+	// All of it: markings stop here, and it must stay one piece. A crosswalk
+	// point's is one ring, four corners square to the road at its middle:
+	// it is outlined and picked there too.
 	body: Ring[];
 }
 

@@ -190,23 +190,23 @@ test('a street dragged with its crosswalk takes it along once', async ({ page })
 	expect(moved.nodes.find((n) => n.id === 'cw')!.crosswalk!.t).toBeCloseTo(0.5, 3);
 });
 
-test('a dragged crosswalk goes where on its road the pointer is, though drawn held off its end', async ({
+test('a dragged crosswalk goes where on its road the pointer is, stopping where it can be drawn', async ({
 	page
 }) => {
 	const graph = streetOf('street');
 	graph.nodes.push({ id: 'cw', x: -40, y: 0, crosswalk: { road: 'street', t: 20 / 120 } });
 	await openGraph(page, graph, 'topdown&model&cam=-40,0,4');
 	const view = screenAt(4, { x: -40, y: 0 });
-	// Past the street's west end, where it is drawn 2 m short, and back to
-	// half a metre from it.
+	// Past the street's west end and back to half a metre from it.
 	const [from, past, back] = [view(-40, 0), view(-65, 0), view(-59.5, 0)];
 	await page.mouse.move(from.x, from.y);
 	await page.mouse.down();
 	await page.mouse.move(past.x, past.y, { steps: 10 });
 	await page.mouse.move(back.x, back.y, { steps: 7 });
 	await page.mouse.up();
+	// Stored where it is drawn, its 3 m band half a metre clear of the end.
 	const t = (await liveGraph(page)).nodes.find((n) => n.id === 'cw')!.crosswalk!.t;
-	expect(t * 120 - 60).toBeCloseTo(-59.5, 0);
+	expect(t * 120 - 60).toBeCloseTo(-58, 2);
 });
 
 test('a footpath end dragged on its own slides along the sidewalk it is joined to, holds on off the street until Control frees it, and joins a path end it is dropped on', async ({
@@ -322,6 +322,34 @@ test('a crosswalk shows and is picked by its band of stripes, the street beside 
 	await page.mouse.move(640, 700);
 	await expect.poll(shown).toContainEqual({ id: 'pn', tone: 'selected', outline: false });
 	expect((await shown()).some((n) => n.id === 'cw')).toBe(false);
+});
+
+test('a crosswalk its street is too short to draw shows a ring, and its band once the street is long enough', async ({
+	page
+}) => {
+	const view = screenAt(10);
+	const graph: GraphData = {
+		nodes: [
+			{ id: 'w', x: -1.5, y: 0 },
+			{ id: 'e', x: 1.5, y: 0 },
+			{ id: 'cw', x: 0, y: 0, crosswalk: { road: 'street', t: 0.5 } }
+		],
+		segments: [{ id: 'street', startNodeId: 'w', endNodeId: 'e', lanes: createLanesFrom('street') }]
+	};
+	await openGraph(page, graph, 'topdown&model&cam=0,0,10');
+	const shown = async () => (await editorLook(page)).nodes;
+	const ring = view(0, 0);
+	await page.mouse.move(ring.x, ring.y);
+	await expect.poll(shown).toContainEqual({ id: 'cw', tone: 'hover', outline: false });
+	// Drag the street's east end out to 12 m: the crosswalk is drawn now.
+	const [from, to] = [view(1.5, 0), view(12, 0)];
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y, { steps: 8 });
+	await page.mouse.up();
+	const band = view(5.25, 2);
+	await page.mouse.move(band.x, band.y);
+	await expect.poll(shown).toContainEqual({ id: 'cw', tone: 'hover', outline: true });
 });
 
 test('a crosswalk’s badge steps its control, painted before it each way', async ({ page }) => {

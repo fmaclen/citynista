@@ -13,9 +13,11 @@
 import type { Graph } from './graph.svelte';
 import { segmentEnds, type SegmentLike } from './attach';
 import { getTotalWidth } from './lane-template';
-import type { CrosswalkData, JoinData } from './types';
+import type { CrosswalkData, JoinData, JunctionCrossing } from './types';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
-import { CROSSING_DEPTH } from '../road-model/approach';
+import { CROSSING_DEPTH, CROSSING_FROM_END, crossingRoom } from '../road-model/approach';
+import type { Segment } from './segment.svelte';
+import { curveOf, distanceAt, tAt } from './segment-curve';
 
 export interface Pt {
 	x: number;
@@ -168,8 +170,9 @@ export const crosswalkKey = (c: CrosswalkData) => `${c.road}@${c.t}`;
 
 // A crosswalk point's place: where the last build drew it (core/place.ts
 // publishes it on the graph as `shown`), or, on a road too short to draw
-// one or not yet built, its stored place across the road. Null once its
-// road is gone.
+// one or not yet built, its stored place across the road, standard deep and
+// `along` where it would be drawn at that depth on the road as last built.
+// Null once its road is gone.
 export function crosswalkAt(graph: Graph, node: { crosswalk?: CrosswalkData }) {
 	const c = node.crosswalk;
 	const segment = c && graph.segments.get(c.road);
@@ -183,22 +186,35 @@ export function crosswalkAt(graph: Graph, node: { crosswalk?: CrosswalkData }) {
 		x: point.x + normal.x * k * half,
 		y: point.y + normal.y * k * half
 	});
-	return { point, normal, left: edge(-1), right: edge(1) };
+	const { along } = crosswalkPlace(graph, segment, c.t)!;
+	return { point, normal, left: edge(-1), right: edge(1), depth: CROSSING_DEPTH, along };
 }
 
-// A crosswalk point's band of stripes, the whole road across and its depth
-// along it, `grow` bigger all round: its corners in order round it. It is
-// what shows the crosswalk hovered or selected, and where it is picked.
-export function crosswalkBand(graph: Graph, node: { crosswalk?: CrosswalkData }, grow = 0) {
-	const at = crosswalkAt(graph, node);
-	if (!at) return null;
-	const { point: p, normal: n } = at;
-	const across = (at.right.x - p.x) * n.x + (at.right.y - p.y) * n.y + grow;
-	const along = ('depth' in at ? at.depth : CROSSING_DEPTH) / 2 + grow;
-	return [-1, 1, 1, -1].map((i, k) => ({
-		x: p.x + n.x * i * across - n.y * (k < 2 ? -along : along),
-		y: p.y + n.y * i * across + n.x * (k < 2 ? -along : along)
-	}));
+// Where a crossing lies along its road, in metres from the road's start: at
+// its stored distance from the node, or just past the corners, and never
+// closer to either end of the road than half its depth and a little.
+export function crossingPlace(
+	c: Pick<JunctionCrossing, 'end' | 'at'>,
+	span: { d0: number; length: number; total: number },
+	room = CROSSING_FROM_END
+) {
+	if (c.at === undefined) return c.end === 'start' ? room : span.length - room;
+	const along = (c.end === 'start' ? c.at : span.total - c.at) - span.d0;
+	return Math.max(room, Math.min(span.length - room, along));
+}
+
+// Where a crosswalk `depth` deep asked for `t` along `road` is drawn: the
+// nearest place the road as last built has room for that depth
+// (crossingRoom in road-model/approach.ts), in metres along the built road
+// (`along`) and along the segment (`t`). Null once the road is gone.
+export function crosswalkPlace(graph: Graph, road: Segment, t: number, depth = CROSSING_DEPTH) {
+	const ends = segmentEnds(graph, road);
+	if (!ends) return null;
+	const curve = curveOf(road, ends.a, ends.b);
+	const span = graph.spans?.get(road.id) ?? { d0: 0, length: curve.length, total: curve.length };
+	const room = crossingRoom(depth);
+	const along = crossingPlace({ end: 'start', at: distanceAt(curve, t) }, span, room);
+	return { along, t: tAt(curve, span.d0 + along) };
 }
 
 // Where a footpath `width` wide joined to a car road's side meets it, `t`

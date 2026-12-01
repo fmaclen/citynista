@@ -60,8 +60,9 @@ export interface Road {
 	// between which two sidewalks (lane ids); a crosswalk point's
 	// (core/crosswalks.ts) runs `whole` from the first lane's outer edge to
 	// the last's, `depth` deep (CROSSING_DEPTH when absent), its traffic
-	// stopped by `control`.
+	// stopped by `control`, and names its node (`node`).
 	crossings?: {
+		node?: string;
 		at: number;
 		lanes: [string, string];
 		whole?: true;

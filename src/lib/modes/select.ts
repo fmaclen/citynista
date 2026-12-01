@@ -3,7 +3,13 @@ import type { Editor, HandleRef } from '../editor.svelte';
 import { beginOffsetDrag, dragOffset, type OffsetDrag } from './offset';
 import { dragSetback, setbackHandleAt, type SetbackHandle } from './setback';
 import { segmentEnds } from '../core/attach';
-import { closestOnRoad, crosswalkAt, sidewalkAt, widestAt } from '../core/road-line';
+import {
+	closestOnRoad,
+	crosswalkAt,
+	crosswalkPlace,
+	sidewalkAt,
+	widestAt
+} from '../core/road-line';
 import { controlHandle } from '../rendering/selection-renderer';
 import type { Segment } from '../core/segment.svelte';
 import type { Node } from '../core/node.svelte';
@@ -40,8 +46,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let offsetDrag: OffsetDrag | null = null;
 	let offsetMoved: string[] = [];
 	let dragDistance = 0;
-	// Each crosswalk point dragged: its place less the pointer's at the press.
-	const grabs = new Map<string, { x: number; y: number }>();
+	// Each crosswalk point dragged: its place less the pointer's at the press,
+	// and how deep it is drawn.
+	const grabs = new Map<string, { x: number; y: number; depth?: number }>();
 	// The footpath node a lone one is dragged onto, if any.
 	let onto: Node | null = null;
 
@@ -444,7 +451,10 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			captureControlFrames();
 			grabs.clear();
 			for (const n of [...editor.selectedNodes].map((id) => editor.graph.nodes.get(id)))
-				if (n?.crosswalk) grabs.set(n.id, { x: n.x - worldPos.x, y: n.y - worldPos.z });
+				if (n?.crosswalk) {
+					const depth = crosswalkAt(editor.graph, n)?.depth;
+					grabs.set(n.id, { x: n.x - worldPos.x, y: n.y - worldPos.z, depth });
+				}
 			return;
 		}
 
@@ -513,15 +523,16 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				const road = node?.crosswalk && editor.graph.segments.get(node.crosswalk.road);
 				if (node?.crosswalk && road) {
 					// A crosswalk point goes to the place on its road nearest the
-					// pointer, held off it as it was grabbed, anywhere along it (its
-					// drawn place keeps clear of the ends), unless the road moves
-					// too: then it keeps its place on it.
+					// pointer, held off it as it was grabbed, stopping where it can
+					// still be drawn (crosswalkPlace in road-line.ts), unless the
+					// road moves too: then it keeps its place on it.
 					const moving = [road.startNodeId, road.endNodeId].some((id) =>
 						editor.selectedNodes.has(id)
 					);
 					const grab = grabs.get(nodeId);
 					if (moving || !grab) continue;
-					const { t } = closestOnRoad(editor.graph, road, x + grab.x, z + grab.y);
+					const near = closestOnRoad(editor.graph, road, x + grab.x, z + grab.y);
+					const { t } = crosswalkPlace(editor.graph, road, near.t, grab.depth)!;
 					node.crosswalk = { ...node.crosswalk, t };
 				} else if (node && lone() && holdsKind(editor, node, false)) {
 					onto = nodeHitAt(editor, x, z, (n) => n !== node && holdsKind(editor, n, false)).node;

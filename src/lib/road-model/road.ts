@@ -31,6 +31,7 @@ import {
 	frameAt,
 	mix,
 	offsetPoint,
+	project,
 	quad,
 	ribbonOf,
 	sampleDistances,
@@ -424,7 +425,7 @@ export function describeRoad(
 	const crossings: Crossing[] = [];
 	const signs: Sign[] = [];
 	const depths: [number, number][] = [];
-	const laid: { at: number; half: number; body: Paths }[] = [];
+	const laid: Paths = [];
 	for (const c of road.crossings ?? []) {
 		const depth = c.depth ?? CROSSING_DEPTH;
 		const half = depth / 2;
@@ -435,28 +436,40 @@ export function describeRoad(
 		const [p, q] = [Math.min(...sides), Math.max(...sides)];
 		const f = frameAt(path, d);
 		const [k0, k1] = c.whole ? [p, q + 1] : [p + 1, q];
-		const body = band(k0, k1, d - half, d + half);
-		const under = laid.filter((l) => Math.abs(l.at - d) < half + l.half).flatMap((l) => l.body);
-		const fresh = subtract(body, under);
-		laid.push({ at: d, half, body });
-		// Not the sidewalks it joins or runs over.
-		const between = [...others].flatMap(([k, s]) =>
-			k >= k0 && k < k1 && !isWalk(lanes[k].lane) ? s : []
-		);
 		// Edge k of the cross-section there.
 		const edge = (k: number) =>
 			offsetPoint(f.p, f.n, k < spans.length ? spans[k].left : spans[k - 1].right);
 		const centre = [edge(k0), edge(k1)];
+		// A crosswalk point's is square to the road at its middle, so where it
+		// is outlined, picked and joined (its ends, `line`) is where its
+		// stripes are, round a bend too.
+		const square = [...centre, ...[...centre].reverse()].map((e, i) =>
+			offsetPoint(e, f.t, i < 2 ? half : -half)
+		);
+		const body = c.whole ? [toPath(square)] : band(k0, k1, d - half, d + half);
+		const fresh = subtract(body, laid);
+		laid.push(...body);
+		// Not the sidewalks it joins or runs over.
+		const between = [...others].flatMap(([k, s]) =>
+			k >= k0 && k < k1 && !isWalk(lanes[k].lane) ? s : []
+		);
 		// The lines stop short of it at the stop line's back edge on each side
 		// it stops traffic approaching: lanes forward arrive at its start
 		// side, lanes backward at its end side.
 		const own = c.control ? crosswalkSigns(road, path, d, c.control, depth) : [];
 		const room = (end: 'start' | 'end') =>
 			own.some((s) => 'lanes' in s && s.lanes[0].end === end) ? STOP_ROOM : 0;
-		depths.push([d - half - room('end'), d + half + room('start')]);
+		// A square band reaches further along on a bend's inside, never more
+		// than its depth from its middle (a corner on a hairpin can lie
+		// nearest the other leg).
+		const reach = c.whole
+			? square.map((q) => Math.max(d - depth, Math.min(d + depth, project(path, q).s)))
+			: [d - half, d + half];
+		depths.push([Math.min(...reach) - room('end'), Math.max(...reach) + room('start')]);
 		signs.push(...own);
 		crossings.push({
 			id: `${road.id}#${crossings.length}`,
+			node: c.node,
 			line: c.whole
 				? centre
 				: sides.map((k) => offsetPoint(f.p, f.n, (spans[k].left + spans[k].right) / 2)),
@@ -470,7 +483,7 @@ export function describeRoad(
 					}
 				] as const
 			).filter((run) => run.rings.length > 0),
-			body: toRings(body, faults)
+			body: c.whole ? [square] : toRings(body, faults)
 		});
 	}
 	const bodies = union(crossings.flatMap((c) => c.body.map(toPath)));

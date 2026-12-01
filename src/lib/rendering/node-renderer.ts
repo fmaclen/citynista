@@ -11,15 +11,24 @@ import type { ScreenSized } from './handle-shapes';
 import type { FrameHooks } from './guide-renderer';
 
 type Pt = { x: number; y: number };
-type Band = (grow: number) => Pt[] | null;
+
+// A rectangle's corners, `g` further out all round.
+const grown = (r: Pt[], g: number) =>
+	r.map((p, i) => {
+		const out = [r[(i + 3) % 4], r[(i + 1) % 4]].map((q) => {
+			const l = Math.hypot(p.x - q.x, p.y - q.y) || 1;
+			return { x: ((p.x - q.x) / l) * g, y: ((p.y - q.y) / l) * g };
+		});
+		return { x: p.x + out[0].x + out[1].x, y: p.y + out[0].y + out[1].y };
+	});
 
 // Node markers: outline rings of one fixed size on screen (NODE_RING_PX),
 // modelled in pixels and scaled to world units per pixel each frame by the
 // scene manager. Only revealed rings are registered for that scaling.
 // Cyan means hover, yellow means selected — rings revealed as part of a
 // selection take the selected tone, rings revealed by hover the hover one.
-// A crosswalk point shows no ring: its band of stripes (`band`, its corners
-// round it grown by a given amount) is outlined instead, in the ring's tones
+// A crosswalk point shows no ring where it is drawn: its band (`band`, the
+// four corners of its body as drawn) is outlined instead, in the ring's tones
 // and stroke, just outside the stripes. The stroke is a fixed width on
 // screen, so a shown outline is laid out again before any frame drawn at a
 // new zoom.
@@ -46,7 +55,7 @@ export class NodeRenderer {
 	private selectedNodes = new Set<string>();
 	private hoveredNode: string | null = null;
 	private revealed = new Map<string, NodeTone>();
-	private bands = new Map<string, Band>();
+	private bands = new Map<string, Pt[]>();
 	private wpp = 0;
 
 	constructor(scene: THREE.Scene, screenSized: ScreenSized, beforeFrame: FrameHooks) {
@@ -66,9 +75,9 @@ export class NodeRenderer {
 
 	private outline(nodeId: string) {
 		const mesh = this.meshes.get(nodeId);
-		const band = this.bands.get(nodeId);
-		const [inner, out] = [band?.(0), band?.(RING_THICKNESS_PX * this.wpp)];
-		if (!mesh?.visible || !inner || !out) return;
+		const inner = this.bands.get(nodeId);
+		if (!mesh?.visible || !inner) return;
+		const out = grown(inner, RING_THICKNESS_PX * this.wpp);
 		const positions = [0, 1, 2, 3].flatMap((i) => {
 			const j = (i + 1) % 4;
 			return [out[i], out[j], inner[j], out[i], inner[j], inner[i]].flatMap((q) => [q.x, 0, q.y]);
@@ -100,12 +109,20 @@ export class NodeRenderer {
 	}
 
 	// Where the ring shows (see nodePoint), or the crosswalk's `band`; a node
-	// without a ring gets one.
-	setPosition(node: Node, p: Pt, band?: Band) {
+	// without a ring gets one, and one whose band comes or goes swaps.
+	setPosition(node: Node, p: Pt, band?: Pt[] | null) {
 		const mesh = this.meshes.get(node.id) ?? this.createNode(node);
+		const had = this.bands.has(node.id);
+		if (band) this.bands.set(node.id, band);
+		else this.bands.delete(node.id);
+		if (!band !== !had) {
+			if (mesh.geometry !== this.geometry) mesh.geometry.dispose();
+			mesh.geometry = this.geometry;
+			mesh.rotation.x = band ? 0 : -Math.PI / 2;
+			mesh.scale.setScalar(1);
+			this.applyVisibility(node.id);
+		}
 		if (band) {
-			this.bands.set(node.id, band);
-			mesh.rotation.x = 0;
 			mesh.position.set(0, NODE_Y_OFFSET, 0);
 			return this.outline(node.id);
 		}
