@@ -7,7 +7,7 @@ import { check } from '../src/lib/road-model/checks';
 import { intersect, toPath, union, area } from '../src/lib/road-model/clip';
 import type { Crossing, NodeDescription, Surface } from '../src/lib/road-model/description';
 import { crossSection, frameAt, offsetPoint, project } from '../src/lib/road-model/geometry';
-import { buildModel } from './model';
+import { buildModel, editorDrawing, liveShape } from './model';
 import { RAMPS } from '../e2e/ramps';
 import { addCrosswalk, crossStreets } from '../src/lib/core/crosswalks';
 import { splitSegment } from '../src/lib/core/crossings';
@@ -180,6 +180,24 @@ test('the neighbourhood example holds its crosswalks, and no node of both kinds'
 	const { scene } = buildModel(graph);
 	const drawn = scene.place.roads.flatMap((r) => (r.crossings ?? []).filter((c) => c.whole));
 	expect(drawn).toHaveLength(crosswalks.length);
+});
+
+test('sliding a crosswalk along its street redraws the street, not the junctions at its ends', () => {
+	const graph = liveShape(
+		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph
+	);
+	const point = graph.nodes.get('node-29')!;
+	const { startNodeId, endNodeId } = graph.segments.get(point.crosswalk!.road)!;
+	const draw = editorDrawing();
+	const before = draw(graph);
+	const street = before.road(point.crosswalk!.road);
+	const ends = [startNodeId, endNodeId].map((id) => before.node(id));
+	expect(ends.every(Boolean)).toBe(true);
+	point.crosswalk = { ...point.crosswalk!, t: point.crosswalk!.t + 0.01 };
+	const after = draw(graph);
+	expect(after.road(point.crosswalk.road)).not.toBe(street);
+	expect(after.node(startNodeId)).toBe(ends[0]);
+	expect(after.node(endNodeId)).toBe(ends[1]);
 });
 
 // The same in the editor's live graph, edited as the editor edits it.

@@ -9,6 +9,7 @@ import {
 	APPROACH_PAINT,
 	CROSSING_DEPTH,
 	CROSSING_FROM_END,
+	crossingReach,
 	crossingRoom
 } from '../road-model/approach';
 import { kindOf } from '../road-model/connect';
@@ -868,8 +869,9 @@ export class PlaceBuilder {
 			if (!roadKeys.has(id)) this.roadVersions.delete(id);
 
 		// Junctions too close together draw as one (road-model/merge.ts). A drawn
-		// junction's key holds its nodes' keys and those of every road they
-		// end, the roads merged away between them included.
+		// junction's key holds its nodes' keys (the shapes of the roads they
+		// end, the roads merged away between them included) and all it reads
+		// of those roads' crossings: how far one reaches back from each end.
 		const touching = new Map<string, { key: string; touching: boolean }>();
 		const merged = effectiveJunctions(roads, [...junctions.values()], geos, (road, a, b, test) => {
 			const key = `${junctionKeys.get(a.id)}|${junctionKeys.get(b.id)}`;
@@ -884,7 +886,12 @@ export class PlaceBuilder {
 				...j,
 				key: [
 					...j.members.map((id) => junctionKeys.get(id)),
-					...j.members.flatMap((id) => junctions.get(id)!.ends.map((e) => roadKeys.get(e.road)))
+					...j.members.flatMap((id) =>
+						junctions.get(id)!.ends.map((e) => {
+							const { road, path } = geos.get(e.road)!;
+							return crossingReach(road, path.length, e.end);
+						})
+					)
 				].join('|')
 			})
 		);
