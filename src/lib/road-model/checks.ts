@@ -18,14 +18,14 @@ import {
 } from './clip';
 import type { Description, LanePath, Ribbon, Surface } from './description';
 import { crossesItself, folded, offsetPoint, project, segmentsCross, signedArea } from './geometry';
-import { type Pt, isDrive } from './model';
+import { type Pt, isDrive, isRoadway } from './model';
 import type { Drawing } from './drawing';
 
 const sum = (paths: Paths) => paths.reduce((s, p) => s + area(p), 0);
 const TOL = 0.05;
-// A junction's corner sidewalks, verges and crossing paving are drawn a
-// centimetre wider all round (LAP in node.ts), allowed for in each margin
-// below, so the rules measure what was drawn.
+// A crossing's paving (a refuge) is drawn a centimetre wider all round (LAP
+// in corners.ts), allowed for in each margin below, so the rules measure
+// what was drawn.
 const GROWN = 0.01;
 
 export function check(scene: Drawing): string[] {
@@ -222,6 +222,43 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
+	// The same of the sidewalks a junction's walkways round its corners from
+	// (model.ts), and of the grass between each and its curb: each of their
+	// edges on the road's end is one of the junction's own points of that
+	// kind.
+	for (const j of scene.place.junctions) {
+		const d = scene.node(j.id)!;
+		const own = (role: string) =>
+			new Set(
+				d.surfaces
+					.filter((s) => s.role === role)
+					.flatMap((s) =>
+						'left' in s.shape ? [...s.shape.left, ...s.shape.right] : s.shape.flat()
+					)
+					.map((p) => `${p.x},${p.y}`)
+			);
+		const mine = { walk: own('walk'), verge: own('verge') };
+		for (const ref of j.walkways.flatMap((w) => [w.a, w.b])) {
+			const road = scene.road(ref.road);
+			const k = road?.lanes.findIndex((l) => l.lane.id === ref.lane) ?? -1;
+			if (!road || k < 0) continue;
+			const i = ref.end === 'start' ? 0 : road.along.length - 1;
+			const lanes = road.lanes.map((l) => l.lane);
+			const toCurb = lanes.slice(k + 1).some(isRoadway) ? 1 : -1;
+			const lane = (m: number, role: 'walk' | 'verge') =>
+				[road.edges[m][i], road.edges[m + 1][i]].map((p) => ({ p, role }));
+			const points = lane(k, 'walk');
+			for (let m = k + toCurb; lanes[m] && !isRoadway(lanes[m]); m += toCurb)
+				if (road.surfaces.some((s) => s.role === 'verge' && s.lane?.lane === lanes[m].id))
+					points.push(...lane(m, 'verge'));
+			for (const { p, role } of points)
+				if (!mine[role].has(`${p.x},${p.y}`))
+					out.push(
+						`${role} seam open: ${j.id} ${ref.road}:${ref.end} (${p.x.toFixed(2)}, ${p.y.toFixed(2)})`
+					);
+		}
+	}
+
 	// No crack: closing the ground drawn round a node (its surfaces and
 	// crossings, and its roads', within a metre of it) by CRACK adds no long
 	// thin sliver. A seam
@@ -397,14 +434,11 @@ export function check(scene: Drawing): string[] {
 	// one surface only ever share edges, and so do the rings of one piece's
 	// crossings. Between two surfaces each is shrunk first, so a shared edge
 	// and a centimetre's lap don't count: two of one piece, of two roads, of
-	// two nodes, or of a road and the node it ends at. One lap is meant: a
-	// junction's corner sidewalks and verges run SEAM back over the roads' own
-	// (node.ts), so walk and grass verge aren't compared with their own
-	// kind between a road and its node. Nor are footpath pieces compared with
-	// car pieces, or with each other where they meet at a joint (they lap
-	// there by design: each path is paved whole, and the joint over them). A
-	// double cover is named by its two surfaces' role and material, once
-	// where they are the same.
+	// two nodes, or of a road and the node it ends at. Nor are footpath
+	// pieces compared with car pieces, or with each other where they meet at
+	// a joint (they lap there by design: each path is paved whole, and the
+	// joint over them). A double cover is named by its two surfaces' role and
+	// material, once where they are the same.
 	const kindOf = (s: Surface) => `${s.role}|${s.material}`;
 	const named = (a: string, b: string) => (a === b ? a : [a, b].sort().join(' and '));
 	// The area a set of rings covers more than once.
@@ -470,7 +504,6 @@ export function check(scene: Drawing): string[] {
 				const theirs = v.layers.get(layer) ?? [];
 				for (const ka of new Set(shapes.map((s) => s.kind)))
 					for (const kb of new Set(theirs.map((s) => s.kind))) {
-						if (between && ka === kb && LAPPED.includes(ka)) continue;
 						const shared = sum(
 							intersect(
 								shapes.filter((s) => s.kind === ka).flatMap((s) => s.shape),
@@ -491,8 +524,6 @@ export function check(scene: Drawing): string[] {
 const SPIKE = (30 * Math.PI) / 180;
 const LINE_END = 0.75;
 const CRACK = 0.05;
-// What a junction's corner sidewalks and verges lap of its roads.
-const LAPPED = ['walk|concrete', 'verge|grass'];
 
 // The length round a ring.
 function perimeter(ring: Path) {
