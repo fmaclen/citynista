@@ -7,7 +7,7 @@ import { check } from '../src/lib/road-model/checks';
 import { inside, intersect, offset, toPath, union, area } from '../src/lib/road-model/clip';
 import type { Crossing, NodeDescription, Surface } from '../src/lib/road-model/description';
 import { crossSection, frameAt, offsetPoint, project } from '../src/lib/road-model/geometry';
-import { buildModel, editorDrawing, liveShape } from './model';
+import { buildModel, editorDrawing, liveShape, nodeOf } from './model';
 import { RAMPS } from '../e2e/ramps';
 import { addCrosswalk, crossStreets } from '../src/lib/core/crosswalks';
 import { resolveCrossings, splitSegment } from '../src/lib/core/crossings';
@@ -22,6 +22,7 @@ import { MIN_PIECE } from '../src/lib/road-model/paint';
 import { footJoinAt } from '../src/lib/modes/picking';
 import { layPaste } from '../src/lib/modes/place';
 import { hostsOf } from '../src/lib/core/anchors';
+import { sideToward } from '../src/lib/core/attach';
 import type { Pt } from '../src/lib/road-model/model';
 
 // Crosswalk points (core/crosswalks.ts): a node on a car road that cuts
@@ -650,6 +651,65 @@ test('a hand-edited city loses its references to streets that are gone or are fo
 	expect(points(g).map((n) => n.id)).toEqual(['cw']);
 	expect(joinedEnds(g).map((n) => n.id)).toEqual(['pn', 'ps']);
 	expectIndexed(g);
+});
+
+test('a pasted street shows its crosswalk where the original is drawn', () => {
+	// A crosswalk asked for a metre from where a street meets a crossing
+	// street, or ends on an avenue's edge, is drawn further back. Copied with
+	// its street alone, the copy shows it at the same spot 200 m south.
+	const street = createLanesFrom('street');
+	const avenue = createLanesFrom('avenue');
+	const tee: GraphData = {
+		nodes: [
+			{ id: 'a', x: -60, y: 0 },
+			{ id: 'b', x: 60, y: 0 },
+			{ id: 'n', x: 60, y: -40 },
+			{ id: 's', x: 60, y: 40 },
+			{ id: 'cw', x: 59, y: 0, crosswalk: { road: 'street', t: 59 / 60 } }
+		],
+		segments: [
+			{ id: 'street', startNodeId: 'a', endNodeId: 'b', lanes: street },
+			{ id: 'north', startNodeId: 'b', endNodeId: 'n', lanes: street },
+			{ id: 'south', startNodeId: 'b', endNodeId: 's', lanes: street }
+		]
+	};
+	const side: GraphData = {
+		nodes: [
+			{ id: 'n', x: 0, y: -100 },
+			{ id: 'a', x: 0, y: 0 },
+			{ id: 's', x: 0, y: 100 },
+			{ id: 'b', x: 100, y: 0 },
+			{ id: 'cw', x: 1, y: 0, crosswalk: { road: 'street', t: 0.01 } }
+		],
+		segments: [
+			{ id: 'north', startNodeId: 'n', endNodeId: 'a', lanes: avenue },
+			{ id: 'south', startNodeId: 'a', endNodeId: 's', lanes: avenue },
+			{ id: 'street', startNodeId: 'a', endNodeId: 'b', lanes: street }
+		]
+	};
+	const live = liveShape(side);
+	side.nodes[1].junction = {
+		sides: { street: sideToward(live, live.segments.get('street')!, 'a', { x: 1, y: 0 })! }
+	};
+	for (const data of [tee, side]) {
+		const g = liveShape(data);
+		const builder = new PlaceBuilder();
+		builder.build(g);
+		const original = g.nodes.get('cw')!;
+		expect(gap(original, nodeOf(data, 'cw'))).toBeGreaterThan(2);
+		const { nodeIds } = layPaste(
+			g,
+			{
+				kind: 'segments',
+				nodes: ['a', 'b', 'cw'].map((id) => g.nodes.get(id)!.toJSON()),
+				segments: [g.segments.get('street')!.toJSON()]
+			},
+			{ translation: { dx: 0, dy: 200 }, snap: null }
+		);
+		builder.build(g);
+		const copy = g.nodes.get(nodeIds.get('cw')!)!;
+		expect(gap(copy, { x: original.x, y: original.y + 200 })).toBeLessThan(0.01);
+	}
 });
 
 test('a copied path end pasted onto a loose path node joins that node to the copied crosswalk', () => {

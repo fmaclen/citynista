@@ -104,14 +104,32 @@ exclusion.
   covers its band and takes every click on it; and where a street's own
   node is the nearest ring, a press on the joined end's ring over the
   stripes takes the crosswalk.
-- **later** — A crosswalk drawn away from where it was asked for (near a
-  junction) is copied at the place asked for, so on the copy it can sit
-  elsewhere along the street; a path node a pasted end snapped onto follows
-  it there, its paths left unjoined to any they then cross.
 - **later** — Two crosswalks stored at the same place on one road (one
   dragged to where it can last be drawn, at a road end where a wider one was
   asked for) share one drawn answer (`crosswalkKey` is road and place, not
   node), so the wider one's joined ends and depth read the other's.
+- **later** — A paste whose copied crosswalk then moves (deepened by a
+  wider path its end snapped onto, or near a road's end with the copy laid
+  across a street close by) moves the snapped path node after the paste
+  has joined crossings, so the node's other paths can cross nearby paths
+  unjoined.
+- **later** — The paste preview lays the copy without its junction edits, so
+  near a junction whose setbacks were shortened a copied crosswalk shows
+  elsewhere in the preview than where the paste lays it.
+- **later** — Copying a road with one attached at its edge drops the
+  attachment (`sides`, not carried by `mapJunction`), so the copy draws the
+  two roads meeting there instead, and on a street attached at a slant a
+  crosswalk near that end lands a few metres off.
+- **later** — A footpath end joined to a road's side is copied as far along
+  the road's curve as it was (`joined.t`); on a street attached at an
+  edge, whose curve on the copy starts elsewhere, it lands off its place.
+  Copied crosswalks are laid nearest where they were drawn (`layPaste`).
+- **later** — A crosswalk on a street folded back on itself by its curve
+  handle, its two halves within a road's width, can be pasted onto the
+  other half (`layPaste` takes the nearest place on the copy).
+- **later** — Copying mid-drag, before the next frame is drawn, takes the
+  street's new ends with its crosswalk's old place, so the copy's crosswalk
+  lands elsewhere along it.
 - **later** — A crosswalk not yet built reads its middle at the place asked
   for but its spacing at the nearest room; one on a road too short to draw
   it jumps, when dragged, to where the road would have room.
