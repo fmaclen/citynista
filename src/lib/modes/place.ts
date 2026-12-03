@@ -7,6 +7,7 @@ import { cloneLanes } from '../core/lane-template';
 import { findCrossingsBetweenSegments } from '../core/crossings';
 import { mapJunction } from '../core/junction-data';
 import { remap } from '../core/anchors';
+import { closestOnRoad } from '../core/road-line';
 import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
 import { SELECT_COLOR } from '../rendering/editor-palette';
 import { roadGhost } from './ghost';
@@ -38,10 +39,12 @@ const translatedNode = (node: NodeData, translation: Translation) => ({
 
 // Lays the copied roads into `graph` where the placement puts them, a copied
 // node it snaps onto taking the existing node's place. A copied crosswalk
-// lies on its road's copy as far along it, and a footpath end joined to a
-// copied crosswalk or road is joined to its copy, as is a node it snaps onto
-// that is joined to nothing; one joined to what was not copied is laid
-// loose. Returns the new id of each copied node and road.
+// lies on its road's copy nearest where its node was copied, the place the
+// original is drawn (core/place.ts stores it there), so the copy shows it
+// in the same spot. A footpath end joined to a copied crosswalk or road is
+// joined to its copy, as is a node it snaps onto that is joined to nothing;
+// one joined to what was not copied is laid loose. Returns the new id of
+// each copied node and road.
 export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: Placement) {
 	const nodeIds = new Map<string, string>();
 	const segmentIds = new Map<string, string>();
@@ -73,7 +76,9 @@ export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: P
 		const node = graph.nodes.get(nodeIds.get(copied.id) ?? '');
 		const { crosswalk, joined } = remap(copied, ids);
 		const snapped = placement.snap?.clipboardNodeId === copied.id;
-		if (node && crosswalk && !snapped) node.crosswalk = crosswalk;
+		const road = crosswalk && graph.segments.get(crosswalk.road);
+		if (node && crosswalk && road && !snapped)
+			node.crosswalk = { ...crosswalk, t: closestOnRoad(graph, road, node.x, node.y).t };
 		if (node && joined && !(snapped && node.joined)) node.joined = joined;
 	}
 	return { nodeIds, segmentIds };
