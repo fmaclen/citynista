@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { buildModel, liveShape, pieces, readScene } from './model';
+import { loose } from '../src/lib/core/anchors';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { carries } from '../src/lib/core/lane-types';
 import { PlaceBuilder } from '../src/lib/core/place';
@@ -144,4 +145,29 @@ test('ends nearly in line are joined by an even S, not a straight run', () => {
 	// Its handles are a third of the chord, so it moves along evenly.
 	expect(pts[10].x).toBeGreaterThan(14 / 4 - 0.5);
 	expect(pts[10].x).toBeLessThan(14 / 4 + 0.5);
+});
+
+test('an end is loose where one road ends and nothing is joined to it', () => {
+	const graph = scene();
+	const isLoose = (id: string) => loose(graph, graph.nodes.get(id)!);
+	// A street's dead end, a path's end on open ground or lying unjoined on a
+	// street's end; not where two streets or two paths meet.
+	expect(['crosss', 'crossw', 'node-2'].map(isLoose)).toEqual([true, true, true]);
+	expect(['cross', 'node-0'].map(isLoose)).toEqual([false, false]);
+	// A path end joined to a street's side connects while that side has a
+	// sidewalk, whatever the other side has.
+	const street = graph.segments.get('leave-street')!;
+	const lanes = street.lanes;
+	graph.nodes.get('node-2')!.joined = { road: street.id, t: 1, side: 'left' };
+	expect(isLoose('node-2')).toBe(false);
+	street.lanes = lanes.slice(lanes.findIndex((l) => l.role !== 'pedestrian'));
+	expect(street.lanes.some((l) => l.role === 'pedestrian')).toBe(true);
+	expect(isLoose('node-2')).toBe(true);
+	street.lanes = lanes;
+	// Joined to a crosswalk's end it connects; the crosswalk point, holding
+	// no road, is never loose.
+	const cw = graph.createNode(220, 0);
+	cw.crosswalk = { road: street.id, t: 0.5 };
+	graph.nodes.get('node-2')!.joined = { crosswalk: cw.id, side: 'left' };
+	expect([isLoose('node-2'), isLoose(cw.id)]).toEqual([false, false]);
 });
