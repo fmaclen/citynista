@@ -4,9 +4,11 @@ import { createLanesFrom } from '../src/lib/core/lane-template';
 import type { GraphData, JunctionCrossing, JunctionData, Lane } from '../src/lib/core/types';
 import {
 	area,
+	fromPath,
 	inside,
 	intersect,
 	offset,
+	subtract,
 	toPath,
 	toRings,
 	union
@@ -820,6 +822,131 @@ test('the sidewalk ends square beside a crosswalk over a road without sidewalks'
 		expect(inside(walk, at(2.8, edge + out * 2.8)), `landing at ${edge}`).toBe(true);
 		expect(inside(walk, at(3.4, edge + out * 1.5)), `past landing at ${edge}`).toBe(false);
 	}
+});
+
+test("what a crosswalk over a road's mouth clears in front of it is cleared from its own corner only", () => {
+	// A Street east, an Avenue west and a One-way lane 25° off the Street,
+	// crossed by the Street-Avenue corner on that side. The ground cleared
+	// for that crosswalk's landings reaches across to the Street's sidewalk
+	// on the far side, which the corner there still paves.
+	const graph = graphOf({ j: [0, 0], e: [65, 0], w: [-55, 10], l: [40, 19] }, [
+		{ id: 'street', from: 'j', to: 'e', lanes: street() },
+		{ id: 'avenue', from: 'j', to: 'w', lanes: avenue() },
+		{ id: 'lane', from: 'j', to: 'l', lanes: createLanesFrom('lane') }
+	]);
+	const { scene } = buildModel(graph);
+	const walk = surfaces(scene.node('j')!, 'walk');
+	for (const x of [15, 15.5, 16])
+		expect(inside(walk, { x, y: -4.5 }), `far sidewalk at ${x} m`).toBe(true);
+});
+
+// Between two frames of a drag a centimetre apart, the zebra paint that
+// changes is no more than the stripes' outline moved a centimetre: the
+// stripes move with the roads, not by whole bars.
+const drags: { name: string; graph: (at: number) => GraphData; from: number }[] = [
+	{
+		// A One-way lane joining a straight Avenue at 25°, the Avenue's
+		// sidewalk carried straight on across it; the junction moved.
+		name: 'a junction is moved',
+		graph: (y) =>
+			graphOf(
+				{
+					j: [0, y, { control: { 'r2:start': 'stop' } }],
+					a: [65, 0],
+					b: [-65, 0],
+					l: [40.78, 19.02]
+				},
+				[
+					{ id: 'r0', from: 'j', to: 'a', lanes: avenue() },
+					{ id: 'r1', from: 'j', to: 'b', lanes: avenue() },
+					{ id: 'r2', from: 'j', to: 'l', lanes: createLanesFrom('lane') }
+				]
+			),
+		from: 0.16
+	}
+];
+for (const { name, graph, from } of drags)
+	test(`a centimetre's drag repaints no more zebra than the stripes' outline when ${name}`, () => {
+		const [a, b] = [from, from + 0.01].map((at) => zebraOf(buildModel(graph(at)).scene.node('j')!));
+		const changed = [...subtract(a, b), ...subtract(b, a)].reduce(
+			(s, p) => s + Math.abs(area(p)),
+			0
+		);
+		const outline = a
+			.map(fromPath)
+			.reduce(
+				(s, ring) => s + ring.reduce((t, p, i) => t + distance(p, ring[(i + 1) % ring.length]), 0),
+				0
+			);
+		expect(changed).toBeLessThan(outline * 0.01);
+	});
+
+test("a crosswalk over a road without sidewalks is as deep as the corner's sidewalk, however wide its verge", () => {
+	// Avenues behind 8 m of grass crossing a Highway: the 3 m sidewalk
+	// round each corner crosses the Highway's mouth past the grass.
+	const wide = () =>
+		avenue().map((l) => (l.material === 'grass' && l.width === 1 ? { ...l, width: 8 } : l));
+	const node = buildModel(crossroads(wide, () => createLanesFrom('highway'))).scene.node('c')!;
+	for (const side of [-1, 1]) {
+		const ys = zebraOf(node)
+			.flatMap(fromPath)
+			.map((p) => p.y * side)
+			.filter((y) => y > 0);
+		// 3 m, less the stripes' 5 cm inset at each end.
+		expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(2.9, 1);
+	}
+});
+
+test('each bar of a crosswalk carried straight on is one piece', () => {
+	// A One-way lane into a straight Avenue at 100°, the Avenue's
+	// sidewalk carried straight on across it.
+	for (const y of [0, 0.01]) {
+		const node = buildModel(
+			graphOf({ j: [0, y], a: [65, 0], b: [-65, 0], l: [-9.55, 54.16] }, [
+				{ id: 'r0', from: 'j', to: 'a', lanes: avenue() },
+				{ id: 'r1', from: 'j', to: 'b', lanes: avenue() },
+				{ id: 'r2', from: 'j', to: 'l', lanes: [drive('backward')] }
+			])
+		).scene.node('j')!;
+		// Where each piece lies across the lane (along `n`): one bar each, a
+		// metre apart.
+		const n = { x: y - 54.16, y: -9.55 };
+		const across = zebraOf(node)
+			.map(fromPath)
+			.map(
+				(ring) =>
+					ring.reduce((s, p) => s + p.x * n.x + p.y * n.y, 0) / ring.length / Math.hypot(n.x, n.y)
+			)
+			.sort((p, q) => p - q);
+		expect(across.length).toBeGreaterThan(2);
+		for (let k = 1; k < across.length; k++) expect(across[k] - across[k - 1]).toBeGreaterThan(0.5);
+	}
+});
+
+test("a centimetre's drag moves the stop line in front of a crossing no more than the junction", () => {
+	// A one-way lane into a fork between a Street and an Avenue, the
+	// corner sidewalk crossing its mouth.
+	const stop = (y: number) =>
+		buildModel(
+			graphOf(
+				{
+					j: [0, y, { control: { 'r2:start': 'stop' } }],
+					a: [65, 0],
+					b: [-64.01, 11.29],
+					l: [47.63, 27.5]
+				},
+				[
+					{ id: 'r0', from: 'j', to: 'a', lanes: street() },
+					{ id: 'r1', from: 'j', to: 'b', lanes: avenue() },
+					{ id: 'r2', from: 'j', to: 'l', lanes: [drive('backward')] }
+				]
+			)
+		)
+			.scene.node('j')!
+			.signs.find((s) => s.kind === 'stop')!;
+	const [a, b] = [stop(0.09), stop(0.1)];
+	expect(distance(a.a, b.a)).toBeLessThan(0.02);
+	expect(distance(a.b, b.b)).toBeLessThan(0.02);
 });
 
 // A skewed four-way junction of divided roads without sidewalks: north-west,

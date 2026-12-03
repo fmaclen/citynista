@@ -4,12 +4,10 @@
 import { getQuadraticBezierPoint } from '../geometry/bezier';
 import type { Band } from './carry';
 import {
-	close,
 	fromPath,
 	inside,
 	intersect,
 	offset,
-	open,
 	type Paths,
 	subtract,
 	toPath,
@@ -132,8 +130,9 @@ function edgeAlong(pts: Pt[], d0: number, d1: number, side: number) {
 
 // A band along one side of a polyline, from `i` to `o` metres off it, both
 // running linearly from their start to end values. Built from a piece per
-// segment plus a round wedge at each outward turn, unioned, so a tight curve
-// can't fold the outer edge back over itself into a spike or a notch.
+// segment plus a round wedge at each outward turn, so a tight curve can't
+// fold the outer edge back over itself into a spike or a notch. The pieces
+// overlap and are left so: clipper's nonzero fill reads them as one.
 function ribbon(pts: Pt[], i0: number, i1: number, o0: number, o1: number, side: number): Paths {
 	const lengths = [0];
 	for (let i = 1; i < pts.length; i++) lengths.push(lengths[i - 1] + dist(pts[i], pts[i - 1]));
@@ -173,7 +172,7 @@ function ribbon(pts: Pt[], i0: number, i1: number, o0: number, o1: number, side:
 		while (sweep > Math.PI) sweep -= 2 * Math.PI;
 		while (sweep < -Math.PI) sweep += 2 * Math.PI;
 		// Only where the line turns away from the band's side.
-		if (Math.abs(sweep) < 1e-3 || side * sweep > 0) continue;
+		if (side * sweep >= 0) continue;
 		const { i, o } = at(k);
 		const steps = Math.max(1, Math.ceil(Math.abs(sweep) / 0.25));
 		const arc = (r: number) =>
@@ -183,7 +182,7 @@ function ribbon(pts: Pt[], i0: number, i1: number, o0: number, o1: number, side:
 			});
 		pieces.push(toPath([...arc(o), ...arc(i).reverse()]));
 	}
-	return union(pieces);
+	return pieces;
 }
 
 // Where car lanes cross a walkway, the walkway carries on as a crossing:
@@ -219,19 +218,27 @@ export function crossingOver(
 	};
 }
 
+// The edges across a road end of its roadway (a road end with a curb has one).
+function roadwayOf(e: EndInfo) {
+	const roadway = e.lanes.filter((l) => isRoadway(l.lane));
+	return [Math.min(...roadway.map((l) => l.left)), Math.max(...roadway.map((l) => l.right))];
+}
+
 // Zebra stripes for a piece of road a walkway crosses (its corners,
-// `piece`), laid along the traffic there: bars across the line through the
-// piece's middle, square to the way the traffic runs (`along`, with `across`
-// to its side, both from `origin`), each as long as the piece is deep.
+// `piece`), laid along the traffic there: square to the way the traffic runs
+// (`along`, with `across` to its side, both from `origin`), a bar every
+// metre across all of the piece, each as long as the piece is deep. They
+// start a whole number of metres off `origin`, so a bar never sits on the
+// line's end and the bars hold still while `origin` does, however the
+// piece's edges move.
 export function stripesOver(piece: Pt[], origin: Pt, along: Pt, across: Pt): Paths {
-	const depth = piece.map((q) => dot({ x: q.x - origin.x, y: q.y - origin.y }, along));
-	const lo = Math.min(...depth);
-	const hi = Math.max(...depth);
-	const reach =
-		Math.max(...piece.map((q) => Math.abs(dot({ x: q.x - origin.x, y: q.y - origin.y }, across)))) +
-		1;
+	const local = piece.map((q) => ({ x: q.x - origin.x, y: q.y - origin.y }));
+	const depth = local.map((d) => dot(d, along));
+	const side = local.map((d) => dot(d, across));
+	const [lo, hi] = [Math.min(...depth), Math.max(...depth)];
 	const mid = offsetPoint(origin, along, (lo + hi) / 2);
-	return bars([offsetPoint(mid, across, -reach), offsetPoint(mid, across, reach)], hi - lo);
+	const [from, to] = [Math.floor(Math.min(...side)), Math.ceil(Math.max(...side))];
+	return bars([offsetPoint(mid, across, from), offsetPoint(mid, across, to)], hi - lo);
 }
 
 // How a junction's zebra stripes and the hatch bars carried across it are
@@ -312,216 +319,197 @@ export function cornersOf(
 		.filter((b) => b.role !== 'lane')
 		.map((b) => toPath([...b.left, ...[...b.right].reverse()]));
 	const refuges = union(raised);
+	// Every walkway's sidewalk as drawn from the curb, before the junction
+	// trims them all at once; the roads' own sidewalks it takes on at the
+	// seams; and the landings beside each mouth it crosses.
+	const rings: Paths = [];
+	const sides: Paths = [];
+	const landings: Paths = [];
+	const vergeRings: Paths = [];
 	for (const w of junction.walkways) {
 		const ea = laneEndOf(ends, w.a);
 		const eb = laneEndOf(ends, w.b);
 		if (!ea || !eb) continue;
-		let centre: Pt[] = [];
-		let width = 0;
-		let body: Paths = [];
-		// The rounding past the wider sidewalk's width: no paving, but what it
-		// lays across the roads is still crossing.
-		let excess: Paths = [];
-		// Where a sidewalk carried straight on lies: only what it crosses there
-		// is its crossing.
-		let line: Paths | null = null;
-		let stripes: Paths | null = null;
 		const ca = outline.curbs.get(ea.end.key);
 		const cb = outline.curbs.get(eb.end.key);
 		// Every end of a junction is a car road's, with a curb on the outline.
-		if (ca && cb) {
-			// Along the curb outline, outside it, as wide as the gap from curb
-			// to the sidewalk's outer edge.
-			const chain = chainBetween(outline, ea.end.key, eb.end.key);
-			if (!chain) continue;
-			// The band sits where the roads' sidewalks sit: from the curb out past
-			// any verge, so the verge stays grass round the corner.
-			const reach = (end: EndInfo, l: LaneEnd, at: Pt) => {
-				const a = Math.abs(l.left - lateral(end, at));
-				const b = Math.abs(l.right - lateral(end, at));
-				return [Math.min(a, b), Math.max(a, b)];
-			};
-			const [ia, oa] = reach(ea.end, ea.lane, ca.leave);
-			const [ib, ob] = reach(eb.end, eb.lane, cb.arrive);
-			width = (oa + ob) / 2;
-			// The sidewalk's distance from the curb runs smoothly from one
-			// road's to the other's, and the verge between them stays grass.
-			const own = union([...roadways.get(ea.end)!, ...roadways.get(eb.end)!]);
-			// Run the band a little way back into both roads, so it overlaps
-			// their own sidewalks and no crack opens at the seam when an end
-			// sits at a slight angle to the curb.
-			const backInto = (run: Pt[]) =>
-				densify(
-					[
-						offsetPoint(ca.leave, ea.end.frame.run, SEAM),
-						...run,
-						offsetPoint(cb.arrive, eb.end.frame.run, SEAM)
-					],
-					0.5
+		if (!ca || !cb) continue;
+		// Along the curb outline, outside it, as wide as the gap from curb
+		// to the sidewalk's outer edge.
+		const chain = chainBetween(outline, ea.end.key, eb.end.key);
+		if (!chain) continue;
+		// The band sits where the roads' sidewalks sit: from the curb out past
+		// any verge, so the verge stays grass round the corner.
+		const reach = (end: EndInfo, l: LaneEnd, at: Pt) => {
+			const a = Math.abs(l.left - lateral(end, at));
+			const b = Math.abs(l.right - lateral(end, at));
+			return [Math.min(a, b), Math.max(a, b)];
+		};
+		const [ia, oa] = reach(ea.end, ea.lane, ca.leave);
+		const [ib, ob] = reach(eb.end, eb.lane, cb.arrive);
+		const width = (oa + ob) / 2;
+		const verge = ia > 0.3 || ib > 0.3;
+		// The sidewalk's distance from the curb runs smoothly from one
+		// road's to the other's, and the verge between them stays grass.
+		// Run the band a little way back into both roads, so it overlaps
+		// their own sidewalks and no crack opens at the seam when an end
+		// sits at a slight angle to the curb.
+		const backInto = (run: Pt[]) =>
+			densify(
+				[
+					offsetPoint(ca.leave, ea.end.frame.run, SEAM),
+					...run,
+					offsetPoint(cb.arrive, eb.end.frame.run, SEAM)
+				],
+				0.5
+			);
+		const outward = outwardSide(backInto(chain.pts), asphalt);
+		// Between two ends of one road carrying straight on, past roads that
+		// stop on its curb line (roads without sidewalks that only join it:
+		// core/setbacks.ts), the sidewalk carries on along that road's own
+		// curb, from one curb point to the other as the curb of a road
+		// carrying on runs, and crosses whatever asphalt lies in its way
+		// there: the crossing is where the sidewalk would be, however the
+		// road it crosses is slanted. Round a road with curb corners of its
+		// own it follows the corners and crosses at the mouth.
+		const span = dist(ca.leave, cb.arrive) || 1;
+		const on = { x: (cb.arrive.x - ca.leave.x) / span, y: (cb.arrive.y - ca.leave.y) / span };
+		const off = (p: Pt) => Math.abs((p.x - ca.leave.x) * on.y - (p.y - ca.leave.y) * on.x);
+		const straight =
+			chain.crossed.length > 0 &&
+			dot(ea.end.frame.out, on) < -IN_LINE &&
+			dot(eb.end.frame.out, on) > IN_LINE &&
+			chain.crossed.every((key) => outline.curbs.get(key)!.mouth.some((p) => off(p) < 0.5));
+		const run = straight
+			? curveBetween(
+					ca.leave,
+					neg(ea.end.frame.run),
+					cb.arrive,
+					eb.end.frame.run,
+					Math.max(2, Math.ceil(span / 0.5))
+				)
+			: chain.pts;
+		const pts = backInto(run);
+		// Its inner edge follows the curb (past any verge), at the roads' own
+		// widths all the way round. Carried straight on, its ground also
+		// reaches a metre inside its line, so it meets the paving's edge
+		// wherever that lies a little short of the line.
+		const band = ribbon(pts, ia, ib, oa, ob, outward);
+		const inside = straight ? ribbon(pts, 0, 0, 1, 1, -outward) : [];
+		// Where the two roads' sidewalk edges meet ahead of both ends, the
+		// outer edge also rounds that corner in one curve inside it, which
+		// never leaves the corner, so it can't end in a point. Its paving is
+		// held within the farther of the two sidewalks' outer edges from the
+		// curb: between sidewalks of one width the corner keeps that width,
+		// and between a narrower and a wider one the curve carries the one
+		// smoothly into the other. Where an end runs past the other's edge,
+		// or the band crosses another road's mouth on the way, the band alone
+		// is the corner.
+		const outer = chain.crossed.length
+			? null
+			: fillet(
+					outerEdge(ea.end, ea.lane, ca.leave),
+					neg(ea.end.frame.run),
+					outerEdge(eb.end, eb.lane, cb.arrive),
+					neg(eb.end.frame.run)
 				);
-			const outward = outwardSide(backInto(chain.pts), asphalt);
-			// Between two ends of one road carrying straight on, past roads that
-			// stop on its curb line (roads without sidewalks that only join it:
-			// core/setbacks.ts), the sidewalk carries on along that road's own
-			// curb, from one curb point to the other as the curb of a road
-			// carrying on runs, and crosses whatever asphalt lies in its way
-			// there: the crossing is where the sidewalk would be, however the
-			// road it crosses is slanted. Round a road with curb corners of its
-			// own it follows the corners and crosses at the mouth.
-			const span = dist(ca.leave, cb.arrive) || 1;
-			const on = { x: (cb.arrive.x - ca.leave.x) / span, y: (cb.arrive.y - ca.leave.y) / span };
-			const off = (p: Pt) => Math.abs((p.x - ca.leave.x) * on.y - (p.y - ca.leave.y) * on.x);
-			const straight =
-				chain.crossed.length > 0 &&
-				dot(ea.end.frame.out, on) < -IN_LINE &&
-				dot(eb.end.frame.out, on) > IN_LINE &&
-				chain.crossed.every((key) => outline.curbs.get(key)!.mouth.some((p) => off(p) < 0.5));
-			const run = straight
-				? curveBetween(
-						ca.leave,
-						neg(ea.end.frame.run),
-						cb.arrive,
-						eb.end.frame.run,
-						Math.max(2, Math.ceil(span / 0.5))
-					)
-				: chain.pts;
-			const pts = backInto(run);
-			// Along the curb outline nothing of it lies over the junction's
-			// paving. Carried straight on, what does is its crossing, and its
-			// ground reaches a metre inside its line, so it meets the paving's
-			// edge wherever that lies a little short of the line.
-			const cutAway = straight ? own : union([...asphalt, ...own]);
-			const inside = straight ? ribbon(pts, 0, 0, 1, 1, -outward) : [];
-			if (straight) line = ribbon(pts, ia, ib, oa, ob, outward);
-			// Its inner edge follows the curb (past any verge), at the roads'
-			// own widths all the way round. Where the two roads' sidewalk edges
-			// meet ahead of both ends, the outer edge also rounds that corner in
-			// one curve inside it, which never leaves the corner, so it can't
-			// end in a point. Its paving is held within the farther of the two
-			// sidewalks' outer edges from the curb: between sidewalks of one
-			// width the corner keeps that width, and between a narrower and a
-			// wider one the curve carries the one smoothly into the other. What
-			// it crosses and where lines stop are read off the whole curve.
-			// Where an end runs past the other's edge, or the band crosses
-			// another road's mouth on the way, the band alone is the corner.
-			const band = union([
-				...ribbon(pts, ia, ib, oa, ob, outward),
-				...(ia > 0.3 || ib > 0.3 ? [] : inside)
-			]);
-			const outer = chain.crossed.length
-				? null
-				: fillet(
-						outerEdge(ea.end, ea.lane, ca.leave),
-						neg(ea.end.frame.run),
-						outerEdge(eb.end, eb.lane, cb.arrive),
-						neg(eb.end.frame.run)
-					);
-			const rounding = outer
-				? [toPath([...edgeAlong(pts, ia, ib, outward), ...[...outer].reverse()])]
-				: [];
-			const farthest = Math.max(oa, ob);
-			const held = ribbon(pts, ia, ib, farthest, farthest, outward);
-			body = subtract(union([...band, ...intersect(rounding, held)]), cutAway);
-			excess = subtract(subtract(rounding, held), cutAway);
-			// Where it runs back over a road it takes on that road's own
-			// sidewalk there exactly, and is smoothed together with it below,
-			// so the two meet without a sliver or a tooth.
-			const roadsHere = union([...seams.get(ea.end)!, ...seams.get(eb.end)!]);
-			const sides = union([
-				...(seamLanes.get(ea.end)!.get(ea.lane.lane.id) ?? []),
-				...(seamLanes.get(eb.end)!.get(eb.lane.lane.id) ?? [])
-			]);
-			body = union([...subtract(body, roadsHere), ...sides]);
-			// Closed and opened by 10 cm: no dent where the band's pieces meet,
-			// no zero-width sliver left along a curb.
-			body = open(close(body, 0.1), 0.1);
-			// Past the mouth of a road it follows the corners of and crosses
-			// (one without sidewalks of its own), the band is the crossing over
-			// that road's roadway and a square landing either side of it, as
-			// deep as the crossing and as wide as the sidewalk, instead of
-			// whatever its rounding round the curb point would leave there.
-			for (const key of straight ? [] : chain.crossed) {
-				const e = ends.find((x) => x.key === key);
-				if (!e) continue;
-				const roadway = e.lanes.filter((l) => isRoadway(l.lane));
-				if (!roadway.length) continue;
-				const lo = Math.min(...roadway.map((l) => l.left));
-				const hi = Math.max(...roadway.map((l) => l.right));
-				const at = (along: number, across: number) =>
-					offsetPoint(offsetPoint(e.frame.p, e.frame.out, along), e.frame.n, across);
-				const box = (d: number, from: number, to: number) =>
-					toPath([at(0, from), at(d, from), at(d, to), at(0, to)]);
-				const far = width + 8;
-				body = union([
-					...subtract(body, subtract([box(far, lo - far, hi + far)], roadways.get(e)!)),
+		const farthest = Math.max(oa, ob);
+		const rounded = outer
+			? intersect(
+					[toPath([...edgeAlong(pts, ia, ib, outward), ...[...outer].reverse()])],
+					ribbon(pts, ia, ib, farthest, farthest, outward)
+				)
+			: [];
+		// Over each road it crosses (one without sidewalks of its own), one
+		// shape is the crossing: what is painted, what blocks markings and
+		// what that road's stop line stands back behind. Following the curb,
+		// it is the road's roadway where the sidewalk lies across it (past
+		// any verge), between a square landing either side as deep as the
+		// sidewalk's outer edge; the band, instead of whatever its rounding
+		// round the curb point would leave there, is that and the landings. Carried straight on, it is the asphalt in the band's line,
+		// shared out halfway between the mouths of the roads it crosses.
+		const own = [...roadways.get(ea.end)!, ...roadways.get(eb.end)!];
+		const inLine = straight ? subtract(intersect(band, pavedAll), own) : [];
+		const onLine = (e: EndInfo) =>
+			dot({ x: e.frame.p.x - ca.leave.x, y: e.frame.p.y - ca.leave.y }, on);
+		const mouths = chain.crossed
+			.map((key) => ends.find((x) => x.key === key)!)
+			.sort((a, b) => onLine(a) - onLine(b));
+		const cleared: Paths = [];
+		let landed: Paths = [];
+		const over: Paths = [];
+		const stripes: Paths = [];
+		mouths.forEach((e, i) => {
+			const [lo, hi] = roadwayOf(e);
+			const at = (along: number, across: number) =>
+				offsetPoint(offsetPoint(e.frame.p, e.frame.out, along), e.frame.n, across);
+			const box = (d: number, from: number, to: number) =>
+				toPath([at(0, from), at(d, from), at(d, to), at(0, to)]);
+			// Its roadway as far out as anything here reaches, however wide the
+			// sidewalk and its verge.
+			const far = width + 8;
+			const road = nearEnd(e, far + e.frame.distance, isRoadway);
+			let piece: Paths;
+			if (straight) {
+				const half = (k: number) => (onLine(mouths[k]) + onLine(e)) / 2;
+				const [from, to] = [i > 0 ? half(i - 1) : -1e3, i + 1 < mouths.length ? half(i + 1) : 1e3];
+				const q = (s: number, side: number) =>
+					offsetPoint(offsetPoint(ca.leave, on, s), { x: -on.y, y: on.x }, side);
+				piece = intersect(inLine, [toPath([q(from, -1e3), q(to, -1e3), q(to, 1e3), q(from, 1e3)])]);
+			} else {
+				const clear = subtract([box(far, lo - far, hi + far)], road);
+				cleared.push(...clear);
+				// Taking in the landings of any mouth it passed before.
+				landed = [
+					...subtract(landed, clear),
 					box(width, lo - width, lo),
 					box(width, hi, hi + width)
-				]);
-			}
-			// The verge stops at every road mouth it passes (the road's asphalt
-			// runs through it; only the sidewalk carries on across, as a
-			// crossing).
-			if (ia > 0.3 || ib > 0.3)
-				verges.push(
-					...subtract(union([...ribbon(pts, 0, 0, ia, ib, outward), ...inside]), pavedAll)
+				];
+				piece = intersect(
+					[toPath([at((ia + ib) / 2, lo), at(width, lo), at(width, hi), at((ia + ib) / 2, hi)])],
+					road
 				);
-			centre = run;
-		}
-		// What it crosses: the junction's paving, and the roadway of any end but
-		// the two it runs between.
-		const solid = union([
-			...asphalt,
-			...ends.filter((e) => e !== ea.end && e !== eb.end).flatMap((e) => roadways.get(e)!)
-		]);
-		const over = intersect(line ? intersect(body, line) : union([...body, ...excess]), solid);
-		// Along a curb chain the stripes are laid along each road they cross
-		// (square to its mouth), so they never fan or cross where the chain
-		// turns a corner.
-		if (
-			!stripes &&
-			ea.end !== eb.end &&
-			outline.curbs.has(ea.end.key) &&
-			outline.curbs.has(eb.end.key)
-		) {
-			const pieces: Paths = [];
-			for (const e of ends) {
-				if (e === ea.end || e === eb.end) continue;
-				// What lies over that road; of a sidewalk carried straight on,
-				// all of the piece that does, the junction's paving in front of
-				// the road's mouth too.
-				const piece = (
-					line
-						? over.filter((path) => intersect([path], roadways.get(e)!).length > 0)
-						: intersect(over, roadways.get(e)!)
-				).flatMap(fromPath);
-				if (piece.length === 0) continue;
-				pieces.push(...stripesOver(piece, e.frame.p, e.frame.out, e.frame.n));
 			}
-			stripes = union(pieces);
-		}
-		// A crossing rests on a carried median where it meets one; a road's own
-		// median stops short of its crossings.
-		const refuge = intersect(body, refuges);
-		// Sidewalk paving never covers a road; roads draw their own lanes.
-		const plain = subtract(subtract(body, solid), blockers);
-		if (ea.end !== eb.end) pavement.push(...plain);
-		if (over.length === 0 && refuge.length === 0) continue;
-		// A walkway laid across another road's mouth pushes that road's stop
-		// line back behind it.
-		if (ea.end !== eb.end) {
-			for (const e of ends) {
-				if (e === ea.end || e === eb.end) continue;
-				const across = intersect(over, roadways.get(e)!);
-				for (const q of across.flatMap(fromPath)) {
-					const depth = dot({ x: q.x - e.frame.p.x, y: q.y - e.frame.p.y }, e.frame.out);
-					crossDepth.set(e.key, Math.max(crossDepth.get(e.key) ?? 0, depth));
-				}
-			}
-		}
-		crossings.push(
-			crossingOver(w.id, centre, over, stripes ?? union(bars(centre, width)), faults, refuge)
+			// The stop line stands behind its deepest point over the roadway.
+			const deep = intersect(piece, road).flatMap(fromPath);
+			if (!deep.length) return;
+			const depth = deep.map((p) =>
+				dot({ x: p.x - e.frame.p.x, y: p.y - e.frame.p.y }, e.frame.out)
+			);
+			crossDepth.set(e.key, Math.max(crossDepth.get(e.key) ?? 0, ...depth));
+			const laid = stripesOver(piece.flatMap(fromPath), at(0, lo), e.frame.out, e.frame.n);
+			stripes.push(...intersect(laid, piece));
+			over.push(...piece);
+		});
+		const shape = subtract([...band, ...(verge ? [] : inside), ...rounded], cleared);
+		rings.push(...shape);
+		landings.push(...landed);
+		// Where it runs back over a road it takes on that road's own
+		// sidewalk there exactly, so the two meet along that sidewalk's edges.
+		sides.push(
+			...subtract(
+				[
+					...(seamLanes.get(ea.end)!.get(ea.lane.lane.id) ?? []),
+					...(seamLanes.get(eb.end)!.get(eb.lane.lane.id) ?? [])
+				],
+				cleared
+			)
 		);
+		// The verge stops at every road mouth it passes (the road's asphalt
+		// runs through it; only the sidewalk carries on across, as a
+		// crossing).
+		if (verge) vergeRings.push(...ribbon(pts, 0, 0, ia, ib, outward), ...inside);
+		// Where it lies on a carried median it rests there, a refuge.
+		const refuge = intersect(band, refuges);
+		if (over.length === 0) continue;
+		crossings.push(crossingOver(w.id, run, over, stripes, faults, refuge));
 		across.push(...over, ...refuge);
 	}
+	// The junction trims every corner at once: nothing of it lies over the
+	// paving, a road or what blocks it, and it takes on each road's own
+	// sidewalk at the seam and the landings beside each crossed mouth.
+	const seamed = [...subtract(rings, [...seams.values()].flat()), ...sides];
+	pavement.push(...subtract([...seamed, ...landings], [...pavedAll, ...blockers]));
+	verges.push(...subtract(vergeRings, pavedAll));
 	return { roadways, raised, verges, pavement, crossings, across, crossDepth };
 }

@@ -175,14 +175,14 @@ exclusion.
   whose sidewalks are 2 m behind its 1 m strip, about 2.5 m of concrete
   halfway round, between two 2 m sidewalks (the corner is held within the
   farther sidewalk edge from the curb). Better: the ground the strip leaves
-  becomes grass (with #72).
+  becomes grass.
 - **later** — A corner between sidewalks of different widths is paved out
   to the wider one's edge for much of its way round, not blended from one
   width to the other: on a junction of Streets with 3, 2 and 4 m sidewalks,
   the corner between the 4 and 3 m ones is 4 m wide halfway round where a
   blend gives 3.5. Holding the paving to the blended band alone leaves a
   notch where such a corner meets the wider road's sidewalk, so the blend
-  needs a smooth shape of its own (with #72).
+  needs a smooth shape of its own.
 - **later** — Where a corner's sidewalk meets a road whose sidewalk has a
   grass strip on its road side, its edge against the strip steps off the
   road's own: on the example, at `node-110` where the street ends on the
@@ -190,15 +190,36 @@ exclusion.
   inner edge blends the strip's width along the curb). Small, but every such
   misalignment becomes a seam to stitch once the roads are built as 3D
   meshes.
+- **later** — Where a corner meets a road's own sidewalk strip at the seam,
+  or a crossing's landing, the two are built from different points (the
+  corner from the curb outline, the strip from the road's lane rows), and a
+  wedge a few millimetres wide can stay where their edges nearly meet. No
+  city a person would draw shows one, but the spike check flags some on
+  stock roads at narrow angles (`stock-614`, a Street and an Avenue in line
+  and a One-way lane 23° off the Avenue) and on roads lying over each other
+  (`stock-237`, `random-67`). A 10 cm smoothing of each corner hid them until #72;
+  smoothing the junction's corners together would cost about 75 ms of a
+  street-grid drag frame. Better: build both from shared points, after #71.
+  Graphs in `_archive/2026-12-02-corners-72/graphs/`.
+- **later** — Where a shifted Street, a curved Avenue and a curved One-way
+  lane overlap at a junction, the lane's paint starts about a metre nearer
+  the junction than before #72 and its yellow line clips the Avenue's edge
+  line (`random-b-846` in `_archive/2026-12-01-corners/review-72/`).
+- **later** — On generated junctions where one walkway crosses the mouths of
+  two or three wide roads, the probe that says which side of its curb line
+  a corner's sidewalk lies on (`outwardSide` in `road-model/corners.ts`)
+  can flip as a node is dragged a centimetre, so the sidewalk and its
+  crossing are drawn inside the junction for that frame (`random-58`,
+  `random-100`, `random-247` in
+  `_archive/2026-12-02-corners-72/graphs/sol-round1/`). Issue #75.
+- **later** — Where a Street is attached at the edge of another road, the
+  zebra across it takes its stripes' direction from the nearest car path, so
+  dragging it a centimetre can turn them and change 4.5 m² of paint
+  (`two-sides-street_street_-35_0-2-0` and `-1` in
+  `_archive/2026-12-02-corners-72/graphs/sol-round5/`).
 
 ## Next projects
 
-- **next** — #72: every corner sidewalk built as rings from its curb and
-  trimmed once per junction, instead of cut on its own. Corners are most of
-  a junction's drawing time (a drag frame on the example's busiest node is
-  about 80 ms) and the source of the sidewalk spikes, wedges and overlaps
-  above; with them out of `road-model/node.ts`, the node drawer's two paths
-  could merge further.
 - **later** — A rebuild where nothing changed still takes about 1.3 ms in
   `PlaceBuilder.build` on the example (2.3 ms for all of `rebuildRoads`):
   each stage's check that its inputs are unchanged walks every road, 0.74 ms
