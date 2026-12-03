@@ -14,7 +14,7 @@
 import type { Graph } from './graph.svelte';
 import type { Node } from './node.svelte';
 import type { Segment } from './segment.svelte';
-import { closestOnRoad, crosswalkAt, roadAt, type Drawn } from './road-line';
+import { closestOnRoad, crosswalkAt, roadAt, sidewalkOn, type Drawn } from './road-line';
 import type { CrosswalkData, JoinData } from './types';
 
 interface Refs {
@@ -29,6 +29,21 @@ export const hostsOf = ({ crosswalk, joined }: Refs) => [
 	...(crosswalk ? [crosswalk.road] : []),
 	...(joined ? [joinedTo(joined)] : [])
 ];
+
+// An end that connects to nothing: one road ends at the node, and it is
+// joined to no crosswalk's end and no sidewalk (a path joined to a road's
+// side with no sidewalk there meets bare asphalt). A footpath meeting
+// another path connects; a car road end connects only where it meets
+// another road, since nothing builds a turnaround yet, so every dead end,
+// one-way or two-way, is loose. A crosswalk point holds no road.
+export function loose(graph: Graph, node: Node) {
+	if (node.connectedSegments.length !== 1) return false;
+	const j = node.joined;
+	if (!j) return true;
+	if ('crosswalk' in j) return false;
+	const road = graph.segments.get(j.road);
+	return !road || !sidewalkOn(road.lanes, j.side);
+}
 
 export class Anchors {
 	private by = new Map<string, Set<Node>>();

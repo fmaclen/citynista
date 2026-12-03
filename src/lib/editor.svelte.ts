@@ -10,6 +10,7 @@ import { resolveCrossings } from './core/crossings';
 import { join, joinPlan } from './core/join';
 import { nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
+import { loose } from './core/anchors';
 import type { Control } from './road-model/model';
 import { SceneManager, GRID_SUB } from './rendering/scene.svelte';
 import { NodeRenderer, type NodeTone } from './rendering/node-renderer';
@@ -186,6 +187,9 @@ export class Editor {
 	highlightedLane = $state<number | null>(null);
 	// Draw mode only draws with lanes: an armed empty slot leaves the map inert.
 	private drawing = $derived(this.mode === 'draw' && (this.activeBrush?.lanes.length ?? 0) > 0);
+	// Building: a brush armed to draw roads or lay a ring. Loose ends are
+	// badged only then, and not looked for otherwise.
+	private building = $derived(this.drawing || this.mode === 'circle');
 	// Whether the armed brush lays car roads: a draw in progress whose brush
 	// changes kind starts over, its first click undone (core/separate.ts).
 	private drawsCar = $derived(carries(this.activeBrush?.lanes ?? []));
@@ -217,6 +221,10 @@ export class Editor {
 			void this.drawsCar;
 			untrack(() => this.setupMode(mode));
 		});
+		$effect(() => {
+			void this.building;
+			untrack(() => this.roadRenderer && this.rebuildRoads());
+		});
 	}
 
 	private initialized = false;
@@ -231,7 +239,12 @@ export class Editor {
 			this.fps = fps;
 		});
 		const { scene, screenSized } = this.sceneManager;
-		this.nodeRenderer = new NodeRenderer(scene, screenSized, this.sceneManager.beforeFrame);
+		this.nodeRenderer = new NodeRenderer(
+			scene,
+			screenSized,
+			this.sceneManager.beforeFrame,
+			this.sceneManager.camera
+		);
 		this.roadRenderer = new RoadRenderer(scene);
 		scene.background = new THREE.Color(COLOURS.ground);
 		this.selectionRenderer = new SelectionRenderer(scene, screenSized);
@@ -772,14 +785,18 @@ export class Editor {
 
 	// Draws the map as the graph now stands: roads, junctions, the handles
 	// on the selection, and every node's ring where its roads meet, or its
-	// band where it is a drawn crosswalk (rings come and go with their nodes).
+	// band where it is a drawn crosswalk (rings come and go with their nodes),
+	// and, while building, a badge on each loose end.
 	rebuildRoads() {
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.nodeRenderer.keepOnly(this.graph.nodes);
-		for (const node of this.graph.nodes.values())
-			this.nodeRenderer.setPosition(node, nodePoint(this.graph, node), this.crosswalkBody(node));
+		for (const node of this.graph.nodes.values()) {
+			const at = nodePoint(this.graph, node);
+			const marked = this.building && loose(this.graph, node);
+			this.nodeRenderer.setPosition(node, at, this.crosswalkBody(node), marked);
+		}
 	}
 
 	// A crosswalk point's body as its road draws it (road-model/road.ts):

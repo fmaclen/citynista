@@ -13,7 +13,7 @@
 import type { Graph } from './graph.svelte';
 import { segmentEnds, type SegmentLike } from './attach';
 import { getTotalWidth } from './lane-template';
-import type { CrosswalkData, JoinData, JunctionCrossing } from './types';
+import type { CrosswalkData, JoinData, JunctionCrossing, Lane } from './types';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
 import { CROSSING_DEPTH, CROSSING_FROM_END, crossingRoom } from '../road-model/approach';
 import type { Segment } from './segment.svelte';
@@ -243,11 +243,23 @@ export function crosswalkPlace(
 	return { along, t: tAt(curve, span.d0 + along) };
 }
 
+// The sidewalk on a road's `side` (looking along its drawing direction): the
+// walkway nearest that edge outside its roadway, and how far from the road's
+// middle its outer edge lies. Null on a side with none.
+export function sidewalkOn(lanes: Lane[], side: 'left' | 'right') {
+	let edge = getTotalWidth(lanes) / 2;
+	for (const lane of side === 'left' ? lanes : [...lanes].reverse()) {
+		if (lane.role === 'vehicle') return null;
+		if (lane.role === 'pedestrian') return { lane, edge };
+		edge -= lane.width;
+	}
+	return null;
+}
+
 // Where a footpath `width` wide joined to a car road's side meets it, `t`
-// of the way along: on the middle of the sidewalk on that side (the one
-// nearest the road's edge, outside its roadway), so a path as wide carries
-// it on with no step, or, on a side with none, half the path's width in
-// from the road's edge. Null once the road is gone.
+// of the way along: on the middle of its sidewalk (sidewalkOn), so a path
+// as wide carries it on with no step, or, on a side with none, half the
+// path's width in from the road's edge. Null once the road is gone.
 export function sidewalkAt(
 	graph: Graph,
 	j: { road: string; t: number; side: 'left' | 'right' },
@@ -257,16 +269,8 @@ export function sidewalkAt(
 	const at = segment && roadAt(graph, segment, j.t);
 	if (!at) return null;
 	const k = j.side === 'left' ? -1 : 1;
-	let edge = getTotalWidth(segment.lanes) / 2;
-	let off = edge - width / 2;
-	for (const lane of k < 0 ? segment.lanes : [...segment.lanes].reverse()) {
-		if (lane.role === 'vehicle') break;
-		if (lane.role === 'pedestrian') {
-			off = edge - lane.width / 2;
-			break;
-		}
-		edge -= lane.width;
-	}
+	const walk = sidewalkOn(segment.lanes, j.side);
+	const off = walk ? walk.edge - walk.lane.width / 2 : getTotalWidth(segment.lanes) / 2 - width / 2;
 	return { x: at.point.x + at.normal.x * k * off, y: at.point.y + at.normal.y * k * off };
 }
 

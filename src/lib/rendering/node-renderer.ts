@@ -7,7 +7,12 @@ import {
 	NODE_RING_PX,
 	RING_THICKNESS_PX
 } from './editor-palette';
-import type { ScreenSized } from './handle-shapes';
+import {
+	DEAD_END_BADGE,
+	disposeHandleObject,
+	handleObject,
+	type ScreenSized
+} from './handle-shapes';
 import type { FrameHooks } from './guide-renderer';
 
 type Pt = { x: number; y: number };
@@ -32,7 +37,15 @@ const grown = (r: Pt[], g: number) =>
 // and stroke, just outside the stripes. The stroke is a fixed width on
 // screen, so a shown outline is laid out again before any frame drawn at a
 // new zoom.
+//
+// A loose end (`loose` in core/anchors.ts) carries a badge, the dead-end
+// sign, at the ring's centre whether or not its ring shows: the size of a
+// handle on screen, turned to face the camera so it reads upright at any
+// heading and tilt, painted over the roads and rings and under every handle.
 const NODE_OPACITY = 0.9;
+const LOOSE_ORDER = 2;
+// A badge is modelled on the ground plane; this stands it up to face +z.
+const STAND_UP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
 export type NodeTone = 'hover' | 'selected' | 'danger';
 const NODE_SEGMENTS = 48;
@@ -56,12 +69,26 @@ export class NodeRenderer {
 	private hoveredNode: string | null = null;
 	private revealed = new Map<string, NodeTone>();
 	private bands = new Map<string, Pt[]>();
+	private markers = new Map<string, THREE.Object3D>();
+	// The way every badge faces, kept to the camera's before each frame.
+	private facing = new THREE.Quaternion();
+	private turn = new THREE.Quaternion();
 	private wpp = 0;
 
-	constructor(scene: THREE.Scene, screenSized: ScreenSized, beforeFrame: FrameHooks) {
+	constructor(
+		scene: THREE.Scene,
+		screenSized: ScreenSized,
+		beforeFrame: FrameHooks,
+		camera: THREE.Camera
+	) {
 		this.scene = scene;
 		this.screenSized = screenSized;
 		beforeFrame.add((wpp) => {
+			const facing = this.turn.copy(camera.quaternion).multiply(STAND_UP);
+			if (!facing.equals(this.facing)) {
+				this.facing.copy(facing);
+				for (const badge of this.markers.values()) badge.quaternion.copy(facing);
+			}
 			if (wpp === this.wpp) return;
 			this.wpp = wpp;
 			for (const nodeId of this.bands.keys()) this.outline(nodeId);
@@ -71,6 +98,33 @@ export class NodeRenderer {
 	// What each revealed node shows: its tone, and whether as an outline.
 	get shown() {
 		return [...this.revealed].map(([id, tone]) => ({ id, tone, outline: this.bands.has(id) }));
+	}
+
+	// The loose ends shown with a badge.
+	get loose() {
+		return [...this.markers.keys()];
+	}
+
+	private mark(nodeId: string, p: Pt | null) {
+		const marker = this.markers.get(nodeId);
+		if (!p) {
+			if (marker) this.unmark(nodeId, marker);
+		} else if (!marker) {
+			const badge = handleObject(DEAD_END_BADGE, p, { x: 1, y: 0 }, NODE_Y_OFFSET, LOOSE_ORDER);
+			badge.quaternion.copy(this.facing);
+			this.scene.add(badge);
+			this.screenSized.set(badge, Infinity);
+			this.markers.set(nodeId, badge);
+		} else {
+			marker.position.set(p.x, NODE_Y_OFFSET, p.y);
+		}
+	}
+
+	private unmark(nodeId: string, marker: THREE.Object3D) {
+		this.scene.remove(marker);
+		this.screenSized.delete(marker);
+		disposeHandleObject(marker);
+		this.markers.delete(nodeId);
 	}
 
 	private outline(nodeId: string) {
@@ -109,8 +163,10 @@ export class NodeRenderer {
 	}
 
 	// Where the ring shows (see nodePoint), or the crosswalk's `band`; a node
-	// without a ring gets one, and one whose band comes or goes swaps.
-	setPosition(node: Node, p: Pt, band?: Pt[] | null) {
+	// without a ring gets one, and one whose band comes or goes swaps. Its
+	// marker follows whether it is `loose`.
+	setPosition(node: Node, p: Pt, band: Pt[] | null, loose: boolean) {
+		this.mark(node.id, loose ? p : null);
 		const mesh = this.meshes.get(node.id) ?? this.createNode(node);
 		const had = this.bands.has(node.id);
 		if (band) this.bands.set(node.id, band);
@@ -144,6 +200,8 @@ export class NodeRenderer {
 			if (mesh.geometry !== this.geometry) mesh.geometry.dispose();
 			this.meshes.delete(nodeId);
 		}
+		const marker = this.markers.get(nodeId);
+		if (marker) this.unmark(nodeId, marker);
 		this.selectedNodes.delete(nodeId);
 		this.revealed.delete(nodeId);
 		this.bands.delete(nodeId);
