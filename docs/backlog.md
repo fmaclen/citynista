@@ -58,7 +58,12 @@ exclusion.
 - **later** — `offset`, its junction walked into its neighbour: nearing the
   merge, sidewalk runs over asphalt and `w1j1`'s lines cross `j1`'s; in the
   last 1.5 m before `j1` and `j2` draw as one, their corner sidewalks lie over
-  each other.
+  each other. The sidewalk seam rule sees the squeeze from about 51 m in:
+  `j2`'s asphalt reaches `mid`'s outer sidewalk corners, so its corner
+  sidewalks stop short of them; a step past the merge, `j1+j2`'s stop short
+  of `w1j1`'s and `j1e1`'s, which lie over `w2j2` and `j2e2`. Their entries
+  in `WALKS` (`unit/jitter.ts`) cover every frame of the walk, so another
+  miss at those ends, even at rest, would pass unseen.
 - **later** — `off-ramp`, its junction walked toward its neighbour: one frame
   paints on grass.
 - **later** — A few attached ramps whose curve is pulled across or behind the
@@ -201,24 +206,47 @@ exclusion.
   blend gives 3.5. Holding the paving to the blended band alone leaves a
   notch where such a corner meets the wider road's sidewalk, so the blend
   needs a smooth shape of its own.
-- **later** — Where a corner's sidewalk meets a road whose sidewalk has a
-  grass strip on its road side, its edge against the strip steps off the
-  road's own: on the example, at `node-110` where the street ends on the
-  avenue, 1–2 cm at the seam and about 7 cm a metre into the junction (the
-  inner edge blends the strip's width along the curb). Small, but every such
-  misalignment becomes a seam to stitch once the roads are built as 3D
-  meshes.
-- **later** — Where a corner meets a road's own sidewalk strip at the seam,
-  or a crossing's landing, the two are built from different points (the
-  corner from the curb outline, the strip from the road's lane rows), and a
-  wedge a few millimetres wide can stay where their edges nearly meet. No
-  city a person would draw shows one, but the spike check flags some on
-  stock roads at narrow angles (`stock-614`, a Street and an Avenue in line
-  and a One-way lane 23° off the Avenue) and on roads lying over each other
-  (`stock-237`, `random-67`). A 10 cm smoothing of each corner hid them until #72;
-  smoothing the junction's corners together would cost about 75 ms of a
-  street-grid drag frame. Better: build both from shared points, after #71.
-  Graphs in `_archive/2026-12-02-corners-72/graphs/`.
+- **later** — Where roads lie over each other at a junction (`stock-237`,
+  `random-67`), the spike check still flags a corner sidewalk. Ending
+  corners on the roads' own points took away the one at a narrow angle
+  (`stock-614`). Graphs in `_archive/2026-12-02-corners-72/graphs/`.
+- **later** — On the generated graphs in
+  `_archive/2026-12-02-corners-72/graphs/`, 1,693 of 2,625 break the
+  sidewalk and grass seam rule. In those looked at (`random-117`,
+  `random-12`, `random-119`), a walkway passes the mouth of a road with no
+  sidewalk close to its own road's end, and the clearing round that mouth
+  (`cleared` in `cornersOf`) takes the corner's end away. No example or
+  scene has one. Since corners stopped lapping the roads, those graphs show
+  10 new sidewalk spikes (`stock-160-street-avenue-highway-lane`) and 2 new
+  holes where wide roads lie over each other (`random-b-1381`), against 33
+  spikes, all 275 cracks and all 13 rings not simple gone.
+- **later** — The same clearing on a junction a person would draw: an
+  Avenue carried on as a Street, with a One-way lane leaving square between
+  them (80 m arms), stops the corner on the Avenue's side 1.1 m short of its
+  outer sidewalk edge, as it did before corners ended on the roads' own
+  points; the sidewalk seam rule reports it. With the lane at 110° and the
+  Avenue at 210°, 2.48 m short (2.43 m before). Issue #81.
+- **later** — The sidewalk seam rule asks that a corner hold each of a road's
+  end points, not that the two share the edge between them: on the example,
+  seven corners (at `node-22`, `-103`, `-128`, `-129`, `-130`, `-143`,
+  `-145`) carry an extra point on a road's end, up to 0.44 mm off the line
+  between the road's points. Flat it cannot show; whether 3D meshes need the
+  shared edge exactly is the owner's call.
+- **later** — The sidewalk seam rule reads only a junction's corners. Where
+  a node of two roads carries sidewalks across (a bend, a taper), nothing
+  checks that their ends land on the roads' own points: a vertex there
+  moved 3 mm passes.
+- **later** — A corner's end piece can reach back past its road's end just
+  outside the road's outer edge, where nothing cuts it: about 2 cm² of
+  sidewalk on an Avenue shifted 4 m over 60 m at a crossroads, 52 cm² (42 cm
+  long) at 6 m, and 170 cm² (27 cm long) beside the Street where a Street
+  carries on as an Avenue 5° off line with a One-way lane leaving
+  (`sol-round6/gen/street_avenue_lane_5_45` in
+  `_archive/2026-12-02-corners-72/graphs/`). Before corners ended on the
+  roads' own points each lapped further: 1,100 cm² and 890 cm² there.
+- **later** — A road shifted 3 m further at one end than the other (on 60 m)
+  paints outside the roads and on the sidewalk or grass at a crossroads,
+  before and after corners ended on the roads' own points.
 - **later** — Where a shifted Street, a curved Avenue and a curved One-way
   lane overlap at a junction, the lane's paint starts about a metre nearer
   the junction than before #72 and its yellow line clips the Avenue's edge

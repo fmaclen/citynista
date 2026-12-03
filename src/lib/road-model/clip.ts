@@ -6,6 +6,13 @@ import type { Path, Paths, PolyNode } from 'clipper-lib';
 import type { Pt } from './model';
 import { work } from './work';
 
+// Signed area of a ring in square metres, positive wound positively.
+const signedArea = (ring: Pt[]) =>
+	ring.reduce((s, p, i) => {
+		const q = ring[(i + 1) % ring.length];
+		return s + (p.x * q.y - q.x * p.y) / 2;
+	}, 0);
+
 const SCALE = 1000;
 
 export type { Path, Paths };
@@ -111,7 +118,9 @@ const NO_WIDTH = 1e-4;
 // A ring less its spikes of no width: each corner where it turns straight
 // back along the edge it came by. Clipper leaves one where two edges meant to
 // coincide round a hair apart (a median's side and its strip's), running out
-// along the edge and back, and a ring with one touches itself.
+// along the edge and back, and a ring with one touches itself. So does a
+// sliver whose two sides toRings puts back on one exact point; and a point
+// put back on the one after it goes too.
 function unspiked(ring: Pt[]) {
 	const pts = [...ring];
 	// Round the ring until every corner has been passed with none removed.
@@ -125,7 +134,7 @@ function unspiked(ring: Pt[]) {
 		// How far the shorter edge's end lies off the longer edge.
 		const long = Math.max(Math.hypot(u.x, u.y), Math.hypot(v.x, v.y)) || 1;
 		const width = Math.abs(u.x * v.y - u.y * v.x) / long;
-		if (u.x * v.x + u.y * v.y > 0 && width < NO_WIDTH) {
+		if ((u.x * v.x + u.y * v.y > 0 && width < NO_WIDTH) || (v.x === 0 && v.y === 0)) {
 			pts.splice(i, 1);
 			// The corner before it next.
 			i = (i + n - 3) % (n - 1);
@@ -149,30 +158,30 @@ function unspiked(ring: Pt[]) {
 export function toRings(paths: Paths, faults: Pt[], grow = 0, exact: Pt[] = []): Pt[][] {
 	const rings = toPolygons(paths, grow, 12, true).map((polygon) => {
 		if (polygon.holes.length) faults.push(polygon.outer[0]);
-		return unspiked(polygon.outer);
+		return polygon.outer;
 	});
-	if (!exact.length) return rings;
 	const near = (p: Pt) => exact.find((e) => Math.hypot(e.x - p.x, e.y - p.y) < NEAR);
 	const placed = new Set(rings.flat().flatMap((p) => near(p) ?? []));
 	const rest = exact.filter((e) => !placed.has(e));
-	return rings.map((ring) =>
-		ring
-			.flatMap((p, i) => {
-				const q = ring[(i + 1) % ring.length];
-				const [dx, dy] = [q.x - p.x, q.y - p.y];
-				const l2 = dx * dx + dy * dy || 1;
-				const on = rest
-					.map((e) => ({ e, t: ((e.x - p.x) * dx + (e.y - p.y) * dy) / l2 }))
-					.filter(
-						({ e, t }) =>
-							t > 0 && t < 1 && Math.hypot(p.x + dx * t - e.x, p.y + dy * t - e.y) < NEAR
-					)
-					.sort((a, b) => a.t - b.t)
-					.map(({ e }) => e);
-				return [near(p) ?? p, ...on];
-			})
-			// Two of a ring's points put back on one exact point are one.
-			.filter((p, i, list) => p !== list[(i + 1) % list.length])
+	const put = (ring: Pt[]) =>
+		ring.flatMap((p, i) => {
+			const q = ring[(i + 1) % ring.length];
+			const [dx, dy] = [q.x - p.x, q.y - p.y];
+			const l2 = dx * dx + dy * dy || 1;
+			const on = rest
+				.map((e) => ({ e, t: ((e.x - p.x) * dx + (e.y - p.y) * dy) / l2 }))
+				.filter(
+					({ e, t }) => t > 0 && t < 1 && Math.hypot(p.x + dx * t - e.x, p.y + dy * t - e.y) < NEAR
+				)
+				.sort((a, b) => a.t - b.t)
+				.map(({ e }) => e);
+			return [near(p) ?? p, ...on];
+		});
+	return (
+		rings
+			.map((ring) => unspiked(exact.length ? put(ring) : ring))
+			// A speck put back with no area left, or wound back on itself, goes.
+			.filter((ring) => signedArea(ring) > 0)
 	);
 }
 

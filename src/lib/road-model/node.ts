@@ -28,7 +28,15 @@ import {
 	toRings,
 	union
 } from './clip';
-import { cornersOf, crossingOver, densify, LAP, nearEnd, STRIPE, stripesOver } from './corners';
+import {
+	cornersOf,
+	crossingOver,
+	densify,
+	endPoints,
+	nearEnd,
+	STRIPE,
+	stripesOver
+} from './corners';
 import { continuingPairs, joinsOnly, sameLanes } from './defaults';
 import type {
 	Crossing,
@@ -783,12 +791,14 @@ function roadsMeeting(
 	});
 
 	const { signs, approaches, setbackOf } = approachesOf(junction, ends, resolved, crossDepth);
+	const onEnds = ends.flatMap(endPoints);
 
 	return {
 		surfaces: [
 			...out.bands.map((b) => groundOf(b, faults)),
-			{ role: 'walk', material: 'concrete', shape: toRings(union(pavement), faults, LAP) },
-			{ role: 'verge', material: 'grass', shape: toRings(union(verges), faults, LAP) }
+			// Each ending on the road ends' own points.
+			{ role: 'walk', material: 'concrete', shape: toRings(union(pavement), faults, 0, onEnds) },
+			{ role: 'verge', material: 'grass', shape: toRings(union(verges), faults, 0, onEnds) }
 		],
 		// A carried band of asphalt (hatching) lies in the paving's own layer:
 		// the paving stops at it.

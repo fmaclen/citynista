@@ -262,9 +262,17 @@ for (const [name, data] of GRAPHS) {
 // of its walk.
 const WALKS: Record<string, string[]> = {
 	// Nearing the merge, sidewalk runs over asphalt, w1j1's lines cross j1's,
-	// and in the last 1.5 m before the two junctions draw as one their corner
-	// sidewalks lie over each other.
-	offset: ['sidewalk over asphalt', 'lines cross', 'double cover: j1 and j2 walk|concrete'],
+	// j2's squeezed corners stop short of mid's sidewalks (and, a step past
+	// the merge, j1+j2's of w1j1's and j1e1's), and in the last 1.5 m before
+	// the two junctions draw as one their corner sidewalks lie over each
+	// other (one backlog line).
+	offset: [
+		'sidewalk over asphalt',
+		'lines cross',
+		'walk seam open: j2 mid:end',
+		'walk seam open: j1+j2',
+		'double cover: j1 and j2 walk|concrete'
+	],
 	'tight-junction': []
 };
 const PAST_MERGE = 2;

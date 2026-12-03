@@ -62,7 +62,7 @@ Two things there are deliberate, not gaps to fill. The attached road's own sidew
 - Paint stays on asphalt: inside roads and outlines, never on grass, concrete or sidewalk; hatching stays off car paths.
 - Sidewalk never lies over car lanes or a node's paving, neither a sidewalk's surface nor the paving of a crossing; and wherever car paths cross the line of a sidewalk carried across a node, a crossing covers them.
 - Lane lines never cross each other, and end where paint stops, not in the middle of the asphalt.
-- Nothing opens between a road and its node: no hole across the roadway at the mouth, no open seam at a lane edge, no thin crack round a node or bare ground inside its outline.
+- Nothing opens between a road and its node: no hole across the roadway at the mouth, no open seam at a lane edge, sidewalk or grass strip (each ends on one of the node's own points of its kind, the same numbers), no thin crack round a node or bare ground inside its outline.
 - Sidewalk has no spikes, no outer corner sharper than 30°, but where it ends on the edge of its own crossing.
 - A crossing is one piece with no holes.
 - Every ring is simple and wound positively, no ribbon is folded, and no fault is left.

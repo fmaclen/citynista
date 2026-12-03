@@ -97,9 +97,58 @@ test('a seam a hair open or a crack a centimetre wide between a junction and its
 		`seam open: c ${mouth.end} (${at.x.toFixed(2)}, ${at.y.toFixed(2)})`
 	]);
 	// The paving pulled back a centimetre all round: a crack that wide opens
-	// across every road's mouth, too thin for the raster comparison to see.
+	// all round it, across every road's mouth and along the corner sidewalks,
+	// too thin for the raster comparison to see.
 	node.surfaces[k] = { ...paving, shape: toRings(offset(rings.map(toPath), -0.01), []) };
-	expect(check(scene).filter((f) => f.startsWith('crack at c'))).toHaveLength(4);
+	expect(check(scene).filter((f) => f.startsWith('crack'))).toEqual([
+		expect.stringMatching(/^crack inside c /)
+	]);
+	// Pulled back a centimetre across one road's mouth only: a crack there.
+	const across = rings.map((ring) =>
+		ring.map((p) => (mouth.line.includes(p) ? offsetPoint(p, mouth.out, -0.01) : p))
+	);
+	node.surfaces[k] = { ...paving, shape: across };
+	expect(check(scene)).toContainEqual(expect.stringMatching(/^crack at c /));
+});
+
+// An Avenue (grass strips between its sidewalks and its lanes) crossing a
+// Street, whose corner sidewalks and grass end on each road's own points.
+test('a ring whose sides are put back on one exact point leaves no speck', () => {
+	// A sliver a millimetre wide, both points at its tip within a hair of
+	// one point another piece's edges end on.
+	const tip = { x: 1, y: 0.0005 };
+	const sliver = [
+		{ x: 0, y: 0 },
+		{ x: 1, y: 0 },
+		{ x: 1, y: 0.001 }
+	];
+	expect(toRings([toPath(sliver)], [], 0, [tip])).toEqual([]);
+});
+
+test("a corner's sidewalk or grass pulled off a road's own point at its end is a seam open", () => {
+	const { scene } = buildModel(crossroads(avenue, street));
+	expect(check(scene)).toEqual([]);
+	// The corner's points on the west road's outer sidewalk edge and on its
+	// curb (where its grass strip starts), each pulled 3 mm into the junction.
+	const node = scene.node('c')!;
+	const { out } = node.ends.find((e) => e.key === 'west:end')!.frame;
+	const west = scene.road('west')!;
+	const last = west.along.length - 1;
+	const [edge, curb] = [west.edges[0][last], west.edges[2][last]];
+	for (const s of node.surfaces)
+		if (!('left' in s.shape))
+			s.shape = s.shape.map((ring) =>
+				ring.map((p) =>
+					(s.role === 'walk' && p.x === edge.x && p.y === edge.y) ||
+					(s.role === 'verge' && p.x === curb.x && p.y === curb.y)
+						? offsetPoint(p, out, -0.003)
+						: p
+				)
+			);
+	expect(check(scene).filter((f) => f.includes('seam open'))).toEqual([
+		expect.stringMatching(/^walk seam open: c west:end /),
+		expect.stringMatching(/^verge seam open: c west:end /)
+	]);
 });
 
 test('two Avenues crossing are signalled; an Avenue crossing a Street gives way to nobody', () => {
