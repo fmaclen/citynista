@@ -6,6 +6,7 @@
 	import LaneEditor from '$lib/components/LaneEditor.svelte';
 	import ControlBadges from '$lib/components/ControlBadges.svelte';
 	import { untrack } from 'svelte';
+	import { takeWork } from '$lib/road-model/work';
 
 	let containerElement: HTMLDivElement;
 	const editor = setEditorContext();
@@ -31,14 +32,17 @@
 					editor.restoreCityCamera();
 				}
 
-				// ?stats exposes render costs for headless/headed perf runs.
+				// ?stats exposes render costs and work counts (road-model/work.ts)
+				// for headless/headed perf runs.
 				if (params.has('stats')) {
 					const w = window as Window & {
 						__renderStats?: () => unknown;
 						__perfMove?: (what: string) => void;
+						__work?: typeof takeWork;
 					};
 					w.__renderStats = () => editor.renderStats();
 					w.__perfMove = (what) => editor.perfMove(what);
+					w.__work = takeWork;
 				}
 
 				// ?model exposes the road model the drawing runs on, for scripts.

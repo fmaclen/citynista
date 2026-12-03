@@ -8,7 +8,8 @@
 // Per case: the median of RUNS runs, each the median of STEPS frames, then
 // inclusive ms per frame by function from a profile that leaves out the
 // render loop but for the rebuild it runs. SAVE=<prefix> keeps each
-// .cpuprofile.
+// .cpuprofile. Each case also prints the work its second step's frame does
+// (road-model/work.ts), the frame unit/drag-work.test.ts holds to figures.
 import { chromium, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
@@ -24,12 +25,15 @@ const CASES = [
 	// Groups boxed on empty ground and dragged together: the four by four grid
 	// of small streets with node-118 at a corner (its junctions, crosswalks
 	// and footpath nodes), dragged by node-16; then a block (node-16, -19,
-	// -112, -118 and -122) and ten junctions, dragged by node-118.
+	// -112, -118 and -122) and ten junctions, dragged by node-118. The browser
+	// drops the fraction of a pixel from a mouse event's place, so the grid's
+	// zoom makes its half-metre step one whole pixel: at another its first
+	// step could move nothing.
 	{
 		name: 'street grid',
 		at: [100, -180],
 		step: [0.5, 0],
-		zoom: 1.3,
+		zoom: 25 / 18,
 		box: [-140, -315, 285, -45]
 	},
 	{
@@ -97,18 +101,20 @@ async function run(page: Page, c: (typeof CASES)[number], before?: () => Promise
 	else if (!c.hover) await page.mouse.down();
 	await before?.();
 	const times: number[][] = [];
+	let done = {};
 	for (let i = 1; i <= STEPS; i++) {
 		await frames(page);
-		await page.evaluate(`Object.assign((${t})(), { input: 0, frames: [] })`);
+		await page.evaluate(`Object.assign((${t})(), { input: 0, frames: [] }); __work()`);
 		if (c.lane) await width.fill(String(3 + (i % 2) / 2)).then(() => width.press('Tab'));
 		else await page.mouse.move(at(i).x, at(i).y);
 		await frames(page);
 		const { input, frames: f } = (await page.evaluate(`(${t})()`)) as Timing;
 		times.push([input + Math.max(...f), input, Math.min(...f)]);
+		if (i === 2) done = await page.evaluate('__work()');
 		if (c.lane) await width.focus();
 	}
 	if (!c.lane && !c.hover) await page.mouse.up();
-	return [0, 1, 2].map((k) => median(times.map((x) => x[k])));
+	return { ms: [0, 1, 2].map((k) => median(times.map((x) => x[k]))), done };
 }
 
 const browser = await chromium.launch({ args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
@@ -116,12 +122,14 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 await page.addInitScript(timing);
 for (const c of CASES) {
 	const runs: number[][] = [];
-	for (let r = 0; r < RUNS; r++) runs.push(await run(page, c));
+	let done = {};
+	for (let r = 0; r < RUNS; r++) ({ ms: runs[r], done } = await run(page, c));
 	const [frame, input, render] = [0, 1, 2].map((k) => runs.map((x) => x[k]).sort((a, b) => a - b));
 	const ms = (xs: number[]) => xs.map((x) => x.toFixed(1)).join(' ');
 	console.log(
 		`\n${c.name}: frame ${ms([frame[RUNS >> 1]])} ms (runs ${ms(frame)}),`,
-		`input ${ms([median(input)])}, render ${ms([median(render)])}, load ${loadavg()[0].toFixed(1)}`
+		`input ${ms([median(input)])}, render ${ms([median(render)])}, load ${loadavg()[0].toFixed(1)}`,
+		`\n  work ${JSON.stringify(done)}`
 	);
 	const cdp = await page.context().newCDPSession(page);
 	await run(page, c, async () => {
