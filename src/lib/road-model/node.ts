@@ -752,10 +752,8 @@ function roadsMeeting(
 	// runs between, less any crossing, verge or raised band, and every other
 	// road's roadway (a road pushed into the junction); held half a stroke in,
 	// so all of the stroke stays inside, give or take GRAZE. A line that runs
-	// into another road's roadway at all is dropped. (A corner's sidewalk can
-	// leave hairlines of crossing along the curb, where its rounding dips over
-	// it: they block nothing.)
-	const blocked = union([...open(union(across), 0.005), ...verges, ...raised]);
+	// into another road's roadway at all is dropped.
+	const blocked = union([...across, ...verges, ...raised]);
 	const regions = new Map<string, { keep: Pt[][]; others: Pt[][] }>();
 	const regionOf = (own: EndInfo[]) => {
 		const key = own.map((e) => e.key).join('|');
