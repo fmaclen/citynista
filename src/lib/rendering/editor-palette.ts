@@ -3,11 +3,13 @@
 // HERE and it updates everywhere — never redefine these per renderer.
 
 // What is picked: hover, selection and delete tint node rings, road
-// highlights, the marquee and handles.
+// highlights, the marquee and handles. Danger is also the bar of a loose
+// end's dead-end sign, on a face of SIGN_BLUE.
 export const HOVER_COLOR = 0x67e8f9; // cyan — hover / active / marquee
 export const SELECT_COLOR = 0xfacc15; // yellow — selected / committed
-export const DANGER_COLOR = 0xef4444; // red — delete, an invalid drop
+export const DANGER_COLOR = 0xef4444; // red — delete, an invalid drop, a dead end
 export const VALID_COLOR = 0x22c55e; // green — a valid drop
+export const SIGN_BLUE = 0x1d4ed8; // a road sign's blue face
 
 // Node rings are a fixed size on screen, and the ring is the node's click
 // area: zoomed in, the roads between close nodes come clear of their rings.

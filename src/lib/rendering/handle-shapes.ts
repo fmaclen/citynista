@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import {
+	DANGER_COLOR,
+	HANDLE_FILL,
 	HANDLE_HIT_SLACK_PX,
 	HANDLE_OUTLINE_COLOR,
 	HANDLE_OUTLINE_PX,
 	HANDLE_STATE_COLOR,
+	SIGN_BLUE,
 	type HandleState
 } from './editor-palette';
 
@@ -49,6 +52,9 @@ export interface HandleShape {
 	fill: Piece[];
 	// Drawn over the fill in the outline colour (a crossing's stripes).
 	detail?: Piece[];
+	// Drawn over the detail in order, each in its own colour (a road sign's
+	// face and symbol).
+	paint?: { color: number; pieces: Piece[] }[];
 }
 
 const CORNER_PX = 1.5;
@@ -179,6 +185,36 @@ function crossingBar(along: number, across: number, on: boolean): HandleShape {
 	return { along, across, fill: [bar], detail };
 }
 
+// A square with corners rounded by `r`, `half` from its centre to each side.
+function roundedSquare(half: number, r: number) {
+	const corners = [
+		{ x: -half, y: -half },
+		{ x: half, y: -half },
+		{ x: half, y: half },
+		{ x: -half, y: half }
+	];
+	return rounded(corners, r);
+}
+
+const SIGN_BORDER_PX = 1.5;
+
+// A loose end's badge: the European dead-end road sign, a white stem under
+// a red bar on a blue face, inside a thin white border (the fill). Upright
+// when screen up is local -y.
+function deadEndBadge(half: number): HandleShape {
+	const face = half - SIGN_BORDER_PX;
+	return {
+		along: half,
+		across: half,
+		fill: [roundedSquare(half, half / 3)],
+		paint: [
+			{ color: SIGN_BLUE, pieces: [roundedSquare(face, half / 3 - SIGN_BORDER_PX)] },
+			{ color: HANDLE_FILL, pieces: [rect(-face * 0.17, -face * 0.4, face * 0.17, face * 0.78)] },
+			{ color: DANGER_COLOR, pieces: [rect(-face * 0.62, -face * 0.72, face * 0.62, -face * 0.3)] }
+		]
+	};
+}
+
 // A road's curvature control.
 export const CURVE_HANDLE = square(7);
 // A road's sideways offset, across the road.
@@ -190,6 +226,8 @@ export const DIRECTION_HANDLE = arrow(10);
 // A crossing in the lane connector, across its road.
 export const CROSSING_HANDLE = crossingBar(14, 6, true);
 export const CROSSING_OFF_HANDLE = crossingBar(14, 6, false);
+// An end that connects to nothing.
+export const DEAD_END_BADGE = deadEndBadge(11);
 
 const DOT_SEGMENTS = 20;
 
@@ -240,6 +278,15 @@ function shared() {
 	return materials;
 }
 
+// A material for each colour painted (HandleShape.paint), kept as long as
+// the page is.
+const paints = new Map<number, THREE.Material>();
+function painted(color: number) {
+	const material = paints.get(color) ?? handleMaterial(color);
+	paints.set(color, material);
+	return material;
+}
+
 // A convex piece grown by `by` on every side (each vertex moved out along
 // its corner's mitre).
 function grow(piece: Piece, by: number): Piece {
@@ -277,7 +324,7 @@ function piecesGeometry(pieces: Piece[]) {
 }
 
 // A handle placed at `at` (ground x, y), its axis turned to `dir`, drawn at
-// height y from render order `order` up (outline, fill, detail).
+// height y from render order `order` up (outline, fill, detail, paint).
 export function handleObject(
 	shape: HandleShape,
 	at: Pt,
@@ -300,6 +347,11 @@ export function handleObject(
 		const detail = new THREE.Mesh(piecesGeometry(shape.detail), outline);
 		detail.renderOrder = order + 2;
 		group.add(detail);
+	}
+	for (const [i, { color, pieces }] of (shape.paint ?? []).entries()) {
+		const paint = new THREE.Mesh(piecesGeometry(pieces), painted(color));
+		paint.renderOrder = order + 3 + i;
+		group.add(paint);
 	}
 	group.position.set(at.x, y, at.y);
 	// Local +x onto dir (rotation about +Y takes x to (cos, -sin)).

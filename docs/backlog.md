@@ -16,6 +16,9 @@ Status key: **now** (in progress) · **next** (agreed, queued) · **later**
 
 ## Overlays (general)
 
+- **later** — A path end joined to a crosswalk on a street too short to draw
+  one meets bare asphalt but carries no loose-end marker (`loose` in
+  `core/anchors.ts` reads the graph, not what was drawn).
 - **next** — Apply the hover convention (blue + slight scale + grab cursor) to
   **setback handles** and any other overlay, not just connector dots.
 
