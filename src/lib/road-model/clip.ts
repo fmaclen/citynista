@@ -4,6 +4,7 @@
 import ClipperLib from 'clipper-lib';
 import type { Path, Paths, PolyNode } from 'clipper-lib';
 import type { Pt } from './model';
+import { work } from './work';
 
 const SCALE = 1000;
 
@@ -19,6 +20,7 @@ export const toPath = (points: Pt[]): Path => {
 export const fromPath = (path: Path): Pt[] => path.map((q) => ({ x: q.X / SCALE, y: q.Y / SCALE }));
 
 function run(type: number, subject: Paths, clip: Paths): Paths {
+	work.cuts++;
 	const clipper = new ClipperLib.Clipper();
 	clipper.AddPaths(subject, ClipperLib.PolyType.ptSubject, true);
 	if (clip.length > 0) clipper.AddPaths(clip, ClipperLib.PolyType.ptClip, true);
@@ -41,6 +43,7 @@ export const subtract = (a: Paths, b: Paths) =>
 
 export function offset(paths: Paths, delta: number): Paths {
 	if (paths.length === 0) return [];
+	work.cuts++;
 	const o = new ClipperLib.ClipperOffset(2, 0.05 * SCALE);
 	o.AddPaths(paths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
 	const out: Paths = [];
@@ -52,6 +55,7 @@ export function offset(paths: Paths, delta: number): Paths {
 // left lies at least `d` inside: a round join's chords would cut corners.
 export function inset(paths: Paths, d: number): Paths {
 	if (paths.length === 0) return [];
+	work.cuts++;
 	const o = new ClipperLib.ClipperOffset(2, 0.05 * SCALE);
 	o.AddPaths(paths, ClipperLib.JoinType.jtMiter, ClipperLib.EndType.etClosedPolygon);
 	const out: Paths = [];
@@ -177,6 +181,7 @@ const NEAR = 0.0015;
 
 // Outer rings with their holes (islands inside holes come out on their own).
 function polygonsOf(paths: Paths, strict: boolean): Polygon[] {
+	work.cuts++;
 	const clipper = new ClipperLib.Clipper();
 	clipper.StrictlySimple = strict;
 	clipper.AddPaths(paths, ClipperLib.PolyType.ptSubject, true);

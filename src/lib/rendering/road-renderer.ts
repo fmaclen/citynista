@@ -8,6 +8,7 @@ import type { Graph } from '../core/graph.svelte';
 import { PlaceBuilder, type Derived } from '../core/place';
 import type { Description } from '../road-model/description';
 import { Drawing } from '../road-model/drawing';
+import { work } from '../road-model/work';
 import { LAYERS, trianglesOf } from './road-meshes';
 
 // How far a tint (a blocked preview) pulls each colour toward it.
@@ -113,6 +114,8 @@ export class RoadRenderer {
 	private place(id: string, description: Description) {
 		const existing = this.pieces.get(id);
 		if (existing?.description === description) return;
+		if (id.startsWith('road:')) work.roads++;
+		else if (id.startsWith('junction:')) work.junctions++;
 		if (existing) this.dispose(existing.group);
 		const group = new THREE.Group();
 		for (const batch of trianglesOf(description)) {

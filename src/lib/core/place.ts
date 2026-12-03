@@ -37,6 +37,7 @@ import {
 	type Pt,
 	type Road
 } from '../road-model/model';
+import { work } from '../road-model/work';
 import { roadwayOf, segmentEnds } from './attach';
 
 import type { Graph } from './graph.svelte';
@@ -634,6 +635,7 @@ export class PlaceBuilder {
 			inputs.push(graph.nodes.get(s.startNodeId)?.junction, graph.nodes.get(s.endNodeId)?.junction);
 		inputs.push(this.held);
 		if (this.lastCars && unchanged(this.lastCars.inputs, inputs)) return this.lastCars.cars;
+		work.stages++;
 		// Setbacks per segment end.
 		const trims = new Map<string, number>();
 		const armsAt = new Map<string, Arm[]>();
@@ -919,6 +921,7 @@ export class PlaceBuilder {
 		const inputs: unknown[] = [cars];
 		for (const b of bands) inputs.push(b.node, b.road, b.at, b.depth, b.control);
 		if (this.lastCrossed && unchanged(this.lastCrossed.inputs, inputs)) return this.lastCrossed;
+		work.stages++;
 		const roads = cars.roads.map((r) => ({ ...r }));
 		const byId = new Map(roads.map((r) => [r.id, r]));
 		for (const { node, road: id, at, depth, control } of bands) {
@@ -984,6 +987,7 @@ export class PlaceBuilder {
 	private feet(graph: Graph, segments: Segment[]) {
 		const { curves, madeOf, inputs } = this.lay(graph, segments, this.footCurves);
 		if (this.lastFeet && unchanged(this.lastFeet.inputs, inputs)) return this.lastFeet;
+		work.stages++;
 		const roads: Road[] = [];
 		const geos = new Map<string, RoadGeo>();
 		const nodes = new Set<string>();
