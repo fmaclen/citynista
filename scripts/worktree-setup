@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "${T3CODE_WORKTREE_PATH:-$PWD}"
-main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 
 if [ ! -f .env ]; then
-  # Slot rule: lowest slot in 1..20 whose PORT no other .worktrees/*/.env claims
-  # and whose dev (5300+slot) and preview (6300+slot) ports have no listener.
+  # Slot rule: lowest slot in 1..20 whose PORT no other checkout's .env claims
+  # (every worktree git knows of, wherever it lives) and whose dev (5300+slot)
+  # and preview (6300+slot) ports have no listener.
+  mapfile -t claims < <(git worktree list --porcelain | sed -n 's|^worktree \(.*\)|\1/.env|p')
   slot=
   for i in $(seq 1 20); do
     port=$((5300 + i))
     preview=$((6300 + i))
-    grep -qsx "PORT=$port" "$main"/.worktrees/*/.env && continue
+    grep -qsx "PORT=$port" "${claims[@]}" && continue
     lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && continue
     lsof -nP -iTCP:"$preview" -sTCP:LISTEN >/dev/null 2>&1 && continue
     slot=$i

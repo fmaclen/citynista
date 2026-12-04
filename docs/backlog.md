@@ -294,6 +294,12 @@ exclusion.
   (`two-sides-street_street_-35_0-2-0` and `-1` in
   `_archive/2026-12-02-corners-72/graphs/sol-round5/`).
 
+## Tooling
+
+- **later** — Two checkouts whose `scripts/worktree-setup` runs overlap can
+  both pick the same port slot before either writes its `.env`. A lock
+  (`flock`, not on macOS) around the pick would close it.
+
 ## Next projects
 
 - **later** — A rebuild where nothing changed still takes about 1.3 ms in
