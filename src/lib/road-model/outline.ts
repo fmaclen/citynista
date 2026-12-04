@@ -98,8 +98,12 @@ function ending(pts: Pt[], gap: number) {
 	return out;
 }
 
+const none: [number, number] = [0, 0];
+
 // A corner curve from one curb to the next: leaves along the first road into
-// the junction and arrives along the second, with arc-like handles.
+// the junction and arrives along the second, with arc-like handles. `lead` is
+// how far it runs straight on from either curb point, along its road, before
+// its arc; a curve without one reports none.
 function cornerCurve(a: Curb, b: Curb) {
 	const p0 = a.leave;
 	const p3 = b.arrive;
@@ -110,7 +114,7 @@ function cornerCurve(a: Curb, b: Curb) {
 	// a split): the curb runs straight across between them.
 	if (dot(a.end.frame.out, b.end.frame.out) > 0.9) {
 		// With nothing beyond either curb, straight across.
-		if (a.bareLeave && b.bareArrive) return [p0, p3];
+		if (a.bareLeave && b.bareArrive) return { pts: [p0, p3], lead: none };
 		// Two roads leaving side by side (a busway beside a highway, the two
 		// halves of a split): the curb swings across in front of whichever end
 		// sits further in, never behind either.
@@ -128,7 +132,10 @@ function cornerCurve(a: Curb, b: Curb) {
 		};
 		const t = Math.max(ta, tb, ...facing(a.end, p3), ...facing(b.end, p0));
 		// Straight pieces: a curve here could bulge behind an end line.
-		return ending([p0, offsetPoint(p0, u, t - ta), offsetPoint(p3, u, t - tb), p3], 0.05);
+		return {
+			pts: ending([p0, offsetPoint(p0, u, t - ta), offsetPoint(p3, u, t - tb), p3], 0.05),
+			lead: none
+		};
 	}
 	const turn = Math.acos(Math.max(-1, Math.min(1, dot(d0, d3))));
 	// Where both curb lines run on to meet in front of both ends: straight
@@ -157,7 +164,8 @@ function cornerCurve(a: Curb, b: Curb) {
 				arc.push({ x: centre.x + Math.cos(t) * radius, y: centre.y + Math.sin(t) * radius });
 			}
 			arc[arc.length - 1] = to;
-			return ending([p0, ...arc, p3], 0.02);
+			const lead: [number, number] = [sAt - tangent, tAt - tangent];
+			return { pts: ending([p0, ...arc, p3], 0.02), lead };
 		}
 		// The curb lines meet just behind a curb point instead: that end sits a
 		// little inside the other road's line, as roads meeting at a sharp angle
@@ -166,7 +174,7 @@ function cornerCurve(a: Curb, b: Curb) {
 		// back along an end's own edge where nothing lies beyond it.
 		const reaches = (s: number, bare: boolean) => s > 0.05 || (bare && s > -OVERLAP);
 		if (reaches(sAt, a.bareLeave) && reaches(tAt, b.bareArrive)) {
-			return ending([p0, offsetPoint(p0, d0, sAt), p3], 0.02);
+			return { pts: ending([p0, offsetPoint(p0, d0, sAt), p3], 0.02), lead: none };
 		}
 	}
 	let k =
@@ -189,12 +197,12 @@ function cornerCurve(a: Curb, b: Curb) {
 	const n = Math.max(2, Math.min(64, Math.ceil(chord / 0.4)));
 	const pts: Pt[] = [];
 	for (let i = 0; i <= n; i++) pts.push(cubic(p0, p1, p2, p3, i / n));
-	return pts;
+	return { pts, lead: none };
 }
 
 export interface Outline {
 	polygon: Pt[];
-	corners: { a: string; b: string; pts: Pt[] }[];
+	corners: { a: string; b: string; pts: Pt[]; lead: [number, number] }[];
 	curbs: Map<string, Curb>;
 }
 
@@ -244,13 +252,16 @@ export function outlineOf(
 		const a = curbs.get(c.a)!;
 		const b = curbs.get(c.b)!;
 		const first = sides?.[0].includes(a.end);
-		const pts =
+		const { pts, lead } =
 			!sides || first === sides[0].includes(b.end)
 				? cornerCurve(a, b)
-				: first
-					? edgeAcross(a.leave, a.end, b.arrive, b.end, TAPER.STEPS)
-					: edgeAcross(b.arrive, b.end, a.leave, a.end, TAPER.STEPS).reverse();
-		corners.push({ a: c.a, b: c.b, pts });
+				: {
+						pts: first
+							? edgeAcross(a.leave, a.end, b.arrive, b.end, TAPER.STEPS)
+							: edgeAcross(b.arrive, b.end, a.leave, a.end, TAPER.STEPS).reverse(),
+						lead: none
+					};
+		corners.push({ a: c.a, b: c.b, pts, lead });
 	}
 	// Each corner ends where the next end's mouth begins; the mouth runs on
 	// across to where the next corner leaves.
@@ -277,7 +288,8 @@ export function outlinesAcross(between: { a: EndInfo; b: EndInfo; lanes: Set<Lan
 	};
 }
 
-// The outline from one end's departing curb round to another's arriving curb.
+// The outline from one end's departing curb round to another's arriving curb,
+// and how far it runs straight on from each before it turns (`lead`).
 export function chainBetween(outline: Outline, from: string, to: string) {
 	const start = outline.corners.findIndex((c) => c.a === from);
 	if (start < 0) return null;
@@ -286,7 +298,10 @@ export function chainBetween(outline: Outline, from: string, to: string) {
 	for (let k = 0; k < outline.corners.length; k++) {
 		const c = outline.corners[(start + k) % outline.corners.length];
 		pts.push(...c.pts);
-		if (c.b === to) return { pts, crossed };
+		if (c.b === to) {
+			const lead: [number, number] = [outline.corners[start].lead[0], c.lead[1]];
+			return { pts, crossed, lead };
+		}
 		crossed.push(c.b);
 		pts.push(...outline.curbs.get(c.b)!.mouth.slice(1, -1));
 	}

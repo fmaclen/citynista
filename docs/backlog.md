@@ -45,6 +45,33 @@ Each is left out of `bun run test:jitter` (the `KNOWN` and `WALKS` lists in
 `unit/jitter.ts`) or was found by review; fixing one means dropping its
 exclusion.
 
+- **later** — A road shifted hard at its junction end only (8 m over a 40 m
+  arm) and set back 25 m: its corner's sidewalk and grass run about 6 cm wider
+  than the road's own just inside the seam. The road lays its widths along its
+  end, the corner square to the curb, which slants with the shift.
+- **later** — An avenue (grass strips 2 m) forking off a street at 12° to 17°:
+  a sidewalk spike, or sidewalk over asphalt, in the gore between them.
+- **later** — A street carrying on as an avenue through a 40° bend, a street
+  ending on it from the north, the through road's tapers at 80 m and 40 m:
+  the north street's sidewalk seams open, three of them (two on master).
+- **later** — A street ending on a gently curved avenue (control 15 m off
+  the line), the avenue's east taper between 59.5 and 60 m: the avenue's
+  straight run of curb passes within centimetres of the street's curb point,
+  so the corner turns in 23 cm. The street has no run to give, the blend
+  falls under the street's own sidewalk and is trimmed away, and the corner
+  steps from the avenue's 4 m to the street's 2 m with grass under the foot
+  of the street's sidewalk. Master draws this setting clean. No junction in
+  the examples or scenes reaches it.
+- **later** — A straight street carrying its sidewalk across a one-way
+  lane's mouth, between a 2 m sidewalk on one side and 3 m with 1 m of grass
+  on the other, the taper at 60 m: the grass widens along 30 m of straight
+  curb before the mouth (as on master). A sidewalk carried straight on
+  blends along its whole line.
+- **later** — A street forking off an avenue at 20° with the street's taper
+  at 80 m: the grass widens along the 25 m of straight curb between the two
+  (as on master). Roads leaving side by side report no straight run.
+- **later** — An avenue meeting a street at 75°, the street's taper at its
+  154 m maximum: two sidewalk spikes (master has eight open seams there).
 - **later** — `junction-materials`: with `tee` nudged south, or `tee-e` or
   `tee-w` nudged north, the lines of `tee-west` and `tee-east` cross `tee`'s.
 - **later** — Neighbourhood example, its spread sample of nodes moved 5 m
