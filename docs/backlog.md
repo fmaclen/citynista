@@ -16,6 +16,10 @@ Status key: **now** (in progress) · **next** (agreed, queued) · **later**
 
 ## Overlays (general)
 
+- **later** — Hover and previews (Select's hover, Split's ring, the Crosswalk
+  tool's band) stay where they were when the camera zooms or pans under a
+  still pointer, or another city opens from the menu, until the pointer
+  moves over the map again; a click still acts on what is under it.
 - **later** — A path end joined to a crosswalk on a street too short to draw
   one meets bare asphalt but carries no loose-end marker (`loose` in
   `core/anchors.ts` reads the graph, not what was drawn).
@@ -128,9 +132,6 @@ exclusion.
   the crosswalk's band slides the crosswalk and leaves the street.
 - **later** — A footpath node already on one crosswalk's end takes the click
   meant for a nearer end of another crosswalk 2 m away.
-- **later** — Near a junction the Crosswalk tool's preview shows where the
-  pointer is, and the stripes land at the nearest room. The preview is a
-  ring, and it does not outline a band it hovers.
 - **later** — A street's curve or offset handle lying inside a crosswalk's
   band takes the press while the hover shows the band.
 - **later** — A crosswalk dragged onto or within a metre of another leaves the
@@ -293,6 +294,17 @@ exclusion.
   dragging it a centimetre can turn them and change 4.5 m² of paint
   (`two-sides-street_street_-35_0-2-0` and `-1` in
   `_archive/2026-12-02-corners-72/graphs/sol-round5/`).
+- **later** — A two-way road forking into two one-way legs that run on side
+  by side, as a roundabout's entry and exit do (the owner's compact
+  roundabout of 17 November, `_archive/2026-12-03-close-nodes/roundabout.json`):
+  the legs' asphalt overlaps just past the fork
+  (`double cover: e-entry and e-exit`), and the grass island between the legs
+  ends in a long thin spike where they reach the ring.
+- **later** — A straight-through node a few metres from a junction shortens
+  that junction's reach on its road: a street T split 6 m out along one arm
+  ends that arm 2.8 m from the T's node instead of 8.5 m. It draws clean, but
+  the corner changes shape. (On master the merge hides this when the split is
+  closer; see #59.)
 
 ## Tooling
 
