@@ -577,6 +577,71 @@ test('a corner between sidewalks of one width keeps that width round a wide angl
 		}
 });
 
+test("an avenue's taper dragged long keeps its sidewalk and grass widths along the curb to the corner", () => {
+	// A Street ending on an Avenue from the north, the Avenue's ends set back
+	// 30 m: from each end to where the curb turns, the corner runs on at the
+	// Avenue's own widths (grass 8–9 m north of its line, sidewalk 9–12 m).
+	const graph = graphOf(
+		{ c: [0, 0, { setbacks: { west: 30, east: 30 } }], w: [-120, 0], e: [120, 0], n: [0, -120] },
+		[
+			{ id: 'west', from: 'w', to: 'c', lanes: avenue() },
+			{ id: 'east', from: 'c', to: 'e', lanes: avenue() },
+			{ id: 'north', from: 'n', to: 'c', lanes: street() }
+		]
+	);
+	const node = buildModel(graph).scene.node('c')!;
+	const [walk, verge] = [union(surfaces(node, 'walk')), union(surfaces(node, 'verge'))];
+	// How far north of the Avenue's line a surface reaches, across it at x.
+	const across = (shape: ReturnType<typeof union>, x: number) => {
+		const strip = toPath([
+			{ x: x - 0.001, y: -20 },
+			{ x: x + 0.001, y: -20 },
+			{ x: x + 0.001, y: 0 },
+			{ x: x - 0.001, y: 0 }
+		]);
+		const ys = intersect(shape, [strip])
+			.flatMap(fromPath)
+			.map((p) => -p.y);
+		return [Math.min(...ys), Math.max(...ys)].map((y) => Math.round(y * 100) / 100);
+	};
+	for (const x of [-28, -20, -12, 12, 20, 28]) {
+		expect(across(verge, x), `grass at x ${x}`).toEqual([8, 9]);
+		expect(across(walk, x), `sidewalk at x ${x}`).toEqual([9, 12]);
+	}
+});
+
+test('an avenue forking off a street at 18° widens its sidewalk smoothly from the street’s', () => {
+	// The curb from the street's west end turns 18° into the avenue in under
+	// a metre, from the street's 2 m of sidewalk to the avenue's 3 m and 2 m
+	// of grass. Two metres in from the street's end (x −16) the corner is
+	// still close to the street's 2 m, not stepped out to the avenue's 5 m.
+	const graph = graphOf({ c: [0, 0], w: [-160, 0], e: [160, 0], f: [152.17, -49.44] }, [
+		{ id: 'west', from: 'w', to: 'c', lanes: street() },
+		{ id: 'east', from: 'c', to: 'e', lanes: street() },
+		{
+			id: 'branch',
+			from: 'c',
+			to: 'f',
+			lanes: avenue().map((l) => (l.material === 'grass' ? { ...l, width: 2 } : l))
+		}
+	]);
+	const { scene } = buildModel(graph);
+	expect(check(scene)).toEqual([]);
+	const node = scene.node('c')!;
+	const ground = union([...surfaces(node, 'walk'), ...surfaces(node, 'verge')]);
+	const strip = toPath([
+		{ x: -14.001, y: -20 },
+		{ x: -13.999, y: -20 },
+		{ x: -13.999, y: 0 },
+		{ x: -14.001, y: 0 }
+	]);
+	const ys = intersect(ground, [strip])
+		.flatMap(fromPath)
+		.map((p) => p.y);
+	expect(ys.length).toBeGreaterThan(0);
+	expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(2.5);
+});
+
 test('a node paves only where lanes carry on: a sidewalk ending there leaves ground', () => {
 	// A street (sidewalk, two lanes, sidewalk) bending into two bare lanes.
 	const bare = (): Lane[] => [drive('backward'), drive('forward')];
