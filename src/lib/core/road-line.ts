@@ -223,6 +223,22 @@ export function crossingPlace(
 	return Math.max(room, Math.min(span.length - room, along));
 }
 
+// The stored distance from the node for a crossing `place` metres along its
+// road (the inverse of crossingPlace).
+export function crossingAt(end: 'start' | 'end', place: number, span: Span) {
+	const along = span.d0 + place;
+	return end === 'start' ? along : span.total - along;
+}
+
+// The place `t` along `road` that lies `along` metres along it as `drawn`
+// built it (the inverse of crosswalkPlace's `along`).
+export function tAlong(graph: Graph, drawn: Drawn | null, road: Segment, along: number) {
+	const ends = segmentEnds(graph, road);
+	if (!ends) return 0;
+	const curve = curveOf(road, ends.a, ends.b);
+	return tAt(curve, (drawn?.spans.get(road.id)?.d0 ?? 0) + along);
+}
+
 // Where a crosswalk `depth` deep asked for `t` along `road` is drawn: the
 // nearest place the road as `drawn` built it has room for that depth
 // (crossingRoom in road-model/approach.ts), in metres along the built road

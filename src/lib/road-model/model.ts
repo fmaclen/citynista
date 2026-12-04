@@ -57,12 +57,14 @@ export interface Road {
 	// runs straight between them.
 	lean?: number;
 	// Crosswalks across the road: where along it (metres from its start) and
-	// between which two sidewalks (lane ids); a crosswalk point's
-	// (core/crosswalks.ts) runs `whole` from the first lane's outer edge to
-	// the last's, `depth` deep (CROSSING_DEPTH when absent), its traffic
-	// stopped by `control`, and names its node (`node`).
+	// between which two sidewalks (lane ids), `depth` deep (CROSSING_DEPTH
+	// when absent), and the node that stores it (`node`): a junction's, for
+	// its crossing by the road's `end`, or a crosswalk point's
+	// (core/crosswalks.ts), which runs `whole` from the first lane's outer
+	// edge to the last's, its traffic stopped by `control`.
 	crossings?: {
 		node?: string;
+		end?: End;
 		at: number;
 		lanes: [string, string];
 		whole?: true;

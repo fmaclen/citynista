@@ -128,18 +128,46 @@ exclusion.
 - **later** — On a road whose lane directions interleave, a crosswalk's stop
   bar spans the lanes between the outermost approaching ones; a lane stored
   as running both ways gets none.
-- **later** — With a street's body and its crosswalk both selected, dragging
-  the crosswalk's band slides the crosswalk and leaves the street.
 - **later** — A footpath node already on one crosswalk's end takes the click
   meant for a nearer end of another crosswalk 2 m away.
 - **later** — A street's curve or offset handle lying inside a crosswalk's
   band takes the press while the hover shows the band.
-- **later** — A crosswalk dragged onto or within a metre of another leaves the
-  second with little or no area of its own to click.
-- **later** — Zoomed far out, the ring of a path end joined to a crosswalk
-  covers its band and takes every click on it; and where a street's own
-  node is the nearest ring, a press on the joined end's ring over the
-  stripes takes the crosswalk.
+- **later** — A marquee never picks a crosswalk: one goes with its street
+  when the street is deleted or copied, but a crosswalk alone is selected
+  only by clicking it.
+- **later** — The zebra a junction draws where its corner sidewalk crosses
+  the mouth of a road with no sidewalks of its own, or one attached at an
+  edge (12 in the neighbourhood example), looks like a crosswalk but is not
+  one: a click there selects the road or the node.
+- **later** — A junction crossing whose node loses its other roads stays
+  drawn at the dead end it leaves, and once switched off there (Delete) the
+  connector, which a dead end does not open, cannot bring it back.
+- **later** — Joining two roads at a node where each had a crossing added by
+  hand leaves two crossings on the joined road stored alike (same road, end
+  and sidewalks), so a click on the second selects the first and Delete
+  switches off both.
+- **later** — Two crosswalks keep their gap (`gapBetween`) only as they are
+  placed, slid or sized: one widened afterwards by a wider footpath joined
+  to it can come nearer its neighbour, a stop line then falling on the
+  other's stripes, and the two jump apart by the difference on the first
+  pixel of a drag of either.
+- **later** — The Crosswalk tool adds a second crosswalk point where one
+  already lies on a street too short to draw either: it refuses only
+  crosswalks drawn.
+- **later** — A crosswalk point that took the place of a junction's crossing
+  is a third kind of `Road.crossings` entry (`whole` with `end`): it can lie
+  up to two crosswalks' gap past where that crossing stood, beyond the
+  sign's room the `signed` rule in `crossingReach` reads, so only `end`
+  makes the junction's paint stop behind it whatever its approach's
+  control. Folding it away wants the build to hold the gap itself.
+- **later** — A junction's crossing slid far along its road, then the road
+  split between the two, stays the junction's: it is drawn on the
+  junction's half at the nearest place with room, and back where it was
+  once the halves are joined again.
+- **idea** — Retire the junction crossings added by hand in the connector
+  (dragging between two sidewalk dots) in favour of the Crosswalk tool, so
+  a crosswalk is added one way: about 80 lines out and a schema bump, as a
+  stored one would vanish.
 - **later** — Two crosswalks stored at the same place on one road (one
   dragged to where it can last be drawn, at a road end where a wider one was
   asked for) share one drawn answer (`crosswalkKey` is road and place, not

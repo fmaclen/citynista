@@ -3,6 +3,7 @@ import type { Segment } from './segment.svelte';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
 import { closestOnRoad, nodePoint, roadAt, roadLine, type Drawn } from './road-line';
 import { rehome } from './anchors';
+import { mapJunction } from './junction-data';
 import { getTotalWidth } from './lane-template';
 import { carries } from './lane-types';
 
@@ -285,8 +286,10 @@ export function intersectLineSegments(
 
 // Split a segment at parameter t through an existing node. Curved segments
 // keep their exact shape: de Casteljau subdivision of a quadratic yields two
-// quadratics whose control points are the lerped legs. Returns the two
-// halves: start to the node, and the node to the end.
+// quadratics whose control points are the lerped legs. The junction edits
+// at either end (its crossings, connections, setbacks, control) go with the
+// half that keeps that end. Returns the two halves: start to the node, and
+// the node to the end.
 export function splitSegment(
 	graph: Graph,
 	drawn: Drawn | null,
@@ -335,6 +338,15 @@ export function splitSegment(
 	if (rightControl) {
 		right.setControlPoint(rightControl.x, rightControl.y);
 	}
+	for (const [node, half] of [
+		[startNode, left],
+		[endNode, right]
+	] as const)
+		if (node.junction)
+			node.junction = mapJunction(node.junction, (road, end) => ({
+				road: road === segment.id ? half.id : road,
+				end
+			}));
 	rehome(graph, drawn, [segment.id], [left, right]);
 	graph.deleteSegment(segment.id);
 	return { left, right };

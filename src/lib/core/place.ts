@@ -8,9 +8,8 @@
 import {
 	APPROACH_PAINT,
 	CROSSING_DEPTH,
-	CROSSING_FROM_END,
-	crossingReach,
-	crossingRoom
+	crossingRoom,
+	crossingsAtEnd
 } from '../road-model/approach';
 import { kindOf } from '../road-model/connect';
 import { defaultCrossings, defaults, SHORT_LINK } from '../road-model/defaults';
@@ -42,14 +41,7 @@ import { roadwayOf, segmentEnds } from './attach';
 
 import type { Graph } from './graph.svelte';
 import { carries } from './lane-types';
-import {
-	crossingPlace,
-	crosswalkAt,
-	crosswalkKey,
-	joinedAt,
-	offsetAt,
-	widestAt
-} from './road-line';
+import { crossingPlace, crosswalkAt, crosswalkKey, joinedAt, offsetAt } from './road-line';
 import type { Drawn, ShownCrosswalk, Span } from './road-line';
 import {
 	type Curve,
@@ -61,6 +53,7 @@ import {
 	pointAt,
 	STEPS
 } from './segment-curve';
+import { crosswalkDepth, gapBetween, leastDepth, metWidths, sameCrossing } from './crosswalks';
 import type { Segment } from './segment.svelte';
 import { type Arm, linkSetbacks, setbacks, taperFor } from './setbacks';
 import type { Control, JunctionCrossing, JunctionData, Lane as EditorLane } from './types';
@@ -382,20 +375,12 @@ export function crosswalkShown(geo: RoadGeo, span: Span, at: number, depth: numb
 	return { point, normal: f.n, left, right, depth, along: at };
 }
 
-// A crossing as the editor sees it: stored or default (`auto`), on or off,
-// and where along its road it landed (`place`, metres from the road's start)
+// A crossing as the editor sees it: on or off, and where along its road it
+// landed (`place`, metres from the road's start)
 // when it is drawn.
-interface NodeCrossing extends JunctionCrossing {
+export interface NodeCrossing extends JunctionCrossing {
 	on: boolean;
-	auto: boolean;
 	place?: number;
-}
-
-// The stored distance from the node for a crossing `place` metres along its
-// road (the inverse of crossingPlace).
-export function crossingAt(end: 'start' | 'end', place: number, span: Span) {
-	const along = span.d0 + place;
-	return end === 'start' ? along : span.total - along;
 }
 
 type Shape = { key: string; road: Road; path: PathSample; version: number };
@@ -548,7 +533,7 @@ export class PlaceBuilder {
 		const cached = this.crossingCache.get(nodeId);
 		if (cached?.key === key) return cached;
 		const list: NodeCrossing[] = defaultCrossings(junction, endsOf(junction, geos), shortLink).map(
-			(d) => ({ road: d.end.ref.road, end: d.end.ref.end, lanes: d.lanes, on: d.on, auto: true })
+			(d) => ({ road: d.end.ref.road, end: d.end.ref.end, lanes: d.lanes, on: d.on })
 		);
 		return { key, list };
 	}
@@ -856,24 +841,32 @@ export class PlaceBuilder {
 				: undefined;
 			if (kept) crossingCache.set(nodeId, kept);
 			const list = kept?.list ?? [];
-			const same = (x: JunctionCrossing, y: JunctionCrossing) =>
-				x.road === y.road && x.end === y.end && x.lanes.every((l) => y.lanes.includes(l));
 			const all: NodeCrossing[] = [
 				...list.map((d) => {
-					const s = stored.find((x) => same(x, d));
-					return { ...d, ...s, on: s?.on ?? d.on, auto: true };
+					const s = stored.find(sameCrossing(d));
+					return { ...d, ...s, on: s?.on ?? d.on };
 				}),
 				...stored
-					.filter((s) => !list.some((d) => same(s, d)))
-					.map((s) => ({ ...s, on: s.on ?? true, auto: false }))
+					.filter((s) => !list.some(sameCrossing(s)))
+					.map((s) => ({ ...s, on: s.on ?? true }))
 			];
 			for (const c of all) {
 				const road = byId.get(c.road);
 				const span = spans.get(c.road);
-				if (!road || !span || span.length < 2 * CROSSING_FROM_END) continue;
+				const segment = graph.segments.get(c.road);
+				if (!road || !span || !segment) continue;
 				if (!c.lanes.every((id) => road.lanes.some((l) => l.id === id))) continue;
-				c.place = crossingPlace(c, span);
-				if (c.on) road.crossings = [...(road.crossings ?? []), { at: c.place, lanes: c.lanes }];
+				const least = leastDepth(metWidths(graph, segment, { lanes: c.lanes }));
+				const depth = crosswalkDepth(least, c.depth, span.length);
+				const room = crossingRoom(depth);
+				if (span.length < 2 * room) continue;
+				c.place = crossingPlace(c, span, room);
+				const deep = depth === CROSSING_DEPTH ? {} : { depth };
+				if (c.on)
+					road.crossings = [
+						...(road.crossings ?? []),
+						{ node: nodeId, end: c.end, at: c.place, lanes: c.lanes, ...deep }
+					];
 			}
 			crossings.set(nodeId, all);
 		}
@@ -887,8 +880,8 @@ export class PlaceBuilder {
 	// the nearest place the built road has room for one, as crosswalkShown
 	// lays it; none on a road too short. That is the one answer for
 	// where it is (`shown`, read by crosswalkAt in road-line.ts). A crosswalk
-	// is as deep as the widest footpath joined to it, never shallower than
-	// CROSSING_DEPTH, and needs room for that depth along its road.
+	// is as deep as crosswalkDepth in core/crosswalks.ts says, and needs room
+	// for that depth along its road.
 	//
 	// The one stage that writes, and only node coordinates: each crosswalk
 	// node and each footpath end joined to it are stored where they show
@@ -906,9 +899,10 @@ export class PlaceBuilder {
 			const curve = c && cars.curves.get(c.road);
 			const span = c && cars.spans.get(c.road);
 			const shape = c && cars.geos.get(c.road);
-			const ends = c ? graph.anchors.on(node.id) : [];
-			const depth = Math.max(CROSSING_DEPTH, ...ends.map((end) => widestAt(graph, end)));
-			if (!c || !curve || !span || !shape) continue;
+			const segment = c && graph.segments.get(c.road);
+			if (!c || !curve || !span || !shape || !segment) continue;
+			const least = leastDepth(metWidths(graph, segment, { node: node.id }));
+			const depth = crosswalkDepth(least, c.depth, span.length);
 			const room = crossingRoom(depth);
 			const at = crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span, room);
 			const here = crosswalkShown(shape, span, at, depth);
@@ -927,7 +921,11 @@ export class PlaceBuilder {
 	}
 
 	// The car roads with their crosswalk points' bands, keyed, and the
-	// junctions they meet at as drawn.
+	// junctions they meet at as drawn. A junction's crossing nearer a
+	// crosswalk point than two crosswalks keep apart (gapBetween in
+	// core/crosswalks.ts) is not drawn: the point, there by hand and with any footpath joined to it, is
+	// the crossing there, and takes its place at that road end (`end`,
+	// crossingReach in road-model/approach.ts).
 	private crossed(cars: Cars, bands: Band[]) {
 		const inputs: unknown[] = [cars];
 		for (const b of bands) inputs.push(b.node, b.road, b.at, b.depth, b.control);
@@ -939,9 +937,13 @@ export class PlaceBuilder {
 			const road = byId.get(id)!;
 			const lanes: [string, string] = [road.lanes[0].id, road.lanes[road.lanes.length - 1].id];
 			const stop = control && control !== 'none' ? { control } : {};
+			// At exactly the gap, where a slide stops one, both stay.
+			const clear = (c: NonNullable<Road['crossings']>[number]) =>
+				c.whole || Math.abs(c.at - at) > gapBetween(depth, c.depth ?? CROSSING_DEPTH) - 1e-6;
+			const under = (road.crossings ?? []).find((c) => !clear(c))?.end;
 			road.crossings = [
-				...(road.crossings ?? []),
-				{ node, at, depth, lanes, whole: true, ...stop }
+				...(road.crossings ?? []).filter(clear),
+				{ node, at, depth, lanes, whole: true, ...(under && { end: under }), ...stop }
 			];
 		}
 		for (const road of roads) {
@@ -958,7 +960,7 @@ export class PlaceBuilder {
 		// Junctions too close together draw as one (road-model/merge.ts). A drawn
 		// junction's key holds its nodes' keys (the shapes of the roads they
 		// end, the roads merged away between them included) and all it reads
-		// of those roads' crossings: how far one reaches back from each end.
+		// of those roads' crossings (crossingsAtEnd in road-model/approach.ts).
 		const { junctions, junctionKeys } = cars;
 		const geos = new Map(roads.map((r) => [r.id, { ...cars.geos.get(r.id)!, road: r }]));
 		const touching = new Map<string, { key: string; touching: boolean }>();
@@ -978,7 +980,7 @@ export class PlaceBuilder {
 					...j.members.flatMap((id) =>
 						junctions.get(id)!.ends.map((e) => {
 							const { road, path } = geos.get(e.road)!;
-							return crossingReach(road, path.length, e.end);
+							return crossingsAtEnd(road, path.length, e.end);
 						})
 					)
 				].join('|')

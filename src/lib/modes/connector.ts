@@ -1,9 +1,10 @@
 import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
-import type { JunctionCrossing, LaneRef } from '../core/types';
+import type { LaneRef } from '../core/types';
 import type { LaneConnection } from '../core/lane-connections';
-import { crossingAt } from '../core/place';
-import { CROSSING_DEPTH, CROSSING_FROM_END } from '../road-model/approach';
+import { crossingAt } from '../core/road-line';
+import { drawnCrosswalks, sameCrossing, storeCrossing, switchCrossing } from '../core/crosswalks';
+import type { Node } from '../core/node.svelte';
 import { endsOf, type EndInfo } from '../road-model/ends';
 import { kindOf } from '../road-model/connect';
 import {
@@ -13,7 +14,7 @@ import {
 	type LaneRef as ModelLaneRef,
 	type Pt as Point
 } from '../road-model/model';
-import { crossSection, frameAt, offsetPoint, project } from '../road-model/geometry';
+import { crossSection, frameAt, offsetPoint } from '../road-model/geometry';
 import { CROSSING_HANDLE, hitsHandle } from '../rendering/handle-shapes';
 import { HANDLE_HIT_SLACK_PX, LANE_DOT_PX } from '../rendering/editor-palette';
 import { pickAt } from './picking';
@@ -26,8 +27,8 @@ import { nodePoint } from '../core/road-line';
 // to a dot of the same kind on another road to add that connection, or to
 // remove it if it is there; the drawing follows the connections. Every
 // crossing at the node shows as a line straight across its road with a
-// handle: drag the handle to slide it along the road, click it to switch
-// the crossing off (a hollow handle) or on again. Dragging between
+// handle: click it to switch the crossing off (a hollow handle) or on
+// again. A crossing moves in Select, as every crosswalk does. Dragging between
 // the two sidewalk dots of one road adds a crossing there. A badge on each
 // approach steps its control through none, stop, yield and signal, as one
 // on a crosswalk point steps the crosswalk's.
@@ -36,8 +37,6 @@ import { nodePoint } from '../core/road-line';
 // road or node is ignored (so you can't accidentally grab the road next door);
 // leave with Escape or a click on empty ground.
 
-// How far a press on a crossing handle may wander and still be a click.
-const CLICK_SLOP_PX = 3;
 // A new crosswalk lands this far beyond the end of its road's taper.
 const NEW_CROSSING_BEYOND = 3;
 // Lane dots of two road ends that nearly meet sit at least this far apart.
@@ -255,15 +254,20 @@ function editConnections(editor: Editor, toggles: Toggle[]) {
 }
 
 // The connector node's crossings, on and off, each straight across its
-// road with a handle in the middle to slide it along the road.
+// road with a handle in the middle to switch it.
 function connectorCrossings(editor: Editor) {
 	const id = editor.connectorNodeId;
-	const list = id ? editor.roadRenderer.derived?.crossings.get(id) : undefined;
+	const derived = editor.roadRenderer.derived;
+	const list = id ? derived?.crossings.get(id) : undefined;
 	const geos = editor.roadRenderer.scene?.geos;
 	if (!list || !geos) return [];
+	// One on that a crosswalk point took the place of (crossed in
+	// core/place.ts) is not drawn, so shows no handle.
+	const drawn = drawnCrosswalks(derived).filter((cw) => cw.node === id && cw.crossing);
 	return list.flatMap((c, index) => {
 		const geo = geos.get(c.road);
 		if (!geo || c.place === undefined) return [];
+		if (c.on && !drawn.some((cw) => sameCrossing(cw.crossing!)(c))) return [];
 		const f = frameAt(geo.path, c.place);
 		const spans = crossSection(geo.road, c.place);
 		const sides = c.lanes.map((lane) => spans.find((sp) => sp.lane.id === lane));
@@ -287,22 +291,15 @@ function crossingHandleAt(editor: Editor, worldX: number, worldZ: number) {
 	return shown < 0 ? null : { ...list[shown], shown };
 }
 
-const sameCrossing = (c: JunctionCrossing) => (x: JunctionCrossing) =>
-	x.road === c.road && x.end === c.end && x.lanes.every((l) => c.lanes.includes(l));
-
 // Writes a crossing's stored edit on the connector's node: a default one
-// moved or switched, or one added by hand.
-function storeCrossing(editor: Editor, c: JunctionCrossing, patch: Partial<JunctionCrossing>) {
+// switched, or one added by hand.
+function editCrossing(editor: Editor, edit: (node: Node) => void) {
 	const node = connectorNode(editor);
 	if (!node) return;
-	const stored = node.junction?.crossings ?? [];
-	const same = sameCrossing(c);
-	const next = stored.some(same)
-		? stored.map((x) => (same(x) ? { ...x, ...patch } : x))
-		: [...stored, { road: c.road, end: c.end, lanes: c.lanes, ...patch }];
-	node.junction = { ...node.junction, crossings: next };
+	edit(node);
 	editor.rebuildRoads();
 	refreshConnectors(editor);
+	editor.graph.save();
 }
 
 // A crossing between two sidewalks of one road end: switched off if it is
@@ -310,61 +307,19 @@ function storeCrossing(editor: Editor, c: JunctionCrossing, patch: Partial<Junct
 // past the node.
 function toggleCrossing(editor: Editor, a: ConnectorEndpoint, b: ConnectorEndpoint) {
 	const lanes: [string, string] = [a.lane.lane, b.lane.lane];
-	const existing = connectorCrossings(editor).find(
-		(c) =>
-			c.crossing.road === a.lane.road &&
-			c.crossing.end === a.lane.end &&
-			c.crossing.lanes.every((l) => lanes.includes(l))
-	);
+	const same = sameCrossing({ road: a.lane.road, end: a.lane.end, lanes });
+	const existing = connectorCrossings(editor).find((c) => same(c.crossing));
 	if (existing) {
-		switchCrossing(editor, existing.index);
+		editCrossing(editor, (node) => switchCrossing(node, existing.crossing));
 		return;
 	}
 	const span = editor.roadRenderer.derived?.spans.get(a.lane.road);
 	if (!span) return;
 	const place = a.lane.end === 'start' ? NEW_CROSSING_BEYOND : span.length - NEW_CROSSING_BEYOND;
-	storeCrossing(
-		editor,
-		{ road: a.lane.road, end: a.lane.end, lanes },
-		{ at: crossingAt(a.lane.end, place, span), on: true }
+	const at = crossingAt(a.lane.end, place, span);
+	editCrossing(editor, (node) =>
+		storeCrossing(node, { road: a.lane.road, end: a.lane.end, lanes }, { at, on: true })
 	);
-	editor.graph.save();
-}
-
-// Slides a crossing along its road to where the pointer is: never past
-// either end of the road, nor onto another crossing on it.
-function moveCrossing(editor: Editor, index: number, worldX: number, worldZ: number) {
-	const c = connectorCrossings(editor).find((x) => x.index === index)?.crossing;
-	const geo = c && editor.roadRenderer.scene?.geos.get(c.road);
-	const span = c && editor.roadRenderer.derived?.spans.get(c.road);
-	if (!c || !geo || !span || c.place === undefined) return;
-	const lo = CROSSING_FROM_END;
-	const hi = span.length - CROSSING_FROM_END;
-	let place = Math.max(lo, Math.min(hi, project(geo.path, { x: worldX, y: worldZ }).s));
-	// Other crossings on the road block the way from where it is now.
-	const gap = CROSSING_DEPTH + 1;
-	for (const other of geo.road.crossings ?? []) {
-		if (Math.abs(other.at - c.place) < 1e-6) continue;
-		if (other.at > c.place) place = Math.min(place, other.at - gap);
-		else place = Math.max(place, other.at + gap);
-	}
-	storeCrossing(editor, c, { at: crossingAt(c.end, place, span) });
-}
-
-// Switches a crossing off, or back on; one added by hand goes when
-// switched off.
-function switchCrossing(editor: Editor, index: number) {
-	const node = connectorNode(editor);
-	const c = connectorCrossings(editor).find((x) => x.index === index)?.crossing;
-	if (!node || !c) return;
-	if (!c.auto && c.on) {
-		const same = sameCrossing(c);
-		const crossings = (node.junction?.crossings ?? []).filter((x) => !same(x));
-		node.junction = { ...node.junction, crossings };
-		editor.rebuildRoads();
-		refreshConnectors(editor);
-	} else storeCrossing(editor, c, { on: !c.on });
-	editor.graph.save();
 }
 
 // Steps an approach's control on: none, stop, yield, signal, and round.
@@ -390,10 +345,6 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 	const canvas = editor.sceneManager.getCanvas();
 
 	let dragStart: ConnectorEndpoint | null = null;
-	// A crossing handle pressed (by its index on the node): it slides along
-	// its road once the pointer moves past CLICK_SLOP_PX, else the release
-	// switches it.
-	let crossingDrag: { index: number; x: number; y: number; moved: boolean } | null = null;
 	// A mousedown on empty ground becomes an exit on mouseup, unless it turned
 	// into a drag.
 	let pendingExit = false;
@@ -413,10 +364,8 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 
 		const crossing = crossingHandleAt(editor, world.x, world.z);
 		if (crossing) {
-			crossingDrag = { index: crossing.index, x: event.clientX, y: event.clientY, moved: false };
-			editor.lightHandle({ kind: 'crossing', index: crossing.shown }, 'active');
+			editCrossing(editor, (node) => switchCrossing(node, crossing.crossing));
 			pendingExit = false;
-			setCursor('grabbing');
 			return;
 		}
 
@@ -430,19 +379,12 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 		}
 
 		// No dot: leave only from empty ground; clicking a road or node is ignored.
-		const { node, segment } = pickAt(editor, world.x, world.z);
-		pendingExit = !node && !segment;
+		const { node, crosswalk, segment } = pickAt(editor, world.x, world.z);
+		pendingExit = !node && !crosswalk && !segment;
 	};
 
 	const onMouseMove = (event: MouseEvent) => {
 		const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-
-		if (crossingDrag !== null) {
-			const travel = Math.hypot(event.clientX - crossingDrag.x, event.clientY - crossingDrag.y);
-			if (travel > CLICK_SLOP_PX) crossingDrag.moved = true;
-			if (crossingDrag.moved) moveCrossing(editor, crossingDrag.index, world.x, world.z);
-			return;
-		}
 
 		if (dragStart) {
 			// Feedback: green over a lane it can connect to, red over anything
@@ -471,16 +413,6 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 
 	const onMouseUp = (event: MouseEvent) => {
 		editor.connectionRenderer.hideRubberBand();
-
-		if (crossingDrag !== null) {
-			const { index, moved } = crossingDrag;
-			crossingDrag = null;
-			editor.lightHandle(null);
-			setCursor('default');
-			if (moved) editor.graph.save();
-			else switchCrossing(editor, index);
-			return;
-		}
 
 		if (dragStart) {
 			const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
@@ -515,7 +447,6 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 
 	const cleanup = () => {
 		dragStart = null;
-		crossingDrag = null;
 		setCursor('default');
 		editor.connectionRenderer.clear();
 	};

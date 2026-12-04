@@ -14,15 +14,26 @@ import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
 import { intersectLineSegments, splitSegment } from './crossings';
 import { carries } from './lane-types';
+import type { Node } from './node.svelte';
+import type { Derived, NodeCrossing } from './place';
+import type { JunctionCrossing } from './types';
 import {
 	closestOnRoad,
+	crossingAt,
 	crosswalkAt,
 	crosswalkPlace,
 	type Drawn,
+	type Pt,
 	roadAt,
-	roadLine
+	roadLine,
+	sidewalkOn,
+	tAlong,
+	widestAt
 } from './road-line';
-import { CROSSING_DEPTH } from '../road-model/approach';
+import { CROSSING_DEPTH, END_ROOM, SIGN_ROOM } from '../road-model/approach';
+import { crosswalkCorners } from '../road-model/road';
+import type { NodeDescription } from '../road-model/description';
+import type { Drawing } from '../road-model/drawing';
 
 export function addCrosswalk(graph: Graph, road: Segment, t: number) {
 	const at = roadAt(graph, road, t);
@@ -36,10 +47,9 @@ export function addCrosswalk(graph: Graph, road: Segment, t: number) {
 // its built road has room for its depth (crosswalkPlace in road-line.ts), so
 // near a junction every place asked for at one depth is drawn at the same spot,
 // a deeper crosswalk further from the road's end. Two crosswalks are too close
-// when their bands would overlap: their drawn centres, along the road, less
-// than half the one depth plus half the other apart, the extent
-// road-model/road.ts gives a band. Each one there is read where it is drawn
-// (crosswalkAt in road-line.ts), so both sides are drawn places.
+// when their drawn centres, along the road, are nearer than gapBetween. Each
+// one there is read where it is drawn (crosswalkAt in road-line.ts), so both
+// sides are drawn places.
 export function crosswalkNear(
 	graph: Graph,
 	drawn: Drawn | null,
@@ -51,7 +61,7 @@ export function crosswalkNear(
 	if (at === undefined) return undefined;
 	return [...graph.nodes.values()].find((n) => {
 		const o = n.crosswalk?.road === road.id && crosswalkAt(graph, drawn, n);
-		return o && Math.abs(o.along - at) < (o.depth + depth) / 2;
+		return o && Math.abs(o.along - at) < gapBetween(o.depth, depth);
 	});
 }
 
@@ -69,10 +79,11 @@ export function crossStreets(graph: Graph, drawn: Drawn | null, pathId: string) 
 	const path = graph.segments.get(pathId);
 	if (!path || carries(path.lanes)) return [pathId];
 	const line = roadLine(graph, path);
-	// The crosswalks it makes are as deep as it is wide (core/place.ts).
-	const depth = Math.max(CROSSING_DEPTH, path.totalWidth);
 	const hits: { tPath: number; crosswalk: string; before: 'left' | 'right'; within: boolean[] }[] =
 		[];
+	// The crosswalks it makes are drawn at least as deep as it is wide.
+	const depthOver = (road: Segment) =>
+		crosswalkDepth(leastDepth([...metWidths(graph, road), path.totalWidth]));
 	for (const road of graph.segments.values()) {
 		if (!carries(road.lanes)) continue;
 		const other = roadLine(graph, road);
@@ -87,7 +98,8 @@ export function crossStreets(graph: Graph, drawn: Drawn | null, pathId: string) 
 				const tRoad = other[j - 1].t + (other[j].t - other[j - 1].t) * hit.v;
 				const tPath = line[i - 1].t + (line[i].t - line[i - 1].t) * hit.u;
 				const crosswalk =
-					crosswalkNear(graph, drawn, road, tRoad, depth) ?? addCrosswalk(graph, road, tRoad);
+					crosswalkNear(graph, drawn, road, tRoad, depthOver(road)) ??
+					addCrosswalk(graph, road, tRoad);
 				const at = crosswalkAt(graph, drawn, crosswalk)!;
 				const ahead = roadAt(graph, path, tPath)!.tangent;
 				// The piece before the crossing lies back along the path.
@@ -132,4 +144,247 @@ export function crossStreets(graph: Graph, drawn: Drawn | null, pathId: string) 
 			if (graph.nodes.get(id)?.connectedSegments.length === 0) graph.deleteNode(id);
 	}
 	return pieces.filter((piece) => !drop.includes(piece)).map((piece) => piece.id);
+}
+
+// Which of a junction's crossings: across its road `road`, by that road's
+// `end`, between sidewalks `lanes`.
+type CrossingId = Pick<JunctionCrossing, 'road' | 'end' | 'lanes'>;
+
+// What picking and outlining read of a crosswalk: `key`, telling it from
+// every other, the node whose connector it opens (`node`), and `corners`
+// round its stripes.
+export interface PickedCrosswalk {
+	key: string;
+	node: string;
+	corners: Pt[];
+}
+
+// A crosswalk as drawn, either kind alike, which is all selecting,
+// outlining, sliding, sizing and deleting one read: a crosswalk point
+// (`node`, its node) or a junction's crossing (`node`, the junction's;
+// `crossing`, which). It lies across car road `road`, its middle `along`
+// metres along the road as built, `depth` deep, and `corners` go round its
+// stripes from curb to curb, square to the road at its middle.
+export interface DrawnCrosswalk extends PickedCrosswalk {
+	crossing?: CrossingId;
+	road: string;
+	along: number;
+	depth: number;
+}
+
+const drawnBy = new WeakMap<Derived, DrawnCrosswalk[]>();
+// Each road's, by its sampled path (kept while its shape is) and kept while
+// its key (core/place.ts) holds, so a drag frame works out only the roads
+// it changed.
+const drawnOn = new WeakMap<object, { key?: string; list: DrawnCrosswalk[] }>();
+
+// Every crosswalk the build `derived` drew.
+export function drawnCrosswalks(derived: Derived | null) {
+	if (!derived) return [];
+	const known = drawnBy.get(derived);
+	if (known) return known;
+	const list = derived.place.roads.flatMap((road) => {
+		const geo = derived.geos.get(road.id);
+		if (!geo || !road.crossings?.length) return [];
+		const kept = drawnOn.get(geo.path);
+		if (kept && kept.key === road.key) return kept.list;
+		const list = road.crossings.flatMap((c): DrawnCrosswalk[] => {
+			const depth = c.depth ?? CROSSING_DEPTH;
+			const crossing =
+				c.whole || !c.end ? undefined : { road: road.id, end: c.end, lanes: c.lanes };
+			const corners = crosswalkCorners(geo.road, geo.path, c.at, depth, crossing?.lanes);
+			if (!c.node || !corners) return [];
+			const key = crossing ? `${c.node}|${road.id}|${c.end}|${c.lanes.join()}` : c.node;
+			return [{ key, node: c.node, crossing, road: road.id, along: c.at, depth, corners }];
+		});
+		drawnOn.set(geo.path, { key: road.key, list });
+		return list;
+	});
+	drawnBy.set(derived, list);
+	return list;
+}
+
+// How narrow a crosswalk may be: as wide as the widest sidewalk or footpath
+// it meets (`widths`, metWidths), or CROSSING_DEPTH where it meets none.
+export const leastDepth = (widths: number[]) => Math.max(0, ...widths) || CROSSING_DEPTH;
+
+// How deep a crosswalk at least `least` deep is drawn: as deep as set
+// (`depth`), or unset CROSSING_DEPTH, but never under `least`, and on a
+// road `length` long no deeper than the road has room for (END_ROOM in
+// road-model/approach.ts at either end).
+export function crosswalkDepth(least: number, depth?: number, length = Infinity) {
+	const asked = Math.max(least, depth ?? CROSSING_DEPTH);
+	return Math.max(least, Math.min(asked, length - 2 * END_ROOM));
+}
+
+// The widths of the sidewalks and footpaths a crosswalk across `road`
+// meets: a junction's crossing, the two sidewalks it runs between
+// (`lanes`); a crosswalk point, the road's outermost sidewalks (sidewalkOn
+// in road-line.ts) and the footpaths joined to its ends (`node`, its node).
+export function metWidths(
+	graph: Graph,
+	road: Segment,
+	{ node, lanes }: { node?: string; lanes?: string[] } = {}
+) {
+	if (lanes)
+		return road.lanes
+			.filter((l) => l.role === 'pedestrian' && l.id && lanes.includes(l.id))
+			.map((l) => l.width);
+	return [
+		...(['left', 'right'] as const).map((side) => sidewalkOn(road.lanes, side)?.lane.width ?? 0),
+		...(node ? graph.anchors.on(node) : []).map((end) => widestAt(graph, end))
+	];
+}
+
+// How far apart the middles of two crosswalks `a` and `b` deep stay at
+// least: half of each and a sign's room between them (SIGN_ROOM), so the
+// stop line or give-way teeth one keeps behind it never lie on the other.
+// With `b` 0, how near another's band comes to the middle of one `a` deep.
+export const gapBetween = (a: number, b: number) => (a + b) / 2 + SIGN_ROOM;
+
+// How far along its road crosswalk `cw`'s edges may reach: a sign's room
+// short of either end of the road, but for the end of a junction's own
+// crossing, which comes as near its junction as any crossing does
+// (END_ROOM), the sign there standing behind it; and the gap short of every
+// other crosswalk drawn on the road (gapBetween).
+function reach(derived: Derived, cw: DrawnCrosswalk) {
+	const room = (end: 'start' | 'end') => (cw.crossing?.end === end ? END_ROOM : SIGN_ROOM);
+	const length = derived.spans.get(cw.road)?.length ?? 0;
+	let [lo, hi] = [room('start'), length - room('end')];
+	for (const o of drawnCrosswalks(derived)) {
+		if (o.road !== cw.road || o.key === cw.key) continue;
+		if (o.along > cw.along) hi = Math.min(hi, o.along - gapBetween(o.depth, 0));
+		else lo = Math.max(lo, o.along + gapBetween(o.depth, 0));
+	}
+	// One drawn past a limit already (laid there, or on a road too short for
+	// its room) stays where it is rather than being pushed back by a drag.
+	return [Math.min(lo, cw.along - cw.depth / 2), Math.max(hi, cw.along + cw.depth / 2)];
+}
+
+// Where crosswalk `cw`, slid toward `s` metres along its road, stops.
+export function slideTo(derived: Derived, cw: DrawnCrosswalk, s: number) {
+	const [lo, hi] = reach(derived, cw);
+	return Math.max(lo + cw.depth / 2, Math.min(hi - cw.depth / 2, s));
+}
+
+// How deep a width handle makes a crosswalk at most: a crossing, not a
+// plaza. Square to its road at its middle, one much deeper would stray off
+// a bend.
+const MAX_DEPTH = 12;
+
+// Crosswalk `cw` with its edge on `side` (1 ahead along its road, -1
+// behind) drawn toward `s` metres along it, the other edge staying put: its
+// middle and depth, never narrower than `least`, nor deeper than MAX_DEPTH
+// (or than it already is), nor past its reach.
+export function sizeTo(
+	derived: Derived,
+	cw: DrawnCrosswalk,
+	side: 1 | -1,
+	s: number,
+	least: number
+) {
+	const [lo, hi] = reach(derived, cw);
+	const far = cw.along - (side * cw.depth) / 2;
+	const edge = Math.max(lo, Math.min(hi, s));
+	const depth = Math.min(
+		Math.max(least, MAX_DEPTH, cw.depth),
+		Math.max(least, side * (edge - far))
+	);
+	return { along: far + (side * depth) / 2, depth };
+}
+
+// Stores crosswalk `cw` as lying `along` metres along its road as built,
+// `depth` deep when given: a crosswalk point's place on its road, a
+// junction's crossing's distance from the junction.
+export function placeCrosswalk(
+	graph: Graph,
+	derived: Derived,
+	cw: DrawnCrosswalk,
+	along: number,
+	depth?: number
+) {
+	const node = graph.nodes.get(cw.node);
+	const road = graph.segments.get(cw.road);
+	const span = derived.spans.get(cw.road);
+	if (!node || !road || !span) return;
+	// Left where it is drawn, it stores nothing: a drag against a limit is no edit.
+	const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+	if (same(along, cw.along) && (depth === undefined || same(depth, cw.depth))) return;
+	const set = depth === undefined ? {} : { depth };
+	if (cw.crossing)
+		storeCrossing(node, cw.crossing, { at: crossingAt(cw.crossing.end, along, span), ...set });
+	else if (node.crosswalk)
+		node.crosswalk = { ...node.crosswalk, t: tAlong(graph, derived, road, along), ...set };
+}
+
+// Takes crosswalk `cw` away: a crosswalk point goes, a junction's crossing
+// is switched off.
+export function removeCrosswalk(graph: Graph, cw: DrawnCrosswalk) {
+	const node = graph.nodes.get(cw.node);
+	if (cw.crossing) {
+		if (node) storeCrossing(node, cw.crossing, { on: false });
+	} else graph.deleteNode(cw.node);
+}
+
+const mouthsOf = new WeakMap<NodeDescription, PickedCrosswalk[]>();
+
+// Each junction's mouth zebras, as `scene` draws them: where its corner
+// sidewalk crosses the mouth of a road with no sidewalk of its own, or a
+// sidewalk carried across a node is cut by lanes (crossingOver in
+// road-model/corners.ts). Each lies where its sidewalk does, so it is picked
+// and outlined as any crosswalk is but never slid, sized or deleted: each
+// piece of its stripes (one either side of a median) a rectangle square to
+// that piece's longest edge. Kept while its junction's description is.
+export function mouthZebras(scene: Drawing | null) {
+	return (scene?.place.junctions ?? []).flatMap((j) => {
+		const d = scene!.node(j.id);
+		if (!d?.crossings.length) return [];
+		let list = mouthsOf.get(d);
+		if (!list) {
+			list = d.crossings.flatMap((c) =>
+				c.body.flatMap((ring, i): PickedCrosswalk[] => {
+					const edges = ring.map((p, k) => {
+						const q = ring[(k + 1) % ring.length];
+						return { x: q.x - p.x, y: q.y - p.y };
+					});
+					const edge = edges.reduce((a, b) =>
+						Math.hypot(b.x, b.y) > Math.hypot(a.x, a.y) ? b : a
+					);
+					const l = Math.hypot(edge.x, edge.y);
+					if (!l) return [];
+					const [u, v] = [
+						{ x: edge.x / l, y: edge.y / l },
+						{ x: -edge.y / l, y: edge.x / l }
+					];
+					const [us, vs] = [u, v].map((a) => ring.map((p) => p.x * a.x + p.y * a.y));
+					const [u0, u1] = [Math.min(...us), Math.max(...us)];
+					const [v0, v1] = [Math.min(...vs), Math.max(...vs)];
+					const at = (s: number, t: number) => ({ x: u.x * s + v.x * t, y: u.y * s + v.y * t });
+					const corners = [at(u0, v1), at(u1, v1), at(u1, v0), at(u0, v0)];
+					return [{ key: `${j.id}|${c.id}#${i}`, node: j.id, corners }];
+				})
+			);
+			mouthsOf.set(d, list);
+		}
+		return list;
+	});
+}
+
+export const sameCrossing = (c: CrossingId) => (x: CrossingId) =>
+	x.road === c.road && x.end === c.end && x.lanes.every((l) => c.lanes.includes(l));
+
+// Writes a junction crossing's stored edit on its node: a default one moved
+// or switched, or one added by hand.
+export function storeCrossing(node: Node, c: CrossingId, patch: Partial<JunctionCrossing>) {
+	const stored = node.junction?.crossings ?? [];
+	const same = sameCrossing(c);
+	const next = stored.some(same)
+		? stored.map((x) => (same(x) ? { ...x, ...patch } : x))
+		: [...stored, { road: c.road, end: c.end, lanes: c.lanes, ...patch }];
+	node.junction = { ...node.junction, crossings: next };
+}
+
+// Switches a junction's crossing off, or back on, keeping where it lies.
+export function switchCrossing(node: Node, c: NodeCrossing) {
+	storeCrossing(node, c, { on: !c.on });
 }

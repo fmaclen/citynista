@@ -415,8 +415,8 @@ export function describeRoad(
 		if (kept.length) noses.push({ span, r, from, to, shape: shaped });
 	});
 
-	// Crosswalks: straight across between their two sidewalks, zebra over the
-	// roadway, a refuge where they cross a median, paving through any other
+	// Crosswalks: straight across between their two sidewalks, square to the
+	// road at their middle, zebra over the roadway, a refuge where they cross a median, paving through any other
 	// lane not of asphalt that is no roadway. A crosswalk point's (`whole`)
 	// runs from the road's outer edge to the other, over the sidewalks too
 	// but painting nothing on them, its control's stop lines short of it
@@ -440,13 +440,17 @@ export function describeRoad(
 		const edge = (k: number) =>
 			offsetPoint(f.p, f.n, k < spans.length ? spans[k].left : spans[k - 1].right);
 		const centre = [edge(k0), edge(k1)];
-		// A crosswalk point's is square to the road at its middle, so where it
-		// is outlined, picked and joined (its ends, `line`) is where its
-		// stripes are, round a bend too.
+		// Square to the road at its middle, so where it is outlined, picked
+		// and joined (a crosswalk point's ends, `line`) is where its stripes
+		// are, round a bend too.
 		const square = [...centre, ...[...centre].reverse()].map((e, i) =>
 			offsetPoint(e, f.t, i < 2 ? half : -half)
 		);
-		const body = c.whole ? [toPath(square)] : band(k0, k1, d - half, d + half);
+		const body = [toPath(square)];
+		// Its stripes run curb to curb along its middle, clipped to its
+		// outline, so they lie within it round a bend too.
+		const outline = crosswalkCorners(road, path, d, depth, c.whole ? undefined : c.lanes)!;
+		const curbs = [mix(outline[0], outline[3], 0.5), mix(outline[1], outline[2], 0.5)];
 		const fresh = subtract(body, laid);
 		laid.push(...body);
 		// Not the sidewalks it joins or runs over.
@@ -462,9 +466,7 @@ export function describeRoad(
 		// A square band reaches further along on a bend's inside, never more
 		// than its depth from its middle (a corner on a hairpin can lie
 		// nearest the other leg).
-		const reach = c.whole
-			? square.map((q) => Math.max(d - depth, Math.min(d + depth, project(path, q).s)))
-			: [d - half, d + half];
+		const reach = square.map((q) => Math.max(d - depth, Math.min(d + depth, project(path, q).s)));
 		depths.push([Math.min(...reach) - room('end'), Math.max(...reach) + room('start')]);
 		signs.push(...own);
 		crossings.push({
@@ -479,11 +481,20 @@ export function describeRoad(
 					{ kind: 'refuge', rings: toRings(intersect(fresh, medians), faults) },
 					{
 						kind: 'zebra',
-						rings: toRings(intersect(bars(centre, depth), intersect(fresh, roadway)), faults)
+						rings: toRings(
+							intersect(
+								bars(curbs, depth),
+								// A junction's body is its outline already.
+								c.whole
+									? intersect(intersect(fresh, roadway), [toPath(outline)])
+									: intersect(fresh, roadway)
+							),
+							faults
+						)
 					}
 				] as const
 			).filter((run) => run.rings.length > 0),
-			body: c.whole ? [square] : toRings(body, faults)
+			body: [square]
 		});
 	}
 	const bodies = union(crossings.flatMap((c) => c.body.map(toPath)));
@@ -561,4 +572,40 @@ export function describeRoad(
 		...(!lanes.some((s) => s.lane.kind === 'drive') && { foot: true as const }),
 		faults
 	};
+}
+
+// Round a crosswalk's stripes from curb to curb, square to the road
+// (`road`, its path `path`) at its middle `at` metres along it, `depth`
+// deep: four corners in order round it, or null where its sidewalks are gone. A curb is the inner edge
+// of the sidewalk it ends on: a junction's crossing runs between the two it
+// names (`lanes`), a crosswalk point's between the road's outermost ones,
+// or to the road's edge on a side with none.
+export function crosswalkCorners(
+	road: Road,
+	path: PathSample,
+	at: number,
+	depth: number,
+	lanes?: string[]
+) {
+	const spans = crossSection(road, at);
+	const outer = (from: number, step: number) => {
+		for (let k = from; k >= 0 && k < spans.length; k += step) {
+			if (isRoadway(spans[k].lane)) return -1;
+			if (isWalk(spans[k].lane)) return k;
+		}
+		return -1;
+	};
+	const sides = lanes?.map((id) => spans.findIndex((sp) => sp.lane.id === id));
+	if (sides?.includes(-1)) return null;
+	const [a, b] = sides
+		? [Math.min(...sides), Math.max(...sides)]
+		: [outer(0, 1), outer(spans.length - 1, -1)];
+	const f = frameAt(path, at);
+	const curbs = [
+		a < 0 ? spans[0].left : spans[a].right,
+		b < 0 ? spans[spans.length - 1].right : spans[b].left
+	].map((k) => offsetPoint(f.p, f.n, k));
+	return [...curbs, ...[...curbs].reverse()].map((e, i) =>
+		offsetPoint(e, f.t, ((i < 2 ? 1 : -1) * depth) / 2)
+	);
 }

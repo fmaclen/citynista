@@ -7,9 +7,17 @@ import { check } from '../src/lib/road-model/checks';
 import { inside, intersect, offset, toPath, union, area } from '../src/lib/road-model/clip';
 import type { Crossing, NodeDescription, Surface } from '../src/lib/road-model/description';
 import { crossSection, frameAt, offsetPoint, project } from '../src/lib/road-model/geometry';
-import { buildModel, editorDrawing, liveShape, nodeOf } from './model';
+import { buildModel, editorDrawing, liveShape, nodeOf, readScene, segmentOf } from './model';
 import { RAMPS } from '../e2e/ramps';
-import { addCrosswalk, crossStreets } from '../src/lib/core/crosswalks';
+import {
+	addCrosswalk,
+	crossStreets,
+	drawnCrosswalks,
+	mouthZebras,
+	placeCrosswalk,
+	sizeTo,
+	slideTo
+} from '../src/lib/core/crosswalks';
 import { resolveCrossings, splitSegment } from '../src/lib/core/crossings';
 import { Graph } from '../src/lib/core/graph.svelte';
 import { join, joinPlan } from '../src/lib/core/join';
@@ -17,8 +25,8 @@ import { reverseLanes } from '../src/lib/core/lane-template';
 import { PlaceBuilder, type Derived } from '../src/lib/core/place';
 import { closestOnRoad, crosswalkAt, nodePoint, roadAt } from '../src/lib/core/road-line';
 import { Drawing } from '../src/lib/road-model/drawing';
-import { CROSSING_DEPTH } from '../src/lib/road-model/approach';
-import { MIN_PIECE } from '../src/lib/road-model/paint';
+import { CROSSING_DEPTH, SIGN_ROOM } from '../src/lib/road-model/approach';
+import { MIN_PIECE, STOP_LINE, YIELD_HEIGHT } from '../src/lib/road-model/paint';
 import { footJoinAt } from '../src/lib/modes/picking';
 import { layPaste } from '../src/lib/modes/place';
 import { hostsOf } from '../src/lib/core/anchors';
@@ -183,6 +191,220 @@ test('the neighbourhood example holds its crosswalks, and no node of both kinds'
 	expect(drawn).toHaveLength(crosswalks.length);
 });
 
+test('no two crosswalks drawn on a road overlap: a crosswalk point is the crossing where a junction’s lies under it', () => {
+	const graph: GraphData = JSON.parse(
+		readFileSync('static/examples/neighbourhood.json', 'utf8')
+	).graph;
+	const list = drawnCrosswalks(buildModel(graph).derived);
+	const overlaps = list.filter((a) =>
+		list.some(
+			(b) => a !== b && a.road === b.road && Math.abs(a.along - b.along) < (a.depth + b.depth) / 2
+		)
+	);
+	expect(overlaps).toEqual([]);
+	// East of the avenue crossing at (400, 0), the footpath's crosswalk.
+	const there = list.filter((cw) => Math.hypot(cw.corners[0].x - 400, cw.corners[0].y) < 10);
+	expect(there.map((cw) => !cw.crossing)).toEqual([true]);
+});
+
+test('a junction’s mouth zebras are picked by each piece of their stripes, and are none of the crosswalks slid, sized or deleted', () => {
+	const data: GraphData = JSON.parse(
+		readFileSync('static/examples/neighbourhood.json', 'utf8')
+	).graph;
+	const derived = new PlaceBuilder().build(liveShape(data));
+	const scene = new Drawing(derived.place, derived.geos);
+	scene.build();
+	const mouths = mouthZebras(scene);
+	// Twelve, four of them in two pieces either side of a median.
+	expect(new Set(mouths.map((m) => m.key.split('#')[0])).size).toBe(12);
+	expect(mouths).toHaveLength(16);
+	expect(mouths.every((m) => scene.node(m.node))).toBe(true);
+	const drawn = new Set(drawnCrosswalks(derived).map((cw) => cw.key));
+	expect(mouths.some((m) => drawn.has(m.key))).toBe(false);
+});
+
+test('a crosswalk is as deep as set, never narrower than the sidewalks and footpaths it meets, 3 m unset', () => {
+	const depthOf = (data: GraphData, road: string) =>
+		drawnCrosswalks(buildModel(data).derived).find((cw) => cw.road === road)!.depth;
+	// A crosswalk point on a street of 2 m sidewalks, a 4 m path joined to it.
+	const point = (depth?: number, path = false) => {
+		const data = street();
+		const cw = nodeOf(data, 'cw');
+		cw.crosswalk = { ...cw.crosswalk!, depth };
+		if (path) segmentOf(data, 'north').lanes = [{ ...createLanesFrom('path')[0], width: 4 }];
+		return depthOf(data, 'street');
+	};
+	// One set deeper than its 100 m street has room for is drawn as deep as
+	// fits, half a metre from either end.
+	expect([point(), point(1), point(6), point(2, true), point(200)]).toEqual([3, 2, 6, 4, 99]);
+	// The handles scene's junction crossing between two 2 m sidewalks.
+	const junction = (depth?: number, driven = false) => {
+		const data = readScene('handles');
+		// A sidewalk it ran to made a 4 m traffic lane: it meets the other only.
+		if (driven)
+			segmentOf(data, 'je').lanes = segmentOf(data, 'je').lanes.map((l) =>
+				l.id === 'l3' ? { ...l, role: 'vehicle' as const, width: 4 } : l
+			);
+		const j = nodeOf(data, 'j');
+		const crossings = j.junction!.crossings!.map((c) => (c.road === 'je' ? { ...c, depth } : c));
+		j.junction = { ...j.junction, crossings };
+		return depthOf(data, 'je');
+	};
+	expect([junction(), junction(1), junction(6), junction(1, true)]).toEqual([3, 2, 6, 2]);
+});
+
+// Every stop line and row of give-way teeth on `road` (a junction's on its
+// approach, a crosswalk's own), as the stretch along the road it covers.
+function signsOn(derived: Derived, road: string) {
+	const scene = new Drawing(derived.place, derived.geos);
+	scene.build();
+	const path = derived.geos.get(road)!.path;
+	const along = (p: Pt) => project(path, p).s;
+	return [
+		...scene.place.junctions.flatMap((j) => scene.node(j.id)?.signs ?? []),
+		...(scene.road(road)?.signs ?? [])
+	]
+		.filter((sign) => 'lanes' in sign && sign.lanes[0].road === road)
+		.flatMap((sign) =>
+			sign.kind === 'stop'
+				? [[along(sign.a) - STOP_LINE / 2, along(sign.a) + STOP_LINE / 2]]
+				: sign.kind === 'yield'
+					? [
+							[sign.a, offsetPoint(sign.a, sign.toward, YIELD_HEIGHT)]
+								.map(along)
+								.sort((a, b) => a - b)
+						]
+					: []
+		);
+}
+
+// Whether no sign lies on any of the crosswalks' bands.
+const clearOf = (crosswalks: { along: number; depth: number }[], signs: number[][]) =>
+	crosswalks.every((cw) =>
+		signs.every(
+			([lo, hi]) => hi <= cw.along - cw.depth / 2 + 1e-6 || lo >= cw.along + cw.depth / 2 - 1e-6
+		)
+	);
+
+test('a junction’s crossing widened as far as it goes on a short link leaves both junctions’ signs clear of it', () => {
+	const graph = liveShape(
+		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph
+	);
+	const builder = new PlaceBuilder();
+	// A 17 m and a 22 m link between two junctions, the crossing's edge away
+	// from its own junction dragged out until it stops.
+	for (const key of ['node-15|segment-79|end|l0,l3', 'node-100|segment-169|end|l0,l3']) {
+		const node = graph.nodes.get(key.split('|')[0])!;
+		const saved = node.junction;
+		let derived = builder.build(graph);
+		const cw = drawnCrosswalks(derived).find((c) => c.key === key)!;
+		const side = cw.crossing!.end === 'end' ? -1 : 1;
+		const { along, depth } = sizeTo(derived, cw, side, side * 1000, 2);
+		placeCrosswalk(graph, derived, cw, along, depth);
+		derived = builder.build(graph);
+		const drawn = drawnCrosswalks(derived).filter((c) => c.road === cw.road);
+		expect(drawn.find((c) => c.key === key)!.depth).toBeGreaterThan(10);
+		expect(clearOf(drawn, signsOn(derived, cw.road))).toBe(true);
+		node.junction = saved;
+	}
+});
+
+test('no approach’s arrows lie on a crosswalk in the neighbourhood example', () => {
+	const graph: GraphData = JSON.parse(
+		readFileSync('static/examples/neighbourhood.json', 'utf8')
+	).graph;
+	const { derived, scene } = buildModel(graph);
+	const bands = drawnCrosswalks(derived).map((cw) => [toPath(cw.corners)]);
+	const arrows = scene.place.junctions.flatMap((j) =>
+		(scene.node(j.id)?.signs ?? []).flatMap((s) => (s.kind === 'arrow' ? [s.at] : []))
+	);
+	expect(arrows.length).toBeGreaterThan(150);
+	expect(arrows.filter((p) => bands.some((band) => inside(band, p)))).toEqual([]);
+});
+
+test('a drag never pushes a crosswalk back past where it is, sizes it past 12 m, or stores an edit where it stays', () => {
+	// A crosswalk laid 1 m from its street's end, nearer than its room.
+	const data = street();
+	nodeOf(data, 'cw').crosswalk = { road: 'street', t: 0.025 };
+	const graph = liveShape(data);
+	const derived = new PlaceBuilder().build(graph);
+	const cw = drawnCrosswalks(derived).find((c) => c.key === 'cw')!;
+	expect(slideTo(derived, cw, -100)).toBeCloseTo(cw.along);
+	expect(slideTo(derived, cw, 40)).toBeCloseTo(40);
+	expect(sizeTo(derived, cw, 1, 100, 2).depth).toBe(12);
+	const before = JSON.stringify(graph.toJSON());
+	placeCrosswalk(graph, derived, cw, slideTo(derived, cw, -100));
+	expect(JSON.stringify(graph.toJSON())).toBe(before);
+});
+
+test('a crosswalk slid toward another stops a sign’s room short of it: no stop line or give-way teeth lie on a crosswalk', () => {
+	// The handles scene's T junction j, its east arm `je` with a crossing
+	// 2 m out (or switched off) and the same sign as a crosswalk point 20 m
+	// out, or one over that crossing.
+	const moves = [
+		['point', 'junction', 20, true],
+		['point', 'junction', 20, false],
+		['junction', 'point', 20, true],
+		['point', 'end', 20, true],
+		['point', 'away', 2, true]
+	] as const;
+	for (const control of ['stop', 'yield'] as const)
+		for (const [from, toward, start, kept] of moves) {
+			const data = readScene('handles');
+			const j = nodeOf(data, 'j');
+			const crossings = j.junction!.crossings!.map((c) =>
+				c.road === 'je' ? { ...c, on: kept } : c
+			);
+			j.junction = { ...j.junction, crossings, control: { 'je:start': control } };
+			data.nodes.push({
+				id: 'cw',
+				x: 90,
+				y: -30,
+				crosswalk: { road: 'je', t: start / 30, control }
+			});
+			const graph = liveShape(data);
+			const builder = new PlaceBuilder();
+			let derived = builder.build(graph);
+			const on = () => drawnCrosswalks(derived).filter((cw) => cw.road === 'je');
+			const moved = on().find((cw) => !cw.crossing === (from === 'point'))!;
+			const to = { junction: -100, point: 100, end: 1000, away: moved.along + 3.25 }[toward];
+			placeCrosswalk(graph, derived, moved, slideTo(derived, moved, to));
+			derived = builder.build(graph);
+			const drawn = on();
+			const point = drawn.find((cw) => !cw.crossing)!;
+			const length = derived.spans.get('je')!.length;
+			if (toward === 'end') expect(point.along).toBeCloseTo(length - SIGN_ROOM - point.depth / 2);
+			else if (toward !== 'away' && kept) {
+				expect(drawn).toHaveLength(2);
+				expect(Math.abs(drawn[0].along - drawn[1].along)).toBeCloseTo(
+					(drawn[0].depth + drawn[1].depth) / 2 + SIGN_ROOM
+				);
+			}
+			const signs = signsOn(derived, 'je');
+			expect(signs.length).toBeGreaterThan(1);
+			expect(clearOf(drawn, signs)).toBe(true);
+		}
+});
+
+test('a junction’s edits, its crossings and attached roads’ sides, stay with it when a road there is split or joined', () => {
+	const data = readScene('handles');
+	// The east arm's crossing, and the arm as if attached at an edge.
+	const j = nodeOf(data, 'j');
+	j.junction = { ...j.junction, sides: { je: 'left' } };
+	const graph = liveShape(data);
+	const edits = (road: string) => {
+		const junction = graph.nodes.get('j')!.junction!;
+		const crossing = junction.crossings!.find((c) => c.road === road && c.end === 'start');
+		return { on: crossing?.on, side: junction.sides?.[road] };
+	};
+	const cut = graph.createNode(85, -30);
+	const halves = splitSegment(graph, null, graph.segments.get('je')!, 0.5, cut.id)!;
+	expect(edits(halves.left.id)).toEqual({ on: true, side: 'left' });
+	expect(edits('je')).toEqual({ on: undefined, side: undefined });
+	const joined = join(graph, null, joinPlan(graph, cut.id)!);
+	expect(edits(joined.id)).toEqual({ on: true, side: 'left' });
+});
+
 test('sliding a crosswalk along its street redraws the street, not the junctions at its ends', () => {
 	const graph = liveShape(
 		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph
@@ -240,7 +462,15 @@ test('a crosswalk is where its stripes are drawn: its band, its ring, its joined
 	bent.setControlPoint(-22, 54);
 	Object.assign(bent, { offsetStart: -4, offsetEnd: 10 });
 	addCrosswalk(curved, bent, 0.35);
-	for (const g of [split, curved]) {
+	// A lane of an odd width on a bend, and a deep crosswalk under a wide path.
+	const odd = liveShape(readScene('handles'));
+	const tight = odd.segments.get('curve')!;
+	Object.assign(tight, { offsetStart: 0, offsetEnd: 0 });
+	tight.lanes = tight.lanes.map((l, i) => (i === 1 ? { ...l, width: 3 } : l));
+	const wide = make(odd, -65, -20, -65, 40, 'path');
+	wide.lanes = [{ ...wide.lanes[0], width: 10 }];
+	crossStreets(odd, null, wide.id);
+	for (const g of [split, curved, odd]) {
 		const { scene, derived } = drawn(g);
 		const cw = points(g)[0];
 		const crossing = scene.road(cw.crosswalk!.road)!.crossings.find((c) => c.node === cw.id)!;
@@ -253,7 +483,10 @@ test('a crosswalk is where its stripes are drawn: its band, its ring, its joined
 		expect(gap(mid(band[0], band[3]), left) + gap(mid(band[1], band[2]), right)).toBeLessThan(1e-9);
 		const stripes = runOf(crossing, 'zebra');
 		expect(stripes.length).toBeGreaterThan(0);
-		expect(sum(intersect(stripes, [toPath(band)]))).toBeCloseTo(sum(stripes), 3);
+		const outline = drawnCrosswalks(derived).find((c) => c.key === cw.id)!.corners;
+		// To the hundredth of a square metre: the clip rounds every point to
+		// the millimetre (SCALE in road-model/clip.ts), round some fifty stripes.
+		expect(sum(intersect(stripes, [toPath(outline)]))).toBeCloseTo(sum(stripes), 2);
 		const lines = scene.road(cw.crosswalk!.road)!.markings.flatMap((m) => m.line);
 		expect(lines.filter((p) => inside(offset([toPath(band)], -0.01), p))).toEqual([]);
 		const at = crosswalkAt(g, derived, cw)!;
