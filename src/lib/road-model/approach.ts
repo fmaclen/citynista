@@ -23,10 +23,11 @@ export const CROSSING_DEPTH = 3;
 // Where a junction's crossing sits by default: its middle this far from the
 // road's end, just clear of the corners.
 export const CROSSING_FROM_END = 0.5 + CROSSING_DEPTH / 2;
-// How far from either end of its road a crossing `depth` deep sits at least:
-// a deeper one (a crosswalk point under a wide footpath) half its extra depth
-// further in, so it stays as clear of the corners.
-export const crossingRoom = (depth: number) => CROSSING_FROM_END + (depth - CROSSING_DEPTH) / 2;
+// How near either end of its road a crossing's band comes at most, so it
+// stays as clear of the corners however deep it is.
+export const END_ROOM = CROSSING_FROM_END - CROSSING_DEPTH / 2;
+// How far from either end of its road a crossing `depth` deep sits at least.
+export const crossingRoom = (depth: number) => END_ROOM + depth / 2;
 
 const STOP_GAP = 1;
 
@@ -44,26 +45,42 @@ export const STOP_ROOM = CROSSING_TO_STOP + STOP_GAP;
 
 // How far back from a road's end (its `end`, a road of `length`) the crossing
 // at that end reaches, or 0 when none lies there. A crosswalk point's
-// (`whole`) is none: it changes nothing of the junction at either end.
-export function crossingReach(road: Road, length: number, end: 'start' | 'end') {
+// (`whole`) is none, changing nothing of the junction at either end, unless
+// it took the place of the junction's crossing there (its `end`), or the
+// end has a sign (`signed`, a controlled approach) and the point lies within
+// the sign's room of it (SIGN_ROOM): the sign stands behind it.
+export function crossingReach(road: Road, length: number, end: 'start' | 'end', signed = false) {
 	let reach = 0;
 	for (const c of road.crossings ?? []) {
-		if (c.whole) continue;
 		const d = end === 'start' ? c.at : length - c.at;
+		const half = (c.depth ?? CROSSING_DEPTH) / 2;
+		if (c.whole && !c.end && !(signed && d - half < SIGN_ROOM)) continue;
 		// Only the end it is nearer counts it: on a short road between two
 		// junctions, the far end keeps its stop line where it was.
-		if (d - CROSSING_DEPTH / 2 <= CROSSING_AT_END && d <= length / 2)
-			reach = Math.max(reach, d + CROSSING_DEPTH / 2);
+		if (d - half <= CROSSING_AT_END && d <= length / 2) reach = Math.max(reach, d + half);
 	}
 	return reach;
+}
+
+// All a junction's drawing reads of the crossings on a road at its `end`:
+// how far the crossing there reaches back (crossingReach), and each crossing
+// near enough that the approach's arrows could lie on it (approachesOf): at
+// most a stop line's room, a mouth crossing and the arrows' 6 m beyond.
+export function crossingsAtEnd(road: Road, length: number, end: 'start' | 'end') {
+	const reach = crossingReach(road, length, end, true);
+	const near = (road.crossings ?? []).filter((c) => {
+		const d = end === 'start' ? c.at : length - c.at;
+		return d - (c.depth ?? CROSSING_DEPTH) / 2 < reach + STOP_ROOM + 11;
+	});
+	return [reach, ...near.map((c) => `${c.at}:${c.depth ?? ''}`)].join();
 }
 
 // How far back from a road end its paint stops: behind the crossing at its
 // end, if there is one, and at the stop line when the approach is
 // controlled (its back edge, so the lane's lines run up to it).
 function approachSetback(junction: Junction, road: Road, length: number, end: 'start' | 'end') {
-	const reach = crossingReach(road, length, end);
 	const controlled = (junction.control[endKey({ road: road.id, end })] ?? 'none') !== 'none';
+	const reach = crossingReach(road, length, end, controlled);
 	if (controlled) return reach + STOP_ROOM;
 	return reach ? reach + CROSSING_TO_STOP : 0;
 }
@@ -78,6 +95,10 @@ export const APPROACH_PAINT =
 	CROSSING_TO_STOP +
 	STOP_GAP / 2 +
 	Math.max(STOP_GAP / 2, YIELD_HEIGHT);
+
+// How far behind a crossing the sign on its approach reaches at most: the
+// stop line, or the give-way teeth pointing back up the road.
+export const SIGN_ROOM = APPROACH_PAINT - CROSSING_FROM_END - CROSSING_DEPTH / 2;
 
 // What a crosswalk point's control lays on its road (`d` metres along it):
 // a stop line, or a row of give-way teeth pointing back up the road, across
@@ -216,9 +237,18 @@ export function approachesOf(
 					: { kind: 'stop', lanes, a, b }
 			);
 		}
+		// Arrows only where they fit (3 m to spare) and lie on no crosswalk.
+		const along = (back: number) =>
+			end.ref.end === 'start' ? end.frame.distance + back : end.frame.distance - back;
+		const [a0, a1] = [along(setback + 2), along(setback + 6)].sort((p, q) => p - q);
+		const onStripes = (end.geo.road.crossings ?? []).some((c) => {
+			const half = (c.depth ?? CROSSING_DEPTH) / 2;
+			return c.at + half > a0 && c.at - half < a1;
+		});
 		const arrowed = incoming.filter(
 			(l) =>
 				movesOf.get(l)!.size > 0 &&
+				!onStripes &&
 				setback + 9 <=
 					end.frame.distance +
 						(end.ref.end === 'start' ? end.geo.path.length - 2 * end.frame.distance : 0)
@@ -229,9 +259,10 @@ export function approachesOf(
 			1,
 			...arrowed.map((l) => (l.right - l.left - 0.5) / arrowWidth(arrowOutline(movesOf.get(l)!)))
 		);
-		// Each arrow's tail is 6 m back from where the paint stops, so all of an
-		// approach's arrows start and end level (see `arrows.ts`), pointing
-		// along the lane where it sits (the road may curve).
+		// Each arrow's tail is 6 m back from where the paint stops and its tip
+		// 2 m, so all of an approach's arrows start and end level (see
+		// `arrows.ts`), pointing along the lane where it sits (the road may
+		// curve).
 		const fa = at(setback + 6);
 		for (const l of arrowed)
 			signs.push({

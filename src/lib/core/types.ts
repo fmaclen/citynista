@@ -39,13 +39,15 @@ export interface JunctionLaneRef {
 
 // A crossing across one of a node's roads, between two of its sidewalks.
 // `at` is how far from the node along that road it lies; absent, it sits at
-// its default place just past the junction's corners. `on: false` switches a
+// its default place just past the junction's corners. `depth` is how deep
+// it was set (crosswalkDepth in core/crosswalks.ts). `on: false` switches a
 // default crossing off.
 export interface JunctionCrossing {
 	road: string;
 	end: 'start' | 'end';
 	lanes: [string, string];
 	at?: number;
+	depth?: number;
 	on?: boolean;
 }
 
@@ -81,11 +83,13 @@ export interface JunctionData {
 export type Control = 'none' | 'stop' | 'yield' | 'signal';
 
 // A crosswalk point (core/crosswalks.ts): a node lying on car road `road`,
-// `t` of the way along its curve, cutting nothing. `control` is how the
-// traffic approaching it is controlled; absent is none.
+// `t` of the way along its curve, cutting nothing, `depth` deep as set
+// (crosswalkDepth in core/crosswalks.ts). `control` is how the traffic
+// approaching it is controlled; absent is none.
 export interface CrosswalkData {
 	road: string;
 	t: number;
+	depth?: number;
 	control?: Control;
 }
 

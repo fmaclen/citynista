@@ -65,11 +65,12 @@
 					});
 					// What the editor shows over the map: the lane lit from the
 					// panel, the handle lit for its state, a node's setback guides,
-					// the nodes shown (rings, or crosswalk outlines), the loose ends
+					// the nodes shown, the crosswalks outlined, the loose ends
 					// marked, the selected roads' bands, the Crosswalk tool's preview.
 					w.__editorLook = () => ({
 						lane: editor.highlightedLane,
 						nodes: editor.nodeRenderer.shown,
+						crosswalks: editor.crosswalkRenderer.shown,
 						preview: editor.crosswalkPreview,
 						loose: editor.nodeRenderer.loose,
 						handle: editor.litHandle,

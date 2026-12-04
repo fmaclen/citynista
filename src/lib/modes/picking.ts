@@ -4,14 +4,15 @@ import type { Node } from '../core/node.svelte';
 import { closestOnRoad, crosswalkAt, nodePoint, roadAt, sidewalkAt } from '../core/road-line';
 import { carries } from '../core/lane-types';
 import type { JoinData } from '../core/types';
+import { drawnCrosswalks } from '../core/crosswalks';
 
 // A node's hit area is its ring, a fixed size on screen, so zooming in
-// uncovers the roads between close nodes; a drawn crosswalk point's is its
-// band as drawn (Editor.crosswalkBody), which beats a car node's ring and
-// the road under it, but not a footpath end's ring, half of which lies in
-// the band when the end is joined to it. A road's is its own half width
-// with a screen-pixel floor: zoomed in, the whole road body is hoverable;
-// zoomed out, it keeps a clickable minimum.
+// uncovers the roads between close nodes. A crosswalk's, of either kind, is
+// its outline as drawn (drawnCrosswalks in core/crosswalks.ts), which a
+// node's ring beats and which beats the road under it; a crosswalk point
+// drawn has no ring, one its road is too short to draw keeps its node's. A
+// road's is its own half width with a screen-pixel floor: zoomed in, the
+// whole road body is hoverable; zoomed out, it keeps a clickable minimum.
 const SEGMENT_HIT_PX = 14;
 
 // Only nodes `takes` keeps are hit, when given.
@@ -24,14 +25,10 @@ export function nodeHitAt(
 	const radius = editor.nodeRingRadius();
 	let best: Node | null = null;
 	let bestScore = 1;
-	let banded: Node | null = null;
+	const drawn = new Set(drawnCrosswalks(editor.roadRenderer.derived).map((cw) => cw.node));
 	for (const node of editor.graph.nodes.values()) {
 		if (takes && !takes(node)) continue;
-		const band = editor.crosswalkBody(node);
-		if (band) {
-			if (pointInQuad(worldX, worldZ, band)) banded ??= node;
-			continue;
-		}
+		if (node.crosswalk && drawn.has(node.id)) continue;
 		const p = nodePoint(editor.graph, node);
 		const score = Math.hypot(p.x - worldX, p.y - worldZ) / radius;
 		if (score < bestScore) {
@@ -39,7 +36,6 @@ export function nodeHitAt(
 			best = node;
 		}
 	}
-	if (banded && !(best && holdsKind(editor, best, false))) return { node: banded, score: 0 };
 	return { node: best, score: bestScore };
 }
 
@@ -79,18 +75,21 @@ export function segmentHitAt(
 	return { segment: best, score: bestScore, near };
 }
 
+// The crosswalk drawn under the pointer, of either kind.
+export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number) =>
+	editor.crosswalks().find((cw) => pointInQuad(worldX, worldZ, cw.corners)) ?? null;
+
 // Inside a node's ring the node wins outright — roads pass through their
 // nodes, so any distance-based tiebreak hands the disc to the segment.
 // The ring is the hit area, so the visible gap between two rings is exactly
-// where the segment is picked.
-export function pickAt(
-	editor: Editor,
-	worldX: number,
-	worldZ: number
-): { node: Node | null; segment: Segment | null } {
-	const nodeHit = nodeHitAt(editor, worldX, worldZ);
-	if (nodeHit.node) return { node: nodeHit.node, segment: null };
-	return { node: null, segment: segmentHitAt(editor, worldX, worldZ).segment };
+// where the segment is picked. Off the rings, a crosswalk wins over its road.
+export function pickAt(editor: Editor, worldX: number, worldZ: number) {
+	const none = { node: null, crosswalk: null, segment: null };
+	const node = nodeHitAt(editor, worldX, worldZ).node;
+	if (node) return { ...none, node };
+	const crosswalk = crosswalkHitAt(editor, worldX, worldZ);
+	if (crosswalk) return { ...none, crosswalk };
+	return { ...none, segment: segmentHitAt(editor, worldX, worldZ).segment };
 }
 
 // Convex-quad containment: a point is inside when it sits on the same side of
@@ -111,7 +110,8 @@ function pointInQuad(px: number, py: number, quad: { x: number; y: number }[]) {
 }
 
 // Everything inside the marquee quad: nodes where they show, segments when
-// both endpoints fall inside. The quad is the marquee's on-screen rectangle
+// both endpoints fall inside. A crosswalk is never swept up: it goes with
+// its road. The quad is the marquee's on-screen rectangle
 // projected onto the ground, so it tracks the camera instead of the world axes.
 export function quadContents(
 	editor: Editor,
@@ -124,7 +124,7 @@ export function quadContents(
 	const inside = new Set<string>();
 	for (const node of editor.graph.nodes.values()) {
 		const p = nodePoint(editor.graph, node);
-		if (pointInQuad(p.x, p.y, quad)) inside.add(node.id);
+		if (!node.crosswalk && pointInQuad(p.x, p.y, quad)) inside.add(node.id);
 	}
 	nodeIds.push(...inside);
 	for (const segment of editor.graph.segments.values()) {

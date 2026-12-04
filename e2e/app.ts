@@ -83,15 +83,17 @@ export const toScreen = screenAt();
 
 // What the editor shows over the map, as it reports it: the lane lit from
 // the panel, the handle lit for its state, a selected node's setback guides,
-// each node shown with its tone and whether as a crosswalk's outline, the
-// Crosswalk tool's preview band and whether it is refused, the loose ends
-// marked, and where each selected road's band runs from and to.
+// each node shown with its tone, each crosswalk outlined (by its key, a
+// crosswalk point's being its node's id) with its tone, the Crosswalk tool's
+// preview band and whether it is refused, the loose ends marked, and where
+// each selected road's band runs from and to.
 // Needs `model` in the query.
 export interface EditorLook {
 	lane: number | null;
 	handle: { ref: HandleRef; state: HandleState } | null;
 	guides: [Pt, Pt][];
-	nodes: { id: string; tone: string; outline: boolean }[];
+	nodes: { id: string; tone: string }[];
+	crosswalks: { key: string; tone: string }[];
 	preview: { band: Pt[] | null; blocked: boolean } | null;
 	loose: string[];
 	selection: { id: string; from: Pt; to: Pt }[];

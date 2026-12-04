@@ -14,6 +14,14 @@ import { loose } from './core/anchors';
 import type { Control } from './road-model/model';
 import { SceneManager, GRID_SUB } from './rendering/scene.svelte';
 import { NodeRenderer, type NodeTone } from './rendering/node-renderer';
+import { CrosswalkRenderer } from './rendering/crosswalk-renderer';
+import { widthHandles } from './modes/crosswalk';
+import {
+	drawnCrosswalks,
+	mouthZebras,
+	removeCrosswalk,
+	type PickedCrosswalk
+} from './core/crosswalks';
 import { RoadRenderer } from './rendering/road-renderer';
 import { COLOURS } from './rendering/road-palette';
 import { SelectionRenderer } from './rendering/selection-renderer';
@@ -45,7 +53,7 @@ import {
 // handle, or a taper, offset or crossing handle by its place in the list shown.
 export type HandleRef =
 	| { kind: 'curve'; segmentId: string }
-	| { kind: 'taper' | 'offset' | 'crossing'; index: number };
+	| { kind: 'taper' | 'offset' | 'crossing' | 'width'; index: number };
 
 const EDITOR_CONTEXT_KEY = Symbol('editor');
 
@@ -100,6 +108,7 @@ export class Editor {
 	}
 	sceneManager!: SceneManager;
 	nodeRenderer!: NodeRenderer;
+	crosswalkRenderer!: CrosswalkRenderer;
 	// Roads and junctions, drawn from the road model (src/lib/road-model).
 	roadRenderer!: RoadRenderer;
 	// The connection overlay: every junction's lane-to-lane connections.
@@ -109,8 +118,10 @@ export class Editor {
 	guideRenderer!: GuideRenderer;
 	// The selected road's lateral offset handle.
 	offsetRenderer!: HandleRenderer;
-	// In the connector, a handle on each crosswalk to slide it along its road.
+	// In the connector, a handle on each of its crossings to switch it.
 	crossingRenderer!: HandleRenderer;
+	// The selected crosswalk's width handles (modes/crosswalk.ts).
+	widthRenderer!: HandleRenderer;
 	currentOffsetHandle: OffsetHandle | null = null;
 	connectionRenderer!: ConnectionRenderer;
 	currentTaperHandles: SetbackHandle[] = [];
@@ -205,6 +216,11 @@ export class Editor {
 	private boundClipboardKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private hoveredNodeId: string | null = null;
 	private hoveredSegmentId: string | null = null;
+	// The crosswalk selected, of either kind, and the one under the pointer,
+	// by key (drawnCrosswalks in core/crosswalks.ts). One selected is all
+	// that is: it is never selected with roads or nodes.
+	selectedCrosswalk: string | null = null;
+	private hoveredCrosswalk: string | null = null;
 	private clipboard: Clipboard | null = null;
 
 	// Undo history as whole-graph snapshots, captured at the commit boundary:
@@ -249,6 +265,7 @@ export class Editor {
 			this.sceneManager.beforeFrame,
 			this.sceneManager.camera
 		);
+		this.crosswalkRenderer = new CrosswalkRenderer(scene, this.sceneManager.beforeFrame);
 		this.roadRenderer = new RoadRenderer(scene);
 		scene.background = new THREE.Color(COLOURS.ground);
 		this.selectionRenderer = new SelectionRenderer(scene, screenSized);
@@ -256,6 +273,15 @@ export class Editor {
 		this.guideRenderer = new GuideRenderer(scene, this.sceneManager.beforeFrame);
 		this.offsetRenderer = new HandleRenderer(scene, screenSized, 'offset');
 		this.crossingRenderer = new HandleRenderer(scene, screenSized, 'crossing');
+		this.widthRenderer = new HandleRenderer(scene, screenSized, 'taper');
+		// The width handles sit a fixed distance on screen out from their
+		// crosswalk: laid out again at a new zoom.
+		let wpp = 0;
+		this.sceneManager.beforeFrame.add((now) => {
+			if (now === wpp) return;
+			wpp = now;
+			if (this.selectedCrosswalk) this.widthRenderer.show(widthHandles(this));
+		});
 		this.connectionRenderer = new ConnectionRenderer(scene, screenSized);
 
 		if (loadCurrent) this.loadSavedData();
@@ -788,26 +814,60 @@ export class Editor {
 	}
 
 	// Draws the map as the graph now stands: roads, junctions, the handles
-	// on the selection, and every node's ring where its roads meet, or its
-	// band where it is a drawn crosswalk (rings come and go with their nodes),
-	// and, while building, a badge on each loose end.
+	// on the selection, the crosswalks outlined, and every node's ring where
+	// its roads meet (rings come and go with their nodes), and, while
+	// building, a badge on each loose end.
 	rebuildRoads() {
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
+		this.refreshCrosswalks();
 		this.nodeRenderer.keepOnly(this.graph.nodes);
 		for (const node of this.graph.nodes.values()) {
 			const at = nodePoint(this.graph, node);
 			const marked = this.building && loose(this.graph, node);
-			this.nodeRenderer.setPosition(node, at, this.crosswalkBody(node), marked);
+			this.nodeRenderer.setPosition(node, at, marked);
 		}
 	}
 
-	// A crosswalk point's body as its road draws it (road-model/road.ts):
-	// four corners in order round it. Null where none is drawn.
-	crosswalkBody(node: { id: string; crosswalk?: { road: string } }) {
-		const road = node.crosswalk && this.roadRenderer.scene?.road(node.crosswalk.road);
-		return road?.crossings.find((c) => c.node === node.id)?.body[0] ?? null;
+	// Every crosswalk drawn, to pick and outline: the roads' and the
+	// junctions' mouth zebras.
+	crosswalks(): PickedCrosswalk[] {
+		const { derived, scene } = this.roadRenderer;
+		return [...drawnCrosswalks(derived), ...mouthZebras(scene)];
+	}
+
+	// The crosswalk selected and the one hovered outlined where the drawing
+	// now has them; a selected one no longer drawn is let go.
+	private refreshCrosswalks() {
+		const list = this.crosswalks();
+		const find = (key: string | null) => list.find((cw) => cw.key === key) ?? null;
+		const selected = find(this.selectedCrosswalk);
+		this.selectedCrosswalk = selected?.key ?? null;
+		const hovered = this.hoveredCrosswalk === selected?.key ? null : find(this.hoveredCrosswalk);
+		this.crosswalkRenderer.show('selected', selected);
+		this.widthRenderer.show(widthHandles(this));
+		this.crosswalkRenderer.show('hover', hovered, this.mode === 'bulldoze' ? 'danger' : 'hover');
+	}
+
+	selectCrosswalk(key: string | null) {
+		if (key) this.clearSelection();
+		this.selectedCrosswalk = key;
+		this.refreshCrosswalks();
+	}
+
+	// A crosswalk is selected on its own: selecting anything more lets it go,
+	// or a crosswalk's ring (one its road is too short to draw).
+	private dropCrosswalks() {
+		if (this.selectedCrosswalk) this.selectCrosswalk(null);
+		for (const id of this.selectedNodes)
+			if (this.graph.nodes.get(id)?.crosswalk) this.deselectNode(id);
+	}
+
+	setHoveredCrosswalk(key: string | null) {
+		if (this.hoveredCrosswalk === key) return;
+		this.hoveredCrosswalk = key;
+		this.refreshCrosswalks();
 	}
 
 	// A node ring's radius in world units at the current zoom: a fixed size on
@@ -913,6 +973,7 @@ export class Editor {
 	}
 
 	selectNode(nodeId: string) {
+		this.dropCrosswalks();
 		this.selectedNodes.add(nodeId);
 		this.nodeRenderer.setSelected(nodeId, true);
 		this.refreshRevealedNodes();
@@ -951,6 +1012,7 @@ export class Editor {
 	}
 
 	selectSegment(segmentId: string) {
+		this.dropCrosswalks();
 		this.selectedSegments.add(segmentId);
 		this.refreshSelectionVisuals();
 		this.refreshRevealedNodes();
@@ -964,6 +1026,7 @@ export class Editor {
 	}
 
 	clearSelection() {
+		if (this.selectedCrosswalk) this.selectCrosswalk(null);
 		this.highlightedLane = null;
 		this.nodeRenderer.clearSelection();
 		this.selectionRenderer.clear();
@@ -1057,6 +1120,7 @@ export class Editor {
 		this.taperRenderer?.light(at('taper'), state);
 		this.offsetRenderer?.light(at('offset'), state);
 		this.crossingRenderer?.light(at('crossing'), state);
+		this.widthRenderer?.light(at('width'), state);
 	}
 
 	refreshSelectionVisuals() {
@@ -1087,6 +1151,11 @@ export class Editor {
 	}
 
 	deleteSelected() {
+		// A mouth zebra, picked but not among the drawn crosswalks, stays.
+		const crosswalk = drawnCrosswalks(this.roadRenderer.derived).find(
+			(cw) => cw.key === this.selectedCrosswalk
+		);
+		if (crosswalk) removeCrosswalk(this.graph, crosswalk);
 		const nodesToCheck = new SvelteSet<string>();
 		const deletedSegments = new SvelteSet<string>();
 

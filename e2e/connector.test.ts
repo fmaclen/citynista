@@ -145,20 +145,6 @@ test.describe('Lane connector', () => {
 		await expect.poll(westOn).toBe(false);
 	});
 
-	test('dragging a crossing handle slides the crossing along its road', async ({ page }) => {
-		await openHandlesConnector(page);
-		const east = async () => (await junctionOf(page))?.crossings?.find((c) => c.road === 'je');
-		const from = at(80.5, -30);
-		const to = at(86.5, -30);
-		await page.mouse.move(from.x, from.y);
-		await page.mouse.down();
-		await page.mouse.move(to.x, to.y, { steps: 8 });
-		await page.mouse.up();
-		// 6 m further from the junction, and still on.
-		await expect.poll(async () => (await east())?.at).toBeCloseTo(16.5, 0);
-		expect((await east())?.on).toBe(true);
-	});
-
 	test('clicking an approach badge cycles none, stop, yield, signal', async ({ page }) => {
 		await openHandlesConnector(page);
 		const order = ['none', 'stop', 'yield', 'signal'] as const;

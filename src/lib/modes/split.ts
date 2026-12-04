@@ -2,14 +2,22 @@ import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
 import type { Segment } from '../core/segment.svelte';
 import type { ModeHandlers } from './types';
-import { nodeHitAt, segmentHitAt } from './picking';
+import { crosswalkHitAt, nodeHitAt, segmentHitAt } from './picking';
 import { splitSegment } from '../core/crossings';
-import { addCrosswalk, crosswalkNear } from '../core/crosswalks';
+import {
+	addCrosswalk,
+	crosswalkDepth,
+	drawnCrosswalks,
+	gapBetween,
+	leastDepth,
+	metWidths
+} from '../core/crosswalks';
+import { crosswalkCorners } from '../road-model/road';
 import { carries } from '../core/lane-types';
-import { crosswalkPlace, roadAt, type ShownCrosswalk } from '../core/road-line';
+import { crosswalkPlace, roadAt } from '../core/road-line';
 import { crosswalkShown } from '../core/place';
-import { CROSSING_DEPTH } from '../road-model/approach';
-import { bandOutline, NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
+import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
+import { bandOutline } from '../rendering/crosswalk-renderer';
 import { DANGER_COLOR, SELECT_COLOR } from '../rendering/editor-palette';
 
 // Sit the marker at the node ring's exact height so it doesn't drift on screen
@@ -19,17 +27,19 @@ const MARKER_Y = NODE_Y_OFFSET;
 // Split cuts a road where it is clicked, clear of its ends. The Crosswalk
 // tool (`crosswalk`) picks car roads only, adding a crosswalk point there
 // instead (core/crosswalks.ts) and cutting nothing, anywhere along the road
-// but where one already lies (crosswalkNear): one too near an end is drawn
-// at the nearest place with room.
+// clear of the crosswalks there: one too near an end is drawn at the
+// nearest place with room.
 //
 // Split previews the node the cut makes: a node ring, sized on screen like
-// one. The Crosswalk tool previews the band the click makes, outlined as a
-// placed crosswalk is, where it will be drawn (crosswalkPlace in
-// road-line.ts): square across the whole road, standard deep, as a
-// crosswalk with no footpath joined is. On a road with no room to draw one
-// (crosswalkShown in core/place.ts), or merged into a junction, it previews
-// the ring the click leaves instead. Where one already lies the preview is
-// red and a click adds none; over a crosswalk's own band or ring that
+// one. The Crosswalk tool previews the crosswalk the click makes, outlined
+// as a placed one is (crosswalkCorners in road-model/road.ts), where it
+// will be drawn (crosswalkPlace in road-line.ts), as deep as a crosswalk
+// with no footpath joined is (crosswalkDepth in core/crosswalks.ts). On a
+// road with no room to draw one (crosswalkShown in core/place.ts), or
+// merged into a junction, it previews the ring the click leaves instead.
+// Nearer another crosswalk drawn than two keep apart (gapBetween in
+// core/crosswalks.ts) the preview is red and a click adds none; over a
+// crosswalk, or the ring of one its road is too short to draw, that
 // crosswalk is outlined, as Select hovers it.
 export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers {
 	const markerMaterial = new THREE.MeshBasicMaterial({
@@ -66,9 +76,11 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		clear();
 
 		if (crosswalk) {
-			const { node } = nodeHitAt(editor, worldX, worldZ, (n) => !!n.crosswalk);
-			editor.setHoveredNode(node?.id ?? null);
-			if (node) return;
+			const ring = nodeHitAt(editor, worldX, worldZ, (n) => !!n.crosswalk).node;
+			const on = !ring && crosswalkHitAt(editor, worldX, worldZ);
+			editor.setHoveredNode(ring?.id ?? null);
+			editor.setHoveredCrosswalk(on ? on.key : null);
+			if (ring || on) return;
 		}
 		const { segment, score, near } = segmentHitAt(
 			editor,
@@ -90,11 +102,16 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			const derived = editor.roadRenderer.derived;
 			const geo = derived?.geos.get(segment.id);
 			const span = derived?.spans.get(segment.id);
-			const { along } = crosswalkPlace(editor.graph, derived, segment, near.t)!;
-			const shown = geo && span ? crosswalkShown(geo, span, along, CROSSING_DEPTH) : null;
+			// As deep as it will be drawn, with no footpath joined yet.
+			const depth = crosswalkDepth(leastDepth(metWidths(editor.graph, segment)));
+			const { along } = crosswalkPlace(editor.graph, derived, segment, near.t, depth)!;
+			const shown = geo && span ? crosswalkShown(geo, span, along, depth) : null;
 			// A road merged into a junction draws none, its ring showing there.
-			const band = shown && editor.roadRenderer.scene?.road(segment.id) ? bandOf(shown) : null;
-			const blocked = !!crosswalkNear(editor.graph, derived, segment, near.t);
+			const drawn = shown && geo && editor.roadRenderer.scene?.road(segment.id);
+			const band = drawn ? crosswalkCorners(geo.road, geo.path, along, depth) : null;
+			const blocked = drawnCrosswalks(derived).some(
+				(cw) => cw.road === segment.id && Math.abs(cw.along - along) < gapBetween(cw.depth, depth)
+			);
 			editor.crosswalkPreview = { band, blocked };
 			markerMaterial.color.setHex(blocked ? DANGER_COLOR : SELECT_COLOR);
 			if (band) {
@@ -145,9 +162,11 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			splitSegment(editor.graph, editor.roadRenderer.derived, target.segment, target.t, node.id);
 		clear();
 		editor.rebuildRoads();
-		// Select the fresh node so the cut or crosswalk reads as confirmed.
+		// Select the fresh node or crosswalk so the cut or crosswalk reads as
+		// confirmed.
 		editor.clearSelection();
-		editor.selectNode(node.id);
+		if (crosswalk) editor.selectCrosswalk(node.id);
+		if (!editor.selectedCrosswalk) editor.selectNode(node.id);
 		editor.graph.save();
 	};
 
@@ -158,6 +177,7 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 	const cleanup = () => {
 		clear();
 		editor.setHoveredNode(null);
+		editor.setHoveredCrosswalk(null);
 		editor.sceneManager.scene.remove(marker);
 		editor.sceneManager.screenSized.delete(marker);
 		editor.sceneManager.scene.remove(outline);
@@ -167,15 +187,4 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 	};
 
 	return { onMouseDown, onMouseMove, onKeyDown, cleanup };
-}
-
-// A drawn crosswalk's band, four corners in order round it: its two ends
-// each moved half its depth either way along the road, as road-model/road.ts
-// lays its body.
-function bandOf({ left, right, normal, depth }: ShownCrosswalk) {
-	const along = { x: normal.y, y: -normal.x };
-	return [left, right, right, left].map((p, i) => {
-		const k = ((i < 2 ? 1 : -1) * depth) / 2;
-		return { x: p.x + along.x * k, y: p.y + along.y * k };
-	});
 }
