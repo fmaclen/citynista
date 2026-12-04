@@ -55,6 +55,21 @@ const NODE_SEGMENTS = 48;
 export function nodeRingGeometry() {
 	return new THREE.RingGeometry(NODE_RING_PX - RING_THICKNESS_PX, NODE_RING_PX, NODE_SEGMENTS);
 }
+
+// A crosswalk band's outline (`inner`, its four corners in order round it):
+// a ring's stroke at `wpp` world units per pixel, just outside it, on the
+// ground plane.
+export function bandOutline(inner: Pt[], wpp: number) {
+	const out = grown(inner, RING_THICKNESS_PX * wpp);
+	const positions = [0, 1, 2, 3].flatMap((i) => {
+		const j = (i + 1) % 4;
+		return [out[i], out[j], inner[j], out[i], inner[j], inner[i]].flatMap((q) => [q.x, 0, q.y]);
+	});
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+	return geometry;
+}
+
 // Above every road layer so hover/selection rings are never hidden under the
 // road.
 export const NODE_Y_OFFSET = 0.4;
@@ -131,14 +146,8 @@ export class NodeRenderer {
 		const mesh = this.meshes.get(nodeId);
 		const inner = this.bands.get(nodeId);
 		if (!mesh?.visible || !inner) return;
-		const out = grown(inner, RING_THICKNESS_PX * this.wpp);
-		const positions = [0, 1, 2, 3].flatMap((i) => {
-			const j = (i + 1) % 4;
-			return [out[i], out[j], inner[j], out[i], inner[j], inner[i]].flatMap((q) => [q.x, 0, q.y]);
-		});
 		if (mesh.geometry !== this.geometry) mesh.geometry.dispose();
-		mesh.geometry = new THREE.BufferGeometry();
-		mesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+		mesh.geometry = bandOutline(inner, this.wpp);
 	}
 
 	createNode(node: Node) {

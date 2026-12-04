@@ -169,6 +169,70 @@ test('the Crosswalk tool places one by hand, and a path drawn onto its end joins
 	expect((await crosswalks(page)).points).toHaveLength(2);
 });
 
+test('the Crosswalk tool previews the band a click makes, red where one lies, and outlines one hovered', async ({
+	page
+}) => {
+	const tee = streetOf('street');
+	tee.nodes.push(
+		{ id: 'c', x: 0, y: 0 },
+		{ id: 'n', x: 0, y: -60 },
+		{ id: 'cw', x: 30, y: 0, crosswalk: { road: 'east', t: 0.5 } },
+		{ id: 's0', x: -40, y: 40 },
+		{ id: 's1', x: -37, y: 40 }
+	);
+	tee.segments = [
+		// Bent, so the band lands on a curve.
+		{
+			id: 'west',
+			startNodeId: 'w',
+			endNodeId: 'c',
+			lanes: createLanesFrom('street'),
+			controlX: -30,
+			controlY: 40
+		},
+		{ id: 'east', startNodeId: 'c', endNodeId: 'e', lanes: createLanesFrom('street') },
+		{ id: 'north', startNodeId: 'c', endNodeId: 'n', lanes: createLanesFrom('street') },
+		{ id: 'stub', startNodeId: 's0', endNodeId: 's1', lanes: createLanesFrom('street') }
+	];
+	await openGraph(page, tee, 'topdown&model&cam=0,0,4');
+	await page
+		.locator('nav')
+		.getByTitle(/^Crosswalk/)
+		.click();
+	const look = async () => (await editorLook(page)).preview;
+	// On a crosswalk's band, that crosswalk is outlined, as Select hovers it.
+	const on = at(30, 2);
+	await page.mouse.move(on.x, on.y);
+	await expect
+		.poll(async () => (await editorLook(page)).nodes)
+		.toEqual([{ id: 'cw', tone: 'hover', outline: true }]);
+	expect(await look()).toBeNull();
+	// Beside the junction, the band is previewed clear of it, where the
+	// click draws it.
+	const aim = at(-3.5, 4.5);
+	await page.mouse.move(aim.x, aim.y);
+	await expect.poll(async () => (await look())?.blocked).toBe(false);
+	const { band } = (await look())!;
+	await page.screenshot({ path: 'test-results/crosswalk-preview.png' });
+	await page.mouse.click(aim.x, aim.y);
+	const placed = (await crosswalks(page)).points.find((p) => p.id !== 'cw')!;
+	const scene = new Drawing((await roadModel(page))!);
+	scene.build();
+	const body = scene.road('west')!.crossings.find((c) => c.node === placed.id)!.body[0];
+	// Corner by corner, as the stripes' body is laid.
+	expect(band).toHaveLength(4);
+	band!.forEach((p, i) => expect(gap(p, body[i])).toBeLessThan(1e-3));
+	// Aimed there again, it would be drawn on that one: red.
+	await page.mouse.move(640, 700);
+	await page.mouse.move(aim.x, aim.y);
+	await expect.poll(async () => (await look())?.blocked).toBe(true);
+	await page.screenshot({ path: 'test-results/crosswalk-preview-refused.png' });
+	// A street too short to draw one previews no band.
+	const stub = at(-38.5, 40);
+	await page.mouse.move(stub.x, stub.y);
+	await expect.poll(look).toEqual({ band: null, blocked: false });
+});
+
 test('a footpath selected with its crosswalk keeps its band on its end as the crosswalk slides', async ({
 	page
 }) => {

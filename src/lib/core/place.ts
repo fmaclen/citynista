@@ -368,6 +368,20 @@ export interface Derived extends Drawn {
 	crossings: Map<string, NodeCrossing[]>;
 }
 
+// How a crosswalk point `depth` deep, `at` metres along its built road
+// (`geo`, spanning `span`), is drawn: square across the road's whole width
+// there. Null on a road too short to have room for it (crossingRoom in
+// road-model/approach.ts).
+export function crosswalkShown(geo: RoadGeo, span: Span, at: number, depth: number) {
+	if (span.length < 2 * crossingRoom(depth)) return null;
+	const f = frameAt(geo.path, at);
+	const across = crossSection(geo.road, at);
+	const left = offsetPoint(f.p, f.n, across[0].left);
+	const right = offsetPoint(f.p, f.n, across[across.length - 1].right);
+	const point = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
+	return { point, normal: f.n, left, right, depth, along: at };
+}
+
 // A crossing as the editor sees it: stored or default (`auto`), on or off,
 // and where along its road it landed (`place`, metres from the road's start)
 // when it is drawn.
@@ -869,9 +883,9 @@ export class PlaceBuilder {
 		return built;
 	}
 
-	// Crosswalk points (core/crosswalks.ts): each is drawn square across the
-	// whole of its road at its place, or the nearest place the built road
-	// has room for one; none on a road too short. That is the one answer for
+	// Crosswalk points (core/crosswalks.ts): each is drawn at its place, or
+	// the nearest place the built road has room for one, as crosswalkShown
+	// lays it; none on a road too short. That is the one answer for
 	// where it is (`shown`, read by crosswalkAt in road-line.ts). A crosswalk
 	// is as deep as the widest footpath joined to it, never shallower than
 	// CROSSING_DEPTH, and needs room for that depth along its road.
@@ -894,15 +908,12 @@ export class PlaceBuilder {
 			const shape = c && cars.geos.get(c.road);
 			const ends = c ? graph.anchors.on(node.id) : [];
 			const depth = Math.max(CROSSING_DEPTH, ...ends.map((end) => widestAt(graph, end)));
+			if (!c || !curve || !span || !shape) continue;
 			const room = crossingRoom(depth);
-			if (!c || !curve || !span || !shape || span.length < 2 * room) continue;
 			const at = crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span, room);
-			const f = frameAt(shape.path, at);
-			const across = crossSection(shape.road, at);
-			const left = offsetPoint(f.p, f.n, across[0].left);
-			const right = offsetPoint(f.p, f.n, across[across.length - 1].right);
-			const point = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
-			shown.set(crosswalkKey(c), { point, normal: f.n, left, right, depth, along: at });
+			const here = crosswalkShown(shape, span, at, depth);
+			if (!here) continue;
+			shown.set(crosswalkKey(c), here);
 			bands.push({ node: node.id, road: c.road, at, depth, control: c.control });
 		}
 		const drawn = { shown, spans: cars.spans };

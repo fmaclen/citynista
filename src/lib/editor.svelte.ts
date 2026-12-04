@@ -116,6 +116,10 @@ export class Editor {
 	currentTaperHandles: SetbackHandle[] = [];
 	// The handle last lit for its state (lightHandle); null when all rest.
 	litHandle: { ref: HandleRef; state: HandleState } | null = null;
+	// The Crosswalk tool's preview (modes/split.ts): the band a click there
+	// makes (null on a road with no room to draw one, which shows a ring),
+	// and whether a crosswalk already there refuses it.
+	crosswalkPreview: { band: { x: number; y: number }[] | null; blocked: boolean } | null = null;
 	// The junction being edited in connector mode (modes/connector.ts), and
 	// the lane dots it shows there.
 	connectorNodeId: string | null = null;
