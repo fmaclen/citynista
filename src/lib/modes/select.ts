@@ -44,24 +44,28 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let dragDistance = 0;
 	// The footpath node a lone one is dragged onto, if any.
 	let onto: Node | null = null;
-	// A move that lays a road across another of its kind where the two did
-	// not cross as the press began is refused (watchCrossings in
-	// core/crossings.ts): the roads that would show red while held, and let
-	// go there, the graph and the selection go back to how the press found
-	// them, with no undo step. `found` is the selection before the press.
+	// A move that lays a road across another of its kind, or leaves it lying
+	// over one, where the two did not as the press began is refused
+	// (watchCrossings in core/crossings.ts): the roads that would show red
+	// while held, and let go there, the graph and the selection go back to
+	// how the press found them, with no undo step. A lone footpath node held
+	// on another is read as the one it becomes when let go (weld). `found` is
+	// the selection before the press.
 	let found = { nodes: [] as string[], segments: [] as string[], crosswalk: null as string | null };
-	let check: (() => Set<string>) | null = null;
+	let check: ReturnType<typeof watchCrossings> | null = null;
 	const watch = (roads: Iterable<string>) => {
-		check = watchCrossings(editor.graph, roads);
+		check = watchCrossings(editor.graph, roads, () => editor.roadRenderer.derived!);
 	};
+	const refused = () =>
+		check?.(onto ? [...editor.selectedNodes, onto.id] : undefined) ?? new Set<string>();
 	// Whether the move held is refused, its last frame checked; it is then
 	// no longer watched.
 	const refusedAtEnd = () => {
 		flushApply();
-		const refused = !!check && check().size > 0;
+		const held = refused().size > 0;
 		check = null;
 		editor.showRefused([]);
-		return refused;
+		return held;
 	};
 
 	const marquee = createMarquee(editor, MARQUEE_COLOR, 0.4);
@@ -394,7 +398,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	const applyChanges = () => {
 		editor.rebuildRoads();
 		editor.refreshSelectionVisuals();
-		if (check) editor.showRefused(check());
+		if (check) editor.showRefused(refused());
 	};
 
 	// A drag mutates node positions cheaply on every mousemove but the rebuild

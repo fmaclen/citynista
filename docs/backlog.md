@@ -367,16 +367,32 @@ exclusion.
   road where it lies red, across the other road with no junction between
   them; letting go puts the screen back and shows nothing unsaved, but
   reopening the city brings the overlap back.
-- **idea** — A move lays a road over another unrefused wherever only a road
-  end meets the other, as a road end drawn there joins nothing: a short
-  street dropped along a longer one, on or near its line; a junction dropped
-  on a road's line; a road end pushed through another until 6 m past its
-  line (`ENDPOINT_EXCLUSION`). Refusing these would refuse a road end
-  dragged onto a road too, which today lies there unjoined; decide with
-  whether dragging an end onto a road should connect it.
-- **later** — A move is checked against the pairs of roads crossing as it
-  began, not the places: a road already across another, bent to cross it
-  again, is not refused.
+- **later** — Legs of one junction dragged almost onto each other are not
+  refused: the junction reaches along both until they part, so two legs a
+  few degrees apart become one long unmarked slab, and a junction dropped
+  beside a road one of its short legs runs along grows into that road's
+  junction. Refusing a moved road the move leaves with nothing drawn would
+  catch the slab, but also a short leg a junction swallows at 35°; it waits
+  on #89.
+- **later** — Two roads leaving one node may be dragged to lie over each other
+  unrefused within (hA + hB) / sin θ of it (`sharedReach` in
+  `core/crossings.ts`), however far that reaches at a few degrees: two
+  footpaths along each other, or one bent to leave along the other that
+  parts from it and meets it again 80 m on. Excusing only the contact that
+  runs on unbroken from the node would catch these.
+- **later** — A footpath end dragged up beside another path, square end just
+  clear of it, is not refused though its round cap (the node's joint) laps
+  the other by up to half its width: refusing a move reads the paths'
+  bodies, not their joints.
+- **later** — Drawing or pasting a road along another of its kind leaves it
+  lying over that road, joined to nothing; a move there is refused.
+- **later** — `liesOver` in `core/crossings.ts` reads one road's body over
+  another's as `overlapOf` in `core/setbacks.ts` does, with its own
+  projection: one reading would serve both once #89 settles how far a
+  junction reaches. Its `OVER_BY` has to stay above setbacks' `OVER`.
+- **later** — A move is checked against the pairs of roads crossing or lying
+  over each other as it began, not the places: a road already across
+  another, bent to cross it again, is not refused.
 - **later** — A lone footpath end welded onto another (`weld` in
   `modes/select.ts`) can move a path end narrower than its neighbour by a
   metre or two as it is redrawn, after the held move was checked, and lay it

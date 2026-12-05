@@ -2,11 +2,12 @@ import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
 import type { Node } from './node.svelte';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
-import { closestOnRoad, nodePoint, roadAt, roadLine, type Drawn } from './road-line';
+import { closestOnRoad, nodePoint, roadAt, roadLine, type Drawn, type Pt } from './road-line';
 import { rehome } from './anchors';
 import { mapJunction } from './junction-data';
 import { getTotalWidth } from './lane-template';
 import { carries } from './lane-types';
+import type { Derived } from './place';
 
 const SAMPLES = 50;
 // Crossings this close to an existing endpoint are already junctions.
@@ -77,22 +78,26 @@ export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Ite
 	return changedGraph;
 }
 
-// A move may not lay a road across one of its kind where the two did not
-// cross when it began; draw and paste join there instead (resolveCrossings).
-// Two roads cross where either test there finds them: a road passes over a
-// node of the other (`nodePasses`), or they cross mid-span
-// (`crossingsAmong`). Only a road whose line the move changed is tested
-// against the others, so a road end moved onto a road that stays put lies
-// there, crossing nothing, as it would after a draw.
+// A move may not lay a road across one of its kind, nor leave its body lying
+// over one, where the two did not do so when it began; draw and paste join
+// where roads cross instead (resolveCrossings), and leave roads alongside
+// as they lie. Two roads cross where either test there finds them: a road
+// passes over a node of the other (`nodePasses`), or they cross mid-span
+// (`crossingsAmong`). It lies over another where their bodies as drawn
+// overlap (`liesOver`). Only a road the move changed is tested against the others, so a road
+// that stays put is never the one refused.
 //
-// Given the roads a move reshapes, this returns a check to run on each frame:
-// the moved roads that cross a road now that they did not cross as it was
-// called. The move may reshape the roads at their nodes too (one attached at
-// an edge follows its road's shape there), and the footpaths those carry:
-// ends joined to their sides or to crosswalks on them (core/anchors.ts). Each
-// frame reads those roads again; the rest stay put, read once as it is called
-// and only box-tested each frame.
-export function watchCrossings(graph: Graph, moving: Iterable<string>) {
+// Given the roads a move reshapes and the build as it stands (`built`),
+// this returns a check to run on each frame once it is built: the moved
+// roads that cross or lie over a road now that they did not as it was
+// called, each reason excused apart; `joining`, two footpath nodes it is
+// about to make one, read as one already. The move may reshape the roads at
+// their nodes too (one attached at an edge follows its road's shape there),
+// and the footpaths those carry: ends joined to their sides or to crosswalks
+// on them (core/anchors.ts). Each frame reads those roads again; the rest
+// stay put, their lines read once as it is called and box-tested each frame,
+// a body read only where a moved one's box meets theirs.
+export function watchCrossings(graph: Graph, moving: Iterable<string>, built: () => Derived) {
 	const segments = (ids: Iterable<string>) =>
 		[...ids].flatMap((id) => graph.segments.get(id) ?? []);
 	const endsOf = (roads: Segment[]) => new Set(roads.flatMap((s) => [s.startNodeId, s.endNodeId]));
@@ -115,12 +120,18 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>) {
 		graph,
 		[...graph.nodes.values()].filter((node) => !ends.has(node.id))
 	);
+	const stillBoxes = still.map(({ segment, box }) => {
+		const w = getTotalWidth(segment.lanes) / 2;
+		return { segment, box: { x0: box.x0 - w, y0: box.y0 - w, x1: box.x1 + w, y1: box.y1 + w } };
+	});
 
-	// Each road crossing another, of the watched roads whose line differs
-	// from `from` (every one, with none given), by the two ids, that road's
-	// first. Which road crossed is kept: a road that stays put, passing over
-	// the end of one that moves, excuses nothing that road then crosses.
-	const crossing = (from?: Map<Segment, PolylinePoint[]>) => {
+	// Each road crossing or lying over another, of the watched roads whose
+	// line differs from `from` (every one, with none given), by the two ids,
+	// that road's first, and the reason. Which road it was is kept: a road
+	// that stays put, passing over the end of one that moves, excuses nothing
+	// that road then crosses.
+	const crossing = (from?: Map<Segment, PolylinePoint[]>, joining?: string[]) => {
+		const build = built();
 		const pairs = new Set<string>();
 		const lines = linesOf(graph, watched);
 		const moved = lines.filter(({ segment, line }) => {
@@ -140,19 +151,146 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>) {
 		];
 		for (const pass of nodePasses(graph, moved, nodes))
 			for (const other of graph.nodes.get(pass.nodeId)?.connectedSegments ?? [])
-				pairs.add(`${pass.segment.id} ${other}`);
+				pairs.add(`${pass.segment.id} ${other} across`);
 		for (const c of crossingsAmong(graph, moved, graph, [...still, ...lines]))
-			pairs.add(`${c.segmentA.id} ${c.segmentB.id}`);
+			pairs.add(`${c.segmentA.id} ${c.segmentB.id} across`);
+		const changed = new Set(moved.map((l) => l.segment));
+		const mine = bodiesOf(build, watched);
+		const movers = mine.filter((body) => changed.has(body.segment));
+		const near = stillBoxes.filter(({ box }) => movers.some((a) => overlaps(a.box, box)));
+		const bodies = [
+			...mine,
+			...bodiesOf(
+				build,
+				near.map((l) => l.segment)
+			)
+		];
+		for (const a of movers)
+			for (const b of bodies)
+				if (
+					a.segment !== b.segment &&
+					a.car === b.car &&
+					overlaps(a.box, b.box) &&
+					liesOver(graph, a, b, joining)
+				)
+					pairs.add(`${a.segment.id} ${b.segment.id} over`);
 		return { pairs, lines };
 	};
 
 	const { pairs: before, lines } = crossing();
 	const from = new Map(lines.map((l) => [l.segment, l.line]));
-	return () => {
+	return (joining?: string[]) => {
 		const refused = new Set<string>();
-		for (const pair of crossing(from).pairs) if (!before.has(pair)) refused.add(pair.split(' ')[0]);
+		for (const pair of crossing(from, joining).pairs)
+			if (!before.has(pair)) refused.add(pair.split(' ')[0]);
 		return refused;
 	};
+}
+
+// A body is read in straight pieces no longer than PIECE metres, boxed
+// together RUN at a time, so a long road is read only where another lies
+// near it.
+const PIECE = 16;
+const RUN = 16;
+
+// The roads' bodies as drawn (a road merged away inside a junction is
+// not): each road's edges, its path cut into straight pieces, each with the
+// box round its stretch of the body, in runs, and whether it is a car road.
+function bodiesOf(build: Derived, roads: Segment[]) {
+	const shown = new Set(build.place.roads);
+	return roads.flatMap((segment) => {
+		const geo = build.geos.get(segment.id);
+		if (!geo || !shown.has(geo.road)) return [];
+		// Where its edges lie across its line, a distance along it.
+		const { lanes, offset, lean = 0 } = geo.road;
+		const total = lanes.reduce((sum, l) => sum + l.width, 0);
+		const edges = (d: number) => {
+			const lo = offset + lean * d - total / 2;
+			return [lo, lo + total];
+		};
+		const reach = Math.max(...[0, geo.path.length].flatMap(edges).map(Math.abs));
+		const grown = (pts: Pt[]) => {
+			const { x0, y0, x1, y1 } = boxOf(pts);
+			return { x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach };
+		};
+		const { pts, s, length: whole } = geo.path;
+		const pieces = pts.slice(1).flatMap((end, i) => {
+			const span = s[i + 1] - s[i];
+			const t = { x: (end.x - pts[i].x) / (span || 1), y: (end.y - pts[i].y) / (span || 1) };
+			const cuts = Math.max(1, Math.ceil(span / PIECE));
+			const length = span / cuts;
+			return Array.from({ length: cuts }, (_, k) => {
+				const at = (d: number) => ({ x: pts[i].x + t.x * d, y: pts[i].y + t.y * d });
+				const [p0, p1] = [at(length * k), at(length * (k + 1))];
+				const [from, n] = [s[i] + length * k, { x: -t.y, y: t.x }];
+				return { p0, p1, from, length, t, n, box: grown([p0, p1]) };
+			});
+		});
+		const runs = [];
+		for (let i = 0; i < pieces.length; i += RUN) {
+			const run = pieces.slice(i, i + RUN);
+			runs.push({ pieces: run, box: grown(run.flatMap((p) => [p.p0, p.p1])) });
+		}
+		const car = carries(segment.lanes);
+		return [{ segment, edges, whole, runs, box: grown(pts), car }];
+	});
+}
+
+type Body = ReturnType<typeof bodiesOf>[number];
+type Piece = Body['runs'][number]['pieces'][number];
+
+// A spot lies over a road by more than this (or a quarter of that road's
+// width) inside its edges: roads drawn edge to edge only touch. It stays
+// above OVER in core/setbacks.ts, where a junction's reach reads contact.
+const OVER_BY = 0.25;
+
+// Whether either road's body lies over the other's: read about a metre at a
+// time along each, at its edges, its middle and between, a spot further
+// than OVER_BY inside the other's edges and short of its ends, each piece of
+// one read against the pieces of the other near it. The bodies are as
+// drawn, each trimmed back from its nodes, so roads meeting at a junction
+// overlap mostly inside its ground, which reaches along them until they
+// part (core/setbacks.ts). Contact near a node the two share is that
+// node's all the same (`sharedReach`): footpaths are drawn untrimmed, and
+// two car roads leaving a junction almost together still lie over each
+// other where their far junctions stop them.
+function liesOver(graph: Graph, a: Body, b: Body, joining?: string[]) {
+	let shared: ReturnType<typeof sharedReach> | undefined;
+	const atJoint = (p: Pt) =>
+		(shared ??= sharedReach(graph, a.segment, b.segment, joining)).some(
+			(c) => Math.hypot(p.x - c.x, p.y - c.y) < c.reach
+		);
+	const inside = (p: Pt, { edges, whole }: Body, near: Piece[]) =>
+		near.some(({ p0, from, length, t, n }) => {
+			const along = (p.x - p0.x) * t.x + (p.y - p0.y) * t.y;
+			if (along < 0 || along > length) return false;
+			if (from + along < 1e-6 || from + along > whole - 1e-6) return false;
+			const side = (p.x - p0.x) * n.x + (p.y - p0.y) * n.y;
+			const [lo, hi] = edges(from + along);
+			const over = Math.min(OVER_BY, (hi - lo) / 4);
+			return side > lo + over && side < hi - over;
+		});
+	const into = (mine: Body, theirs: Body) =>
+		mine.runs.some((run) => {
+			const close = theirs.runs.filter((r) => overlaps(run.box, r.box)).flatMap((r) => r.pieces);
+			return run.pieces.some(({ p0, from, length, t, n, box }) => {
+				const near = close.filter((q) => overlaps(box, q.box));
+				if (!near.length) return false;
+				const steps = Math.max(2, Math.ceil(length));
+				for (let k = 0; k <= steps; k++) {
+					const d = (length * k) / steps;
+					const [lo, hi] = mine.edges(from + d);
+					for (const q of [0, 0.25, 0.5, 0.75, 1]) {
+						const x = lo + (hi - lo) * q;
+						const p = { x: p0.x + t.x * d + n.x * x, y: p0.y + t.y * d + n.y * x };
+						if (!inside(p, theirs, near)) continue;
+						if (!atJoint(p)) return true;
+					}
+				}
+				return false;
+			});
+		});
+	return into(a, b) || into(b, a);
 }
 
 // Each road that passes over one of `nodes` of other roads of its kind,
@@ -288,7 +426,7 @@ function sampleRoad(graph: Graph, segment: Segment): PolylinePoint[] | null {
 
 type Box = ReturnType<typeof boxOf>;
 
-function boxOf(line: PolylinePoint[]) {
+function boxOf(line: { x: number; y: number }[]) {
 	const xs = line.map((p) => p.x);
 	const ys = line.map((p) => p.y);
 	return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
@@ -350,24 +488,39 @@ function isNearSegmentEndpoint(graph: Graph, segment: Segment, point: { x: numbe
 	return false;
 }
 
-// Whether a crossing of two roads lies near a node they share. From that
-// node the roads' bodies overlap until they are a whole half width each
-// apart: out to (wA + wB) / 2 / sin θ, θ the angle between them there. Each
-// road's line is never shifted further than its half width at the node, so
-// two roads sharing a node whose lines cross within that reach are only
+// Whether a crossing of two roads lies near a node they share
+// (`sharedReach`).
+const nearSharedNode = (graph: Graph, a: Segment, b: Segment, point: { x: number; y: number }) =>
+	sharedReach(graph, a, b, [], false).some(
+		(n) => Math.hypot(point.x - n.x, point.y - n.y) < n.reach
+	);
+
+// The nodes two roads share, each with how far from it they lie over each
+// other on leaving it: out to (hA + hB) / sin θ, θ the angle between them,
+// h each road's half width and (`shifted`) its shift there. A road's line
+// is never shifted further than its half width at the node, so two roads
+// sharing a node whose lines cross within the unshifted reach are only
 // crossing inside the junction they already make.
-function nearSharedNode(graph: Graph, a: Segment, b: Segment, point: { x: number; y: number }) {
-	for (const nodeId of [a.startNodeId, a.endNodeId]) {
-		if (nodeId !== b.startNodeId && nodeId !== b.endNodeId) continue;
-		const node = graph.nodes.get(nodeId);
-		const ta = roadAt(graph, a, a.startNodeId === nodeId ? 0 : 1)?.tangent;
-		const tb = roadAt(graph, b, b.startNodeId === nodeId ? 0 : 1)?.tangent;
-		if (!node || !ta || !tb) continue;
-		const sin = Math.abs(ta.x * tb.y - ta.y * tb.x);
-		const reach = (getTotalWidth(a.lanes) + getTotalWidth(b.lanes)) / 2 / sin;
-		if (Math.hypot(point.x - node.x, point.y - node.y) < reach) return true;
-	}
-	return false;
+// The two nodes of `joining`, which a move is about to make one, count as
+// one: a lone footpath end dropped on another's (modes/select.ts).
+function sharedReach(graph: Graph, a: Segment, b: Segment, joining: string[] = [], shifted = true) {
+	const same = (x: string, y: string) => x === y || (joining.includes(x) && joining.includes(y));
+	const ends = (s: Segment) =>
+		[0, 1].flatMap((t) => {
+			const node = graph.nodes.get(t ? s.endNodeId : s.startNodeId);
+			const at = roadAt(graph, s, t);
+			const half = getTotalWidth(s.lanes) / 2 + (shifted ? Math.abs(at?.shift ?? 0) : 0);
+			return node && at ? [{ node, tangent: at.tangent, half }] : [];
+		});
+	return ends(a).flatMap(({ node, tangent: ta, half }) =>
+		ends(b)
+			.filter(({ node: n }) => same(n.id, node.id))
+			.map(({ tangent: tb, half: other }) => ({
+				x: node.x,
+				y: node.y,
+				reach: (half + other) / Math.abs(ta.x * tb.y - ta.y * tb.x)
+			}))
+	);
 }
 
 export function intersectLineSegments(
