@@ -1,0 +1,93 @@
+{
+	"nodes": [
+		{
+			"id": "j",
+			"x": 0,
+			"y": 0
+		},
+		{
+			"id": "t",
+			"x": 0,
+			"y": -60
+		},
+		{
+			"id": "a",
+			"x": -10,
+			"y": 60
+		},
+		{
+			"id": "b",
+			"x": 10,
+			"y": 60
+		}
+	],
+	"segments": [
+		{
+			"id": "trunk",
+			"startNodeId": "j",
+			"endNodeId": "t",
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l0"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l1"
+				}
+			]
+		},
+		{
+			"id": "left",
+			"startNodeId": "a",
+			"endNodeId": "j",
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l0"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l1"
+				}
+			],
+			"controlX": -2,
+			"controlY": 30
+		},
+		{
+			"id": "right",
+			"startNodeId": "b",
+			"endNodeId": "j",
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l0"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l1"
+				}
+			],
+			"controlX": 2,
+			"controlY": 30
+		}
+	]
+}

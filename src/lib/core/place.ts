@@ -55,7 +55,7 @@ import {
 } from './segment-curve';
 import { crosswalkDepth, gapBetween, leastDepth, metWidths, sameCrossing } from './crosswalks';
 import type { Segment } from './segment.svelte';
-import { type Arm, linkSetbacks, setbacks, taperFor } from './setbacks';
+import { type Arm, linkSetbacks, parting, setbacks, taperFor } from './setbacks';
 import type { Control, JunctionCrossing, JunctionData, Lane as EditorLane } from './types';
 
 // The role says what a lane carries, the material what it is made of. A
@@ -425,6 +425,9 @@ export class PlaceBuilder {
 	// Whether a short road's two junctions touch (they merge), by road id,
 	// kept while both junctions stay the same.
 	private touching = new Map<string, { key: string; touching: boolean }>();
+	// How far each junction reaches along each of its roads (parting), by the
+	// road's place among its arms.
+	private parts = new Map<string, { key: string; reach: number[] }>();
 	private version = 0;
 	// Each road ending at a node of two sides, whole (not yet trimmed back
 	// from its nodes), numbered: that node's lanes are read off it.
@@ -686,6 +689,31 @@ export class PlaceBuilder {
 				? length / 2
 				: length - (trims.get(`${arm.segment.id}:${farEnd}`) ?? 0) - left;
 		};
+		// Roads still lying over each other where they stop (parting): the
+		// junction reaches along each as far as that asks and the road has
+		// room past the far node's setback, leaving the room its paint needs.
+		// Rooms are read off the trims above, so this reads the same whichever
+		// node comes first, and it comes before hand setbacks, so a handle's
+		// shortest includes it. Each node's reaches are kept while its roads
+		// and where they stop stay the same.
+		const left = Math.max(ROAD_LEFT, APPROACH_PAINT);
+		const reaches: [string, number][] = [];
+		const parts: typeof this.parts = new Map();
+		for (const [nodeId, arms] of armsAt) {
+			if (links.has(nodeId)) continue;
+			const keys = arms.map((a) => `${a.segment.id}:${a.end}`);
+			const stops = keys.map((k) => trims.get(k)!);
+			const read = arms.map((a, i) => `${keys[i]}|${madeOf.get(a.segment.id)}|${stops[i]}`).join();
+			let part = this.parts.get(nodeId);
+			if (part?.key !== read) part = { key: read, reach: parting(arms, stops) };
+			parts.set(nodeId, part);
+			part.reach.forEach((d, i) => {
+				const room = Math.max(0, roomOf(arms[i], left));
+				reaches.push([keys[i], Math.max(stops[i], Math.min(d, room))]);
+			});
+		}
+		this.parts = parts;
+		for (const [key, d] of reaches) trims.set(key, d);
 		// Junctions of three or more: a road's setback set by hand makes the
 		// junction bigger on it, never smaller than its curb corners need nor
 		// past the far node's setback, leaving the road room for the paint
@@ -700,7 +728,7 @@ export class PlaceBuilder {
 			for (const arm of arms) {
 				const key = `${arm.segment.id}:${arm.end}`;
 				const min = trims.get(key) ?? 0;
-				const max = Math.max(min, roomOf(arm, Math.max(ROAD_LEFT, APPROACH_PAINT)));
+				const max = Math.max(min, roomOf(arm, left));
 				limits.set(arm.segment.id, { min, max });
 				const value = set?.[arm.segment.id];
 				if (value !== undefined) hand.push([key, Math.min(max, Math.max(min, value))]);
