@@ -4,10 +4,10 @@
 import { lateral, sidePoint } from '../road-model/connect';
 import { NARROW } from '../road-model/defaults';
 import { endsOf, laneEndOf, type RoadGeo } from '../road-model/ends';
-import { TAPER, dot } from '../road-model/geometry';
+import { type PathSample, TAPER, dot, frameAt, project } from '../road-model/geometry';
 import type { End, Junction, Pt } from '../road-model/model';
 
-import type { Curve } from './segment-curve';
+import { type Curve, STEPS, pointAt } from './segment-curve';
 import type { Segment } from './segment.svelte';
 
 export interface Arm {
@@ -39,6 +39,11 @@ const MOUTH_ROOM = 0.5;
 // A road crossing another at a slant is trimmed as if it crossed no more
 // steeply than this (the sine of the angle between them).
 const MIN_SIN = 0.3;
+// A road without sidewalks lies over another where it does by more than
+// this: one that stops on another's curb line laps it by design. Two roads
+// lap most near their node, so as a drag takes the lap where one stops past
+// this, the junction's reach along it grows from nothing.
+const OVER = -CURB_GAP + 0.01;
 
 // Where two sides of a node meet (its lanes find their way across), how far
 // each side's lead road stops short: its side of the taper (`reach`: set by
@@ -56,7 +61,9 @@ export function linkSetbacks(a: Arm, b: Arm, reach: number[]) {
 
 // At a junction of three or more roads, how far each road stops short of the
 // node when nothing is set by hand: far enough for curb corners or for the
-// crossing roads' curb lines.
+// crossing roads' curb lines. These read each road as leaving straight, so
+// two that curve apart slowly (the legs of a Y) can still lie over each
+// other where they stop (parting, below).
 export function setbacks(arms: Arm[]) {
 	const out = new Map<Arm, number>();
 	// Each arm's straight-on partner: the most nearly opposite arm, if it is
@@ -109,6 +116,123 @@ export function setbacks(arms: Arm[]) {
 		out.set(arm, trim);
 	}
 	return out;
+}
+
+// Where two roads at a junction still lie over each other where they stop
+// (`trims`), the junction reaches along both until they are clear of each
+// other, by two rules. Each road is taken as far as it lies over the other
+// (all of it out from the node) without a break from where it stops. And
+// each is taken as far as it lies over the stretch so taken of the other,
+// so one that leaves clear of the other and swings back beside it is
+// covered too. Contact further out, past a stretch where they lie apart
+// (roads parting round a block and meeting again, or ending side by side),
+// is no part of this junction. Returns how far it reaches along each road,
+// in the order of `arms`.
+export function parting(arms: Arm[], trims: number[]) {
+	const reach = [...trims];
+	const bodies = arms.map(bodyOf);
+	const overlap = (i: number, k: number, to?: number) =>
+		overlapOf(arms[i], bodies[i], arms[k], bodies[k], to);
+	for (let i = 0; i < arms.length; i++)
+		for (let k = i + 1; k < arms.length; k++) {
+			const ri = clearAlong(arms[i], overlap(i, k), trims[i]);
+			const rk = clearAlong(arms[k], overlap(k, i), trims[k]);
+			if (ri === trims[i] && rk === trims[k]) continue;
+			// How far the far end of contact can lie from the node.
+			const near = (to: number) => to + bodies[i].wide + bodies[k].wide;
+			const ti = lastOver(arms[i], bodies[i], overlap(i, k, rk), trims[i], near(rk));
+			const tk = lastOver(arms[k], bodies[k], overlap(k, i, ri), trims[k], near(ri));
+			reach[i] = Math.max(reach[i], ri, ti);
+			reach[k] = Math.max(reach[k], rk, tk);
+		}
+	return reach;
+}
+
+// A road's line as drawn from its start, and where its width lies across
+// that line's right normal a distance along it: its shift blends linearly
+// from one end's to the other's (core/road-line.ts).
+function bodyOf({ curve, segment, end, full, roadway }: Arm) {
+	const line: PathSample = {
+		pts: curve.arc.map((_, i) => pointAt(curve, i / STEPS)),
+		s: curve.arc,
+		length: curve.length
+	};
+	const { offsetStart: o0, offsetEnd: o1 } = segment;
+	// Its widths as read at the node, less the shift there.
+	const off = end === 'start' ? o0 : o1;
+	const shift = (s: number) => o0 + ((o1 - o0) * s) / (curve.length || 1);
+	const at = (w: { lo: number; hi: number }) => (s: number) => ({
+		lo: w.lo - off + shift(s),
+		hi: w.hi - off + shift(s)
+	});
+	// How far any of it lies from its line, at most.
+	const wide = (full.hi - full.lo) / 2 + Math.max(Math.abs(o0), Math.abs(o1));
+	return { line, span: at(full), roadway: at(roadway), wide };
+}
+
+type Body = ReturnType<typeof bodyOf>;
+
+// Whether a road, cut across a distance from its node, lies over another
+// road out from the node, short of `to` and of its far end: by any amount
+// if it has sidewalks, by more than OVER if not. A road without sidewalks of
+// its own ends across another's sidewalk (it carries on there as a
+// crossing), so it is read against that road's roadway alone.
+function overlapOf(arm: Arm, own: Body, other: Arm, theirs: Body, to = Infinity) {
+	const { line } = theirs;
+	const [span, over] = arm.walks ? [theirs.span, 0] : [theirs.roadway, OVER];
+	return (d: number) => {
+		const s = arm.end === 'start' ? d : own.line.length - d;
+		const f = frameAt(own.line, s);
+		const { lo, hi } = own.span(s);
+		return [0, 0.25, 0.5, 0.75, 1].some((k) => {
+			const x = lo + (hi - lo) * k;
+			const p = { x: f.p.x + f.n.x * x, y: f.p.y + f.n.y * x };
+			const at = project(line, p).s;
+			const along = other.end === 'start' ? at : line.length - at;
+			if (along <= 0 || along >= Math.min(to, line.length)) return false;
+			const g = frameAt(line, at);
+			const across = (p.x - g.p.x) * g.n.x + (p.y - g.p.y) * g.n.y;
+			const { lo: l, hi: h } = span(at);
+			return across > l + over && across < h - over;
+		});
+	};
+}
+
+// The first distance from `from` on out along a road where it no longer lies
+// over (to a centimetre or so), or all of it if it never gets clear.
+function clearAlong(arm: Arm, over: (d: number) => boolean, from: number) {
+	let d = from;
+	while (d < arm.curve.length && over(d)) d += 1;
+	if (d === from) return from;
+	return d >= arm.curve.length ? arm.curve.length : edge(over, d - 1, d);
+}
+
+// How far out along a road from `from` it lies over (to a centimetre or so),
+// read a metre at a time; `from` where it doesn't. Where its middle lies
+// further than `near` from the node it can't, and it gets no closer by more
+// than it goes on, so the reading skips ahead.
+function lastOver(arm: Arm, own: Body, over: (d: number) => boolean, from: number, near: number) {
+	const length = arm.curve.length;
+	const node = own.line.pts[arm.end === 'start' ? 0 : STEPS];
+	let last = -1;
+	for (let d = from; d < length; ) {
+		if (over(d)) last = d;
+		const p = frameAt(own.line, arm.end === 'start' ? d : length - d).p;
+		d += Math.max(1, Math.hypot(p.x - node.x, p.y - node.y) - near);
+	}
+	if (last < 0) return from;
+	return over(length) ? length : edge(over, last, Math.min(length, last + 1));
+}
+
+// Where a road stops lying over, between a distance where it does and one
+// where it doesn't.
+function edge(over: (d: number) => boolean, lo: number, hi: number) {
+	for (let k = 0; k < 7; k++) {
+		const mid = (lo + hi) / 2;
+		if (over(mid)) lo = mid;
+		else hi = mid;
+	}
+	return hi;
 }
 
 // The taper a node of two roads needs (long enough for the furthest any

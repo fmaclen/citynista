@@ -701,8 +701,9 @@ function roadsMeeting(
 					if (!pts || pts.length < 2) continue;
 					const near = (curb: Pt, mark: Pt) => Math.abs(dist(curb, mark) - INSET) < 0.05;
 					if (!near(pts[0], p) || !near(pts[pts.length - 1], q)) continue;
+					// It runs on from the roads' own lines where they end.
 					const line = insetLine(pts, p, INSET);
-					if (line) return line;
+					if (line) return { ...line, pts: [p, ...line.pts.slice(1, -1), q] };
 				}
 				return null;
 			};

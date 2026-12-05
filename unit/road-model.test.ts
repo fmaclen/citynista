@@ -20,7 +20,7 @@ import { crossSection, frameAt, offsetPoint } from '../src/lib/road-model/geomet
 import { band, connectionCurve, endsOf, laneEndOf } from '../src/lib/road-model/ends';
 import { outlineOf } from '../src/lib/road-model/outline';
 import type { Pt } from '../src/lib/road-model/model';
-import { buildModel, readScene, segmentOf } from './model';
+import { buildModel, nodeOf, readScene, segmentOf } from './model';
 import { LAYERS, layerOf, signShapes } from '../src/lib/rendering/road-meshes';
 
 // The default rules the drawing runs on, read straight off the road model
@@ -778,6 +778,79 @@ function curvedTee(lanes?: Lane[]) {
 		offsetPoint(offsetPoint(side.frame.p, side.frame.out, along), side.frame.n, across);
 	return { scene, j, ends, side, draw, at };
 }
+
+// Two-lane legs 20 m apart 60 m out, bowed in toward each other, leave the
+// node 8° apart (e2e/scenes/curved-y.json). `trim` is how far a leg stops
+// short of the node.
+function curvedY(edit: (graph: GraphData) => void = () => {}) {
+	const graph = sceneGraph('curved-y');
+	edit(graph);
+	const { derived, scene } = buildModel(graph);
+	const trim = (id: string) => {
+		const s = derived.spans.get(id)!;
+		return s.total - s.d0 - s.length;
+	};
+	return { scene, trim };
+}
+
+test('two curved roads merging into one at a Y are drawn clear of each other, shifted or not', () => {
+	expect(check(curvedY().scene)).toEqual([]);
+	const shifted = curvedY((g) => {
+		segmentOf(g, 'left').offsetStart = 2;
+		segmentOf(g, 'right').offsetStart = -2;
+	});
+	expect(check(shifted.scene)).toEqual([]);
+});
+
+test('a fork of one lane and four is drawn clear, the wide leg taken as far as the narrow one lies beside it', () => {
+	// The one-lane leg ends 50 m out and bends in across the four-lane one.
+	const { scene, trim } = curvedY((g) => {
+		Object.assign(nodeOf(g, 'a'), { x: -12, y: 50 });
+		Object.assign(nodeOf(g, 'b'), { x: 14, y: 89 });
+		const left = segmentOf(g, 'left');
+		Object.assign(left, { controlX: 6, controlY: 44, lanes: left.lanes.slice(1) });
+		Object.assign(segmentOf(g, 'right'), {
+			controlX: 0,
+			controlY: 30,
+			lanes: [0, 1, 2, 3].map((k) => ({
+				id: `l${k}`,
+				role: 'vehicle',
+				material: 'asphalt',
+				width: 3.5,
+				direction: k < 2 ? 'backward' : 'forward'
+			}))
+		});
+	});
+	expect(trim('right')).toBeGreaterThan(40);
+	expect(check(scene)).toEqual([]);
+});
+
+test("a leg dragged a millimetre doesn't move the fork's reach, and the fork draws clean", () => {
+	// The left leg leaves sharply and turns up beside the right one.
+	const at = (x: number, cx: number, cy: number) =>
+		curvedY((g) => {
+			nodeOf(g, 'a').x = x;
+			Object.assign(segmentOf(g, 'left'), { controlX: cx, controlY: cy });
+			Object.assign(segmentOf(g, 'right'), { controlX: 0, controlY: 30 });
+		});
+	const before = at(-6.288, -4.3478918918918925, 10.200648648648649);
+	const after = at(-6.287, -4.347716216216217, 10.200702702702703);
+	expect(Math.abs(after.trim('left') - before.trim('left'))).toBeLessThan(0.05);
+	expect(check(before.scene)).toEqual([]);
+});
+
+test('a junction reaches no further along a long road than a short one beside it goes (master stops short of it too)', () => {
+	// Straight legs 120 m north and to (2, 30): the short one ends 30 m out.
+	const { trim } = curvedY((g) => {
+		Object.assign(nodeOf(g, 'a'), { x: 0, y: 120 });
+		Object.assign(nodeOf(g, 'b'), { x: 2, y: 30 });
+		for (const id of ['left', 'right']) {
+			delete segmentOf(g, id).controlX;
+			delete segmentOf(g, id).controlY;
+		}
+	});
+	expect(trim('left')).toBeLessThan(32);
+});
 
 test('a divided side road without sidewalks is crossed by a crosswalk', () => {
 	const { j, draw, at } = curvedTee();

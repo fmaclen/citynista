@@ -49,6 +49,29 @@ Each is left out of `bun run test:jitter` (the `KNOWN` and `WALKS` lists in
 `unit/jitter.ts`) or was found by review; fixing one means dropping its
 exclusion.
 
+- **later** — The curved Y (`e2e/scenes/curved-y.json`) with its
+  junction's setbacks dragged 45 m along each leg: a short piece of white
+  edge line floats in the middle of the junction, joined to neither road.
+  Master draws it too. Which lines run through a junction is #94.
+- **later** — The curved Y at rest: two short pieces of its centre line
+  (about 6 m and 1 m) float inside its junction, as master paints a centre
+  line through any junction's mouth. Which lines run through a junction is
+  #94.
+- **later** — The curved Y with its node moved 6 m sideways and 8 m back
+  along the trunk, the legs' control points left where they were (a drag in
+  the editor carries them along and draws clean): a seam opens at the gore
+  between the legs (`seam open` at j). Master draws it with the legs over
+  each other.
+- **later** — A cramped fork whose short leg bends across the long one, the
+  two lying over each other most of their length (no room, #89): a 1 mm
+  drag can move the junction's reach from 35 m to 74 m, where the contact
+  dips to nothing and comes back. Master draws both frames with lines
+  crossing.
+- **later** — A Y whose leg ends short of where the legs part (under about
+  30 m on the curved Y, `e2e/scenes/curved-y.json`): the junction reaches
+  only as far as the short leg leaves room, and its paving laps over that
+  leg, a few m²; under about 12 m it leaves holes. Master draws the same
+  Y broken from about 30 m too (the legs over each other).
 - **later** — A road shifted hard at its junction end only (8 m over a 40 m
   arm) and set back 25 m: its corner's sidewalk and grass run about 6 cm wider
   than the road's own just inside the seam. The road lays its widths along its
