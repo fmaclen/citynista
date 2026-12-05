@@ -280,11 +280,10 @@ function meet(p: Pt, d: Pt, q: Pt, e: Pt) {
 }
 
 // Moves the road `by` metres to the right of where it was when the drag
-// began. Returns the nodes moved.
+// began.
 function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 	const segment = editor.graph.segments.get(drag.segmentId);
-	if (!segment) return [];
-	const moved: string[] = [];
+	if (!segment) return;
 	// How far each end's drawn point moves across its road.
 	const across = drag.ends.map((e) => (e.free ? e.shift + by : 0));
 	for (const [i, e] of drag.ends.entries()) {
@@ -292,7 +291,6 @@ function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 		if (!node || !e.free) continue;
 		node.x = e.node.x + e.n.x * across[i];
 		node.y = e.node.y + e.n.y * across[i];
-		moved.push(node.id);
 	}
 	// The curve keeps the way it heads out of each end: its control point
 	// goes where those two lines, each moved with its end, now cross.
@@ -327,18 +325,16 @@ function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 		if (e.end === 'start') segment.offsetStart = shift;
 		else segment.offsetEnd = shift;
 	}
-	return moved;
 }
 
 // Follows the pointer: the road moves across by how far the pointer has
 // moved across it since the drag began (to a tenth of a metre), or, with
-// Shift, by the nearest snap; never past the drag's limit. Returns the nodes
-// moved.
+// Shift, by the nearest snap; never past the drag's limit.
 export function dragOffset(editor: Editor, drag: OffsetDrag, x: number, y: number, snap: boolean) {
 	const raw = (x - drag.grab.x) * drag.normal.x + (y - drag.grab.y) * drag.normal.y;
 	const by =
 		snap && drag.snaps.length
 			? drag.snaps.reduce((best, t) => (Math.abs(t - raw) < Math.abs(best - raw) ? t : best))
 			: Math.round(raw * 10) / 10;
-	return shiftRoad(editor, drag, Math.max(drag.limit.lo, Math.min(drag.limit.hi, by)));
+	shiftRoad(editor, drag, Math.max(drag.limit.lo, Math.min(drag.limit.hi, by)));
 }

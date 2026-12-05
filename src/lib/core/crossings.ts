@@ -1,5 +1,6 @@
 import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
+import type { Node } from './node.svelte';
 import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
 import { closestOnRoad, nodePoint, roadAt, roadLine, type Drawn } from './road-line';
 import { rehome } from './anchors';
@@ -47,7 +48,11 @@ export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Ite
 	let changedGraph = false;
 
 	for (let i = 0; i < MAX_SPLITS; i++) {
-		const pass = findNodePass(graph, scoped());
+		const pass = nodePasses(
+			graph,
+			linesOf(graph, scoped()),
+			spotsOf(graph, graph.nodes.values())
+		).next().value;
 		if (pass) {
 			split(pass.segment, pass.t, pass.nodeId);
 			changedGraph = true;
@@ -72,29 +77,117 @@ export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Ite
 	return changedGraph;
 }
 
-// The first road that passes over a node of other roads, away from the road's
-// own ends.
-function findNodePass(graph: Graph, segments: Segment[]) {
-	for (const segment of segments) {
-		const reach = Math.max(getTotalWidth(segment.lanes) / 2, ENDPOINT_EXCLUSION);
-		const line = sampleRoad(graph, segment);
-		if (!line) continue;
-		const box = boxOf(line);
-		const car = carries(segment.lanes);
-		for (const node of graph.nodes.values()) {
-			const first = graph.segments.get(node.connectedSegments[0]);
-			if (!first || carries(first.lanes) !== car) continue;
+// A move may not lay a road across one of its kind where the two did not
+// cross when it began; draw and paste join there instead (resolveCrossings).
+// Two roads cross where either test there finds them: a road passes over a
+// node of the other (`nodePasses`), or they cross mid-span
+// (`crossingsAmong`). Only a road whose line the move changed is tested
+// against the others, so a road end moved onto a road that stays put lies
+// there, crossing nothing, as it would after a draw.
+//
+// Given the roads a move reshapes, this returns a check to run on each frame:
+// the moved roads that cross a road now that they did not cross as it was
+// called. The move may reshape the roads at their nodes too (one attached at
+// an edge follows its road's shape there), and the footpaths those carry:
+// ends joined to their sides or to crosswalks on them (core/anchors.ts). Each
+// frame reads those roads again; the rest stay put, read once as it is called
+// and only box-tested each frame.
+export function watchCrossings(graph: Graph, moving: Iterable<string>) {
+	const segments = (ids: Iterable<string>) =>
+		[...ids].flatMap((id) => graph.segments.get(id) ?? []);
+	const endsOf = (roads: Segment[]) => new Set(roads.flatMap((s) => [s.startNodeId, s.endNodeId]));
+	const carried = (id: string) =>
+		graph.anchors
+			.on(id)
+			.flatMap((n) => [n, ...(n.crosswalk ? graph.anchors.on(n.id) : [])])
+			.flatMap((n) => n.connectedSegments);
+	const beside = [...endsOf(segments(moving))].flatMap(
+		(id) => graph.nodes.get(id)?.connectedSegments ?? []
+	);
+	const watched = segments(new Set(beside.flatMap((id) => [id, ...carried(id)])));
+	const ends = endsOf(watched);
+	const ids = new Set(watched);
+	const still = linesOf(
+		graph,
+		[...graph.segments.values()].filter((s) => !ids.has(s))
+	);
+	const fixed = spotsOf(
+		graph,
+		[...graph.nodes.values()].filter((node) => !ends.has(node.id))
+	);
+
+	// Each road crossing another, of the watched roads whose line differs
+	// from `from` (every one, with none given), by the two ids, that road's
+	// first. Which road crossed is kept: a road that stays put, passing over
+	// the end of one that moves, excuses nothing that road then crosses.
+	const crossing = (from?: Map<Segment, PolylinePoint[]>) => {
+		const pairs = new Set<string>();
+		const lines = linesOf(graph, watched);
+		const moved = lines.filter(({ segment, line }) => {
+			const was = from?.get(segment);
+			return (
+				!was ||
+				was.length !== line.length ||
+				was.some((p, i) => p.x !== line[i].x || p.y !== line[i].y)
+			);
+		});
+		const nodes = [
+			...fixed,
+			...spotsOf(
+				graph,
+				[...ends].flatMap((id) => graph.nodes.get(id) ?? [])
+			)
+		];
+		for (const pass of nodePasses(graph, moved, nodes))
+			for (const other of graph.nodes.get(pass.nodeId)?.connectedSegments ?? [])
+				pairs.add(`${pass.segment.id} ${other}`);
+		for (const c of crossingsAmong(graph, moved, graph, [...still, ...lines]))
+			pairs.add(`${c.segmentA.id} ${c.segmentB.id}`);
+		return { pairs, lines };
+	};
+
+	const { pairs: before, lines } = crossing();
+	const from = new Map(lines.map((l) => [l.segment, l.line]));
+	return () => {
+		const refused = new Set<string>();
+		for (const pair of crossing(from).pairs) if (!before.has(pair)) refused.add(pair.split(' ')[0]);
+		return refused;
+	};
+}
+
+// Each road that passes over one of `nodes` of other roads of its kind,
+// away from the road's own ends.
+function* nodePasses(graph: Graph, lines: Line[], nodes: Iterable<Spot>) {
+	const list = [...nodes];
+	for (const { segment, box, car } of lines) {
+		const reach = reachOf(segment);
+		for (const { node, p, car: its } of list) {
+			if (its !== car) continue;
 			if (node.id === segment.startNodeId || node.id === segment.endNodeId) continue;
-			const p = nodePoint(graph, node);
 			if (p.x < box.x0 - reach || p.x > box.x1 + reach) continue;
 			if (p.y < box.y0 - reach || p.y > box.y1 + reach) continue;
 			const near = closestOnRoad(graph, segment, p.x, p.y);
 			if (near.distance >= reach || isNearSegmentEndpoint(graph, segment, near)) continue;
-			return { segment, t: near.t, nodeId: node.id };
+			yield { segment, t: near.t, nodeId: node.id };
 		}
 	}
-	return null;
 }
+
+// A node of roads, where it shows, and whether they are car roads.
+interface Spot {
+	node: Node;
+	p: { x: number; y: number };
+	car: boolean;
+}
+const spotsOf = (graph: Graph, nodes: Iterable<Node>) =>
+	Array.from(nodes).flatMap((node): Spot[] => {
+		const first = graph.segments.get(node.connectedSegments[0]);
+		return first ? [{ node, p: nodePoint(graph, node), car: carries(first.lanes) }] : [];
+	});
+
+// How far from a road a node of another lies on it.
+const reachOf = (segment: Segment) =>
+	Math.max(getTotalWidth(segment.lanes) / 2, ENDPOINT_EXCLUSION);
 
 // The segment's line (a quadratic between its nodes) at t, and its
 // derivative there.
@@ -143,20 +236,34 @@ export function findCrossingsBetweenSegments(
 	graphB: Graph,
 	segmentsB: Iterable<Segment>
 ) {
-	const crossings: Crossing[] = [];
-	const lines = (graph: Graph, list: Iterable<Segment>) =>
-		Array.from(list).flatMap((segment) => {
-			const line = sampleRoad(graph, segment);
-			return line ? [{ segment, line, box: boxOf(line) }] : [];
-		});
-	const a = lines(graphA, segmentsA);
-	const b = segmentsA === segmentsB ? a : lines(graphB, segmentsB);
+	const a = linesOf(graphA, segmentsA);
+	const b = segmentsA === segmentsB ? a : linesOf(graphB, segmentsB);
+	return crossingsAmong(graphA, a, graphB, b);
+}
 
+// Each road's line as it shows, sampled, the box around it, and whether it
+// is a car road.
+interface Line {
+	segment: Segment;
+	line: PolylinePoint[];
+	box: Box;
+	car: boolean;
+}
+
+const linesOf = (graph: Graph, list: Iterable<Segment>) =>
+	Array.from(list).flatMap((segment): Line[] => {
+		const line = sampleRoad(graph, segment);
+		return line ? [{ segment, line, box: boxOf(line), car: carries(segment.lanes) }] : [];
+	});
+
+// Where roads of `a` cross roads of `b` of their kind mid-span.
+function crossingsAmong(graphA: Graph, a: Line[], graphB: Graph, b: Line[]) {
+	const crossings: Crossing[] = [];
 	for (const [i, la] of a.entries()) {
 		for (const [j, lb] of b.entries()) {
 			// Each pair once, and never a segment against itself.
 			if (la.segment === lb.segment || (b === a && j <= i)) continue;
-			if (carries(la.segment.lanes) !== carries(lb.segment.lanes)) continue;
+			if (la.car !== lb.car) continue;
 			if (!overlaps(la.box, lb.box)) continue;
 			crossings.push(
 				...findPolylineCrossingsBetween(graphA, la.segment, la.line, graphB, lb.segment, lb.line)
@@ -179,14 +286,15 @@ function sampleRoad(graph: Graph, segment: Segment): PolylinePoint[] | null {
 	return line.length >= 2 ? line : null;
 }
 
+type Box = ReturnType<typeof boxOf>;
+
 function boxOf(line: PolylinePoint[]) {
 	const xs = line.map((p) => p.x);
 	const ys = line.map((p) => p.y);
 	return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
 }
 
-const overlaps = (p: ReturnType<typeof boxOf>, q: ReturnType<typeof boxOf>) =>
-	p.x0 <= q.x1 && q.x0 <= p.x1 && p.y0 <= q.y1 && q.y0 <= p.y1;
+const overlaps = (p: Box, q: Box) => p.x0 <= q.x1 && q.x0 <= p.x1 && p.y0 <= q.y1 && q.y0 <= p.y1;
 
 function findPolylineCrossingsBetween(
 	graphA: Graph,

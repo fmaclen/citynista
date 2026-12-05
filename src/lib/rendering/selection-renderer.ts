@@ -39,6 +39,8 @@ const CURVE_SAMPLES = 50;
 const RIBBON_MARGIN = 1;
 const HOVER_Y = 0.16;
 const SELECT_Y = 0.17;
+const REFUSED_Y = 0.175;
+const REFUSED_OPACITY = 0.6;
 const GUIDE_Y = 0.21;
 const CONTROL_Y = 0.22;
 const LANE_Y = 0.18;
@@ -100,11 +102,11 @@ function buildRibbonGeometry(
 	return geometry;
 }
 
-function createHighlight(color: number): Highlight {
+function createHighlight(color: number, opacity = HIGHLIGHT_OPACITY): Highlight {
 	const material = new THREE.MeshBasicMaterial({
 		color,
 		transparent: true,
-		opacity: HIGHLIGHT_OPACITY,
+		opacity,
 		// A transparent overlay over the road: skip depth entirely, so nothing
 		// drawn at the road's height hides it. renderOrder keeps it beneath the
 		// guides and control handle.
@@ -151,6 +153,8 @@ export class SelectionRenderer {
 	// Where each selected road's band runs from and to.
 	private ends = new Map<string, [Pt, Pt]>();
 	private hover: Highlight | null = null;
+	// The roads a move would lay across others, in red (modes/select.ts).
+	private refused = new Map<string, Highlight>();
 	private guideMaterial = createEditorLineMaterial(HANDLE_FILL);
 	// The curvature handle under the pointer or in hand.
 	private lit: { segmentId: string; state: HandleState } | null = null;
@@ -182,6 +186,29 @@ export class SelectionRenderer {
 
 	hideHover() {
 		if (this.hover) this.hover.ribbon.visible = false;
+	}
+
+	showRefused(roads: { segment: Segment; from: Pt; to: Pt }[]) {
+		const ids = new Set(roads.map((r) => r.segment.id));
+		for (const [id, highlight] of this.refused) {
+			if (ids.has(id)) continue;
+			this.scene.remove(highlight.ribbon);
+			disposeHighlight(highlight);
+			this.refused.delete(id);
+		}
+		for (const { segment, from, to } of roads) {
+			let highlight = this.refused.get(segment.id);
+			if (!highlight) {
+				highlight = createHighlight(DANGER_COLOR, REFUSED_OPACITY);
+				this.refused.set(segment.id, highlight);
+				this.scene.add(highlight.ribbon);
+			}
+			updateHighlight(highlight, segment, from, to, REFUSED_Y);
+		}
+	}
+
+	get refusedShown() {
+		return [...this.refused.keys()];
 	}
 
 	showSegment(segment: Segment, startNode: Pt, endNode: Pt, laneIndex: number | null = null) {
@@ -293,6 +320,7 @@ export class SelectionRenderer {
 
 	dispose() {
 		this.clear();
+		this.showRefused([]);
 		this.guideMaterial.dispose();
 		this.laneMaterial.dispose();
 	}

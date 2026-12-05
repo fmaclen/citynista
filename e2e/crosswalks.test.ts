@@ -389,7 +389,7 @@ test('the Crosswalk tool keeps a new crosswalk a sign’s room clear of another'
 	expect(await blocked(6)).toBe(false);
 });
 
-test('a crosswalk slid until the path joined to it crosses another path joins them there', async ({
+test('a crosswalk slid until the path joined to it crosses another path is refused', async ({
 	page
 }) => {
 	const graph = streetOf('street');
@@ -397,7 +397,7 @@ test('a crosswalk slid until the path joined to it crosses another path joins th
 		{ id: 'cw', x: 0, y: 0, crosswalk: { road: 'street', t: 0.5 } },
 		{ id: 'pn', x: 0, y: -5.5, joined: { crosswalk: 'cw', side: 'left' } },
 		{ id: 'n', x: 0, y: -30 },
-		{ id: 'p', x: 5, y: -20 },
+		{ id: 'p', x: 8, y: -20 },
 		{ id: 'q', x: 30, y: -20 }
 	);
 	graph.segments.push(
@@ -405,17 +405,14 @@ test('a crosswalk slid until the path joined to it crosses another path joins th
 		{ id: 'cross', startNodeId: 'p', endNodeId: 'q', lanes: createLanesFrom('path') }
 	);
 	await openGraph(page, graph, 'topdown&model&cam=0,0,4');
+	const before = await liveGraph(page);
 	const [from, to] = [at(0, 1), at(40, 1)];
 	await page.mouse.move(from.x, from.y);
 	await page.mouse.down();
 	await page.mouse.move(to.x, to.y, { steps: 8 });
+	await expect.poll(async () => (await editorLook(page)).refused).toEqual(['north']);
 	await page.mouse.up();
-	// The paths meet at a node now, three path ends or more there.
-	const meet = async () => {
-		const ends = (await liveGraph(page)).segments.flatMap((s) => [s.startNodeId, s.endNodeId]);
-		return ends.some((id) => ends.filter((x) => x === id).length >= 3);
-	};
-	await expect.poll(meet).toBe(true);
+	expect(await liveGraph(page)).toEqual(before);
 });
 
 test('a footpath end dragged on its own slides along the sidewalk it is joined to, holds on off the street until Control frees it, and joins a path end it is dropped on', async ({

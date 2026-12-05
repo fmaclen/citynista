@@ -357,6 +357,35 @@ exclusion.
   the corner changes shape. (On master the merge hides this when the split is
   closer; see #59.)
 
+## Editing
+
+- **later** — A setback handle dragged far enough to push a crosswalk point
+  along its road carries the footpaths joined to it across others
+  unchecked: refusing a move (`watchCrossings` in `core/crossings.ts`) reads
+  only select drags that move roads.
+- **later** — ⌘S pressed while a move is held red stores the city with the
+  road where it lies red, across the other road with no junction between
+  them; letting go puts the screen back and shows nothing unsaved, but
+  reopening the city brings the overlap back.
+- **idea** — A move lays a road over another unrefused wherever only a road
+  end meets the other, as a road end drawn there joins nothing: a short
+  street dropped along a longer one, on or near its line; a junction dropped
+  on a road's line; a road end pushed through another until 6 m past its
+  line (`ENDPOINT_EXCLUSION`). Refusing these would refuse a road end
+  dragged onto a road too, which today lies there unjoined; decide with
+  whether dragging an end onto a road should connect it.
+- **later** — A move is checked against the pairs of roads crossing as it
+  began, not the places: a road already across another, bent to cross it
+  again, is not refused.
+- **later** — A lone footpath end welded onto another (`weld` in
+  `modes/select.ts`) can move a path end narrower than its neighbour by a
+  metre or two as it is redrawn, after the held move was checked, and lay it
+  across another path unrefused.
+- **later** — A footpath end freed from a crosswalk can narrow it, and the
+  path joined to its other end then shifts as it is redrawn; a move checks
+  that path only if it is joined to a road the move reshapes, so it can be
+  laid across another path unrefused.
+
 ## Tooling
 
 - **later** — Two checkouts whose `scripts/worktree-setup` runs overlap can

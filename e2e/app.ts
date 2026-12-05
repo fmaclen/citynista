@@ -85,8 +85,9 @@ export const toScreen = screenAt();
 // the panel, the handle lit for its state, a selected node's setback guides,
 // each node shown with its tone, each crosswalk outlined (by its key, a
 // crosswalk point's being its node's id) with its tone, the Crosswalk tool's
-// preview band and whether it is refused, the loose ends marked, and where
-// each selected road's band runs from and to.
+// preview band and whether it is refused, the loose ends marked, where
+// each selected road's band runs from and to, and the roads a held move
+// shows refused.
 // Needs `model` in the query.
 export interface EditorLook {
 	lane: number | null;
@@ -97,6 +98,7 @@ export interface EditorLook {
 	preview: { band: Pt[] | null; blocked: boolean } | null;
 	loose: string[];
 	selection: { id: string; from: Pt; to: Pt }[];
+	refused: string[];
 }
 export const editorLook = (page: Page) =>
 	page.evaluate(() => (window as unknown as { __editorLook: () => EditorLook }).__editorLook());

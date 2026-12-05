@@ -66,7 +66,8 @@
 					// What the editor shows over the map: the lane lit from the
 					// panel, the handle lit for its state, a node's setback guides,
 					// the nodes shown, the crosswalks outlined, the loose ends
-					// marked, the selected roads' bands, the Crosswalk tool's preview.
+					// marked, the selected roads' bands, the Crosswalk tool's preview,
+					// the roads a held move shows refused.
 					w.__editorLook = () => ({
 						lane: editor.highlightedLane,
 						nodes: editor.nodeRenderer.shown,
@@ -75,7 +76,8 @@
 						loose: editor.nodeRenderer.loose,
 						handle: editor.litHandle,
 						guides: editor.guideRenderer.shown,
-						selection: editor.selectionRenderer.shown
+						selection: editor.selectionRenderer.shown,
+						refused: editor.selectionRenderer.refusedShown
 					});
 				}
 

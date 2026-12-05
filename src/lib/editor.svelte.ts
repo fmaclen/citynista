@@ -1123,6 +1123,26 @@ export class Editor {
 		this.widthRenderer?.light(at('width'), state);
 	}
 
+	// The roads a held move would lay across others show red.
+	showRefused(ids: Iterable<string>) {
+		this.selectionRenderer.showRefused(
+			[...ids].flatMap((id) => {
+				const segment = this.graph.segments.get(id);
+				const ends = segment && segmentEnds(this.graph, segment);
+				return ends ? [{ segment, from: ends.a, to: ends.b }] : [];
+			})
+		);
+	}
+
+	// A refused move goes back: the graph as the newest undo step holds it,
+	// the selection as the press found it, and no undo step.
+	putBack(selection: { nodes: string[]; segments: string[]; crosswalk: string | null }) {
+		this.replaceGraph(JSON.parse(this.presentState), true);
+		for (const id of selection.nodes) this.selectNode(id);
+		for (const id of selection.segments) this.selectSegment(id);
+		if (selection.crosswalk) this.selectCrosswalk(selection.crosswalk);
+	}
+
 	refreshSelectionVisuals() {
 		this.refreshOffsetHandle();
 		for (const segmentId of this.selectedSegments) {
