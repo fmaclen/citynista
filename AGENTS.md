@@ -40,7 +40,7 @@ Helpers: `e2e/app.ts` drives the editor in the browser; `unit/model.ts` builds t
 
 ## Editing
 
-`src/lib/editor.svelte.ts` owns the graph, scene, renderers, selection and modes (`src/lib/modes/`). One `graph.save()` is one undo step. After a draw, paste or drag, `core/crossings.ts` joins the changed roads to roads of their own kind they pass over where they show. Keyboard shortcuts fire only when the event target is `<body>` (`fromPage` in `utils.ts`).
+`src/lib/editor.svelte.ts` owns the graph, scene, renderers, selection and modes (`src/lib/modes/`). One `graph.save()` is one undo step. After a draw or paste, `core/crossings.ts` joins the changed roads to roads of their own kind they pass over where they show (`resolveCrossings`). A move in select mode joins nothing: one that lays a road across another of its kind where the two did not cross as the press began shows that road red, and let go there goes back with no undo step (`watchCrossings`, read on every drag frame by `modes/select.ts`). Keyboard shortcuts fire only when the event target is `<body>` (`fromPage` in `utils.ts`).
 
 Cities live in localStorage; graph edits reach storage only on Save (⌘S). Examples are read-only `static/examples/<id>.json`, opened with `/?example=<id>`; saving one asks for a name. Rebuild an example with `bun scripts/build-neighbourhood.ts`, which drives the real UI against a dev server on `PORT`, rather than editing the JSON. `scripts/build-milestone.ts` records the SW 136th pocket demo the same way.
 

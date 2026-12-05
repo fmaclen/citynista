@@ -14,6 +14,7 @@ import { footJoinAt, holdsKind, nodeHitAt, pickAt } from './picking';
 import { createMarquee } from './marquee';
 import { openConnector } from './connector';
 import { dragCrosswalk, dragWidth, grabCrosswalk, grabWidth, widthHandleAt } from './crosswalk';
+import { watchCrossings } from '../core/crossings';
 
 // Snap radii are sized in screen pixels and converted to world units at
 // the current zoom; hit areas live in modes/picking.
@@ -38,13 +39,30 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let pendingShiftToggle: string | null = null;
 	// Dragging a setback handle of the selected node sets that road's setback.
 	let taperDrag: SetbackHandle | null = null;
-	// Dragging the selected road's lateral offset handle, and the nodes it
-	// has moved.
+	// Dragging the selected road's lateral offset handle.
 	let offsetDrag: OffsetDrag | null = null;
-	let offsetMoved: string[] = [];
 	let dragDistance = 0;
 	// The footpath node a lone one is dragged onto, if any.
 	let onto: Node | null = null;
+	// A move that lays a road across another of its kind where the two did
+	// not cross as the press began is refused (watchCrossings in
+	// core/crossings.ts): the roads that would show red while held, and let
+	// go there, the graph and the selection go back to how the press found
+	// them, with no undo step. `found` is the selection before the press.
+	let found = { nodes: [] as string[], segments: [] as string[], crosswalk: null as string | null };
+	let check: (() => Set<string>) | null = null;
+	const watch = (roads: Iterable<string>) => {
+		check = watchCrossings(editor.graph, roads);
+	};
+	// Whether the move held is refused, its last frame checked; it is then
+	// no longer watched.
+	const refusedAtEnd = () => {
+		flushApply();
+		const refused = !!check && check().size > 0;
+		check = null;
+		editor.showRefused([]);
+		return refused;
+	};
 
 	const marquee = createMarquee(editor, MARQUEE_COLOR, 0.4);
 	// Control points expressed in their segment's local frame at drag start,
@@ -376,6 +394,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	const applyChanges = () => {
 		editor.rebuildRoads();
 		editor.refreshSelectionVisuals();
+		if (check) editor.showRefused(check());
 	};
 
 	// A drag mutates node positions cheaply on every mousemove but the rebuild
@@ -399,6 +418,11 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
 		dragStartX = worldPos.x;
 		dragStartZ = worldPos.z;
+		found = {
+			nodes: [...editor.selectedNodes],
+			segments: [...editor.selectedSegments],
+			crosswalk: editor.selectedCrosswalk
+		};
 
 		// The hover highlight would go stale while dragging; selection visuals
 		// take over from here. A handle pressed is in hand.
@@ -418,8 +442,16 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 		const offset = editor.offsetHandleAt(worldPos.x, worldPos.z);
 		if (offset) {
-			offsetDrag = beginOffsetDrag(editor, offset, worldPos.x, worldPos.z);
-			offsetMoved = [];
+			const drag = beginOffsetDrag(editor, offset, worldPos.x, worldPos.z);
+			offsetDrag = drag;
+			// The road, and every road at an end that moves with it.
+			if (drag)
+				watch([
+					drag.segmentId,
+					...drag.ends.flatMap((end) =>
+						end.free ? (editor.graph.nodes.get(end.nodeId)?.connectedSegments ?? []) : []
+					)
+				]);
 			return;
 		}
 
@@ -427,6 +459,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (width !== null) {
 			isDragging = true;
 			dragTarget = { type: 'width', ...grabWidth(editor, width, worldPos.x, worldPos.z) };
+			watch(movedRoads(dragTarget));
 			return;
 		}
 
@@ -434,6 +467,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (controlPointSegment) {
 			isDragging = true;
 			dragTarget = { type: 'controlPoint', segmentId: controlPointSegment.id };
+			watch(movedRoads(dragTarget));
 			return;
 		}
 
@@ -457,6 +491,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			dragDistance = 0;
 			dragTarget = { type: 'nodes' };
 			captureControlFrames();
+			watch(movedRoads(dragTarget));
 			return;
 		}
 
@@ -467,6 +502,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				type: 'crosswalk',
 				...grabCrosswalk(editor, crosswalk, worldPos.x, worldPos.z)
 			};
+			watch(movedRoads(dragTarget));
 			return;
 		}
 
@@ -484,6 +520,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			}
 			isDragging = true;
 			dragTarget = { type: 'segments', segmentIds: [...editor.selectedSegments] };
+			watch(movedRoads(dragTarget));
 			return;
 		}
 
@@ -502,7 +539,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		}
 
 		if (offsetDrag) {
-			offsetMoved = dragOffset(editor, offsetDrag, worldPos.x, worldPos.z, event.shiftKey);
+			dragOffset(editor, offsetDrag, worldPos.x, worldPos.z, event.shiftKey);
 			scheduleApply();
 			return;
 		}
@@ -615,14 +652,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 		if (offsetDrag) {
 			offsetDrag = null;
-			flushApply();
-			// Moved nodes may have carried roads over others: they join there.
-			const roads = offsetMoved.flatMap(
-				(id) => editor.graph.nodes.get(id)?.connectedSegments ?? []
-			);
-			if (roads.length) editor.resolveSegmentCrossings(new Set(roads));
-			offsetMoved = [];
-			editor.graph.save();
+			settle();
 			return;
 		}
 
@@ -646,19 +676,19 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			pendingShiftToggle = null;
 		}
 
-		// Roads moved over a node or across another road join it there.
-		if (isDragging) {
-			if (onto) weld(onto);
-			flushApply();
-			const moved = dragTarget && dragDistance > 0 ? [...movedRoads(dragTarget)] : [];
-			if (moved.length) editor.resolveSegmentCrossings(moved);
-			editor.graph.save();
-		}
+		if (isDragging) settle(onto);
 		isDragging = false;
 		dragTarget = null;
 		dragDistance = 0;
 		onto = null;
 		controlFrames.clear();
+	};
+
+	// A move ends kept, as one undo step, or refused and put back.
+	const settle = (to: Node | null = null) => {
+		if (refusedAtEnd()) return editor.putBack(found);
+		if (to) weld(to);
+		editor.graph.save();
 	};
 
 	// The lone footpath node dragged onto another becomes it: its paths end
@@ -676,8 +706,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		editor.rebuildRoads();
 	};
 
-	// The roads a drag reshaped: every road at a moved node, or the one
-	// whose curve was dragged.
+	// The roads a drag reshapes: every road at a node it moves, or the one
+	// whose curve is dragged.
 	const movedRoads = (target: NonNullable<DragTarget>) => {
 		// A crosswalk point slid (its key its node's id) takes the footpaths
 		// joined to it along; a junction's crossing holds none.
@@ -731,6 +761,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	const cleanup = () => {
+		// A refused move held as the mode changes goes back.
+		if (refusedAtEnd()) editor.putBack(found);
 		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
 		isDragging = false;
 		dragTarget = null;
