@@ -30,13 +30,6 @@ const GRAPHS: [string, GraphData][] = [
 // Rules a graph already breaks on the current drawing, left out for that
 // graph only.
 const KNOWN: Record<string, string[]> = {
-	// tee nudged south, or tee-e or tee-w north: tee-west's and tee-east's
-	// lines cross tee's.
-	'junction-materials': ['lines cross'],
-	// With the spread sample moved 5 m west: at node-94, where the
-	// collector's turn pocket meets the north-south arterial, the arterial's
-	// lines either side (segment-391, segment-393) cross the junction's.
-	neighbourhood: ['lines cross: segment-391 and node-94', 'lines cross: segment-393 and node-94'],
 	// b or c moved 5 m north or south: the merged junction's own lines cross.
 	'tight-junction': ['lines cross: b+c and b+c'],
 	// a or b moved toward the other, tightening the hairpin: the sidewalk on
@@ -261,14 +254,12 @@ for (const [name, data] of GRAPHS) {
 // same way. Each lists the rules it breaks on the current drawing, left out
 // of its walk.
 const WALKS: Record<string, string[]> = {
-	// Nearing the merge, sidewalk runs over asphalt, w1j1's lines cross j1's,
-	// j2's squeezed corners stop short of mid's sidewalks (and, a step past
-	// the merge, j1+j2's of w1j1's and j1e1's), and in the last 1.5 m before
-	// the two junctions draw as one their corner sidewalks lie over each
-	// other (one backlog line).
+	// Nearing the merge, sidewalk runs over asphalt, j2's squeezed corners
+	// stop short of mid's sidewalks (and, a step past the merge, j1+j2's of
+	// w1j1's and j1e1's), and in the last 1.5 m before the two junctions draw
+	// as one their corner sidewalks lie over each other (one backlog line).
 	offset: [
 		'sidewalk over asphalt',
-		'lines cross',
 		'walk seam open: j2 mid:end',
 		'walk seam open: j1+j2',
 		'double cover: j1 and j2 walk|concrete'
