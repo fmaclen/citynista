@@ -18,7 +18,7 @@ const FIGURES = {
 	'busiest junction (node-118)': { junctions: 7, roads: 7, stages: 2, cuts: 251 },
 	'loose footpath node (node-28)': { junctions: 0, roads: 2, stages: 1, cuts: 1 },
 	'crosswalk slid (node-29)': { junctions: 0, roads: 3, stages: 2, cuts: 11 },
-	'street grid': { junctions: 42, roads: 58, stages: 3, cuts: 1395 }
+	'street grid': { junctions: 42, roads: 58, stages: 3, cuts: 1391 }
 };
 
 // Each case picks what it drags, then moves it half a metre a step, as a

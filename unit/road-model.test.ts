@@ -1011,11 +1011,11 @@ test('the sidewalk ends square beside a crosswalk over a road without sidewalks'
 	}
 });
 
-test("what a crosswalk over a road's mouth clears in front of it is cleared from its own corner only", () => {
+test("a crosswalk over a road's mouth takes nothing from the corner on its far side", () => {
 	// A Street east, an Avenue west and a One-way lane 25° off the Street,
-	// crossed by the Street-Avenue corner on that side. The ground cleared
-	// for that crosswalk's landings reaches across to the Street's sidewalk
-	// on the far side, which the corner there still paves.
+	// crossed by the Street-Avenue corner on that side. The Street's sidewalk
+	// on the far side lies in front of the lane's mouth, and the corner there
+	// still paves it.
 	const graph = graphOf({ j: [0, 0], e: [65, 0], w: [-55, 10], l: [40, 19] }, [
 		{ id: 'street', from: 'j', to: 'e', lanes: street() },
 		{ id: 'avenue', from: 'j', to: 'w', lanes: avenue() },
@@ -1025,6 +1025,27 @@ test("what a crosswalk over a road's mouth clears in front of it is cleared from
 	const walk = surfaces(scene.node('j')!, 'walk');
 	for (const x of [15, 15.5, 16])
 		expect(inside(walk, { x, y: -4.5 }), `far sidewalk at ${x} m`).toBe(true);
+});
+
+test('a corner reaches the outer sidewalk edge of a road that ends beside the mouth it crosses', () => {
+	// An Avenue west carried on as a Street east, a One-way lane leaving
+	// square between them. The lane stops on the Avenue's curb line, so the
+	// Avenue's grass and sidewalk end beside the lane, past its mouth, and the
+	// corner starts there on the Avenue's own points: its sidewalk's outer
+	// edge is 4 m from the curb, a metre deeper than the landing beside the
+	// lane's crosswalk.
+	const graph = graphOf({ c: [0, 0], e: [80, 0], s: [0, 80], w: [-80, 0] }, [
+		{ id: 'street', from: 'c', to: 'e', lanes: street() },
+		{ id: 'lane', from: 'c', to: 's', lanes: createLanesFrom('lane') },
+		{ id: 'avenue', from: 'c', to: 'w', lanes: avenue() }
+	]);
+	const { scene } = buildModel(graph);
+	const end = scene.road('avenue')!.edges.map((edge) => edge[0]);
+	const outer = end.reduce((a, b) => (b.y > a.y ? b : a));
+	expect(outer.y).toBeCloseTo(12, 6);
+	const walk = surfaces(scene.node('c')!, 'walk');
+	expect(inside(walk, { x: outer.x + 0.2, y: outer.y - 0.2 })).toBe(true);
+	expect(check(scene)).toEqual([]);
 });
 
 // Between two frames of a drag a centimetre apart, the zebra paint that

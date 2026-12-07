@@ -480,9 +480,11 @@ export function cornersOf(
 		// what that road's stop line stands back behind. Following the curb,
 		// it is the road's roadway where the sidewalk lies across it (past
 		// any verge), between a square landing either side as deep as the
-		// sidewalk's outer edge; the band, instead of whatever its rounding
-		// round the curb point would leave there, is that and the landings. Carried straight on, it is the asphalt in the band's line,
-		// shared out halfway between the mouths of the roads it crosses.
+		// sidewalk's outer edge. The landings are laid over the band, which
+		// stays whole: beside a mouth it runs out to its own roads' outer
+		// edges, where one of them ends there or its curb runs on past the
+		// mouth's line. Carried straight on, it is the asphalt in the band's
+		// line, shared out halfway between the mouths of the roads it crosses.
 		const own = [...roadways.get(ea.end)!, ...roadways.get(eb.end)!];
 		const inLine = straight ? subtract(intersect(band, pavedAll), own) : [];
 		const onLine = (e: EndInfo) =>
@@ -490,7 +492,6 @@ export function cornersOf(
 		const mouths = chain.crossed
 			.map((key) => ends.find((x) => x.key === key)!)
 			.sort((a, b) => onLine(a) - onLine(b));
-		const cleared: Paths = [];
 		let landed: Paths = [];
 		const over: Paths = [];
 		const stripes: Paths = [];
@@ -512,11 +513,11 @@ export function cornersOf(
 					offsetPoint(offsetPoint(ca.leave, on, s), { x: -on.y, y: on.x }, side);
 				piece = intersect(inLine, [toPath([q(from, -1e3), q(to, -1e3), q(to, 1e3), q(from, 1e3)])]);
 			} else {
+				// Its landings, and those of any mouth it passed before less what
+				// lies in front of this one. Laid across the roadway too, which
+				// the junction cuts away, so each meets the road's edge however
+				// that runs.
 				const clear = subtract([box(far, lo - far, hi + far)], road);
-				cleared.push(...clear);
-				// Taking in the landings of any mouth it passed before. Laid
-				// across the roadway too, which the junction cuts away, so each
-				// meets the road's edge however that runs.
 				landed = [...subtract(landed, clear), box(width, lo - width, hi + width)];
 				piece = intersect(
 					[toPath([at((ia + ib) / 2, lo), at(width, lo), at(width, hi), at((ia + ib) / 2, hi)])],
@@ -534,8 +535,7 @@ export function cornersOf(
 			stripes.push(...intersect(laid, piece));
 			over.push(...piece);
 		});
-		const shape = subtract([...band, ...(verge ? [] : inside), ...rounded], cleared);
-		rings.push(...shape);
+		rings.push(...band, ...(verge ? [] : inside), ...rounded);
 		landings.push(...landed);
 		// The verge stops at every road mouth it passes (the road's asphalt
 		// runs through it; only the sidewalk carries on across, as a
