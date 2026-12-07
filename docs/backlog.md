@@ -99,12 +99,6 @@ exclusion.
   (as on master). Roads leaving side by side report no straight run.
 - **later** — An avenue meeting a street at 75°, the street's taper at its
   154 m maximum: two sidewalk spikes (master has eight open seams there).
-- **later** — `junction-materials`: with `tee` nudged south, or `tee-e` or
-  `tee-w` nudged north, the lines of `tee-west` and `tee-east` cross `tee`'s.
-- **later** — Neighbourhood example, its spread sample of nodes moved 5 m
-  west: at `node-94`, where the collector's turn pocket meets the north-south
-  arterial, the arterial's lines either side (`segment-391`, `segment-393`)
-  cross the junction's.
 - **later** — `tight-junction`: with `b` or `c` moved 5 m north or south, the
   merged junction's own lines cross.
 - **later** — `tight-bend`: with `a` or `b` moved toward the other, tightening
@@ -113,7 +107,7 @@ exclusion.
 - **later** — Bends sharper than about 155° make the two roads overlap: the
   bend setback stops growing at `TAPER.SHARPEST`.
 - **later** — `offset`, its junction walked into its neighbour: nearing the
-  merge, sidewalk runs over asphalt and `w1j1`'s lines cross `j1`'s; in the
+  merge, sidewalk runs over asphalt; in the
   last 1.5 m before `j1` and `j2` draw as one, their corner sidewalks lie over
   each other. The sidewalk seam rule sees the squeeze from about 51 m in:
   `j2`'s asphalt reaches `mid`'s outer sidewalk corners, so its corner
