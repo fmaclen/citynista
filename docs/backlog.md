@@ -287,21 +287,24 @@ exclusion.
   corners on the roads' own points took away the one at a narrow angle
   (`stock-614`). Graphs in `_archive/2026-12-02-corners-72/graphs/`.
 - **later** — On the generated graphs in
-  `_archive/2026-12-02-corners-72/graphs/`, 1,693 of 2,625 break the
-  sidewalk and grass seam rule. In those looked at (`random-117`,
-  `random-12`, `random-119`), a walkway passes the mouth of a road with no
-  sidewalk close to its own road's end, and the clearing round that mouth
-  (`cleared` in `cornersOf`) takes the corner's end away. No example or
-  scene has one. Since corners stopped lapping the roads, those graphs show
+  `_archive/2026-12-02-corners-72/graphs/`, 674 of 3,149 break the sidewalk
+  and grass seam rule (1,684 while a corner was cleared from round the mouth
+  of each road it crossed). What opens the rest has not been looked at.
+  Since corners stopped lapping the roads, those graphs show
   10 new sidewalk spikes (`stock-160-street-avenue-highway-lane`) and 2 new
   holes where wide roads lie over each other (`random-b-1381`), against 33
   spikes, all 275 cracks and all 13 rings not simple gone.
-- **later** — The same clearing on a junction a person would draw: an
-  Avenue carried on as a Street, with a One-way lane leaving square between
-  them (80 m arms), stops the corner on the Avenue's side 1.1 m short of its
-  outer sidewalk edge, as it did before corners ended on the roads' own
-  points; the sidewalk seam rule reports it. With the lane at 110° and the
-  Avenue at 210°, 2.48 m short (2.43 m before). Issue #81.
+- **later** — A corner sidewalk passing the mouth of a One-way lane that
+  leaves at a shallow angle runs into the gore between the lane and the road
+  beside it and ends there in a point (a sidewalk spike on 45 of those
+  generated graphs, `random-b-1122`, `stock-664`), where the clearing round
+  the mouth left bare ground. Shallow forks are #89.
+- **later** — The stop line of a road with no sidewalk can overhang its
+  roadway's edge where the road meets its junction on a slant
+  (`stock-25-avenue-avenue-highway`, `random-b-612`). Beside a mouth a
+  corner crosses, the overhang lay on bare ground and now lies on the
+  corner's sidewalk (paint on sidewalk on 49 of those generated graphs, each
+  with paint outside the roads before and still).
 - **later** — The sidewalk seam rule asks that a corner hold each of a road's
   end points, not that the two share the edge between them: on the example,
   seven corners (at `node-22`, `-103`, `-128`, `-129`, `-130`, `-143`,
