@@ -7,6 +7,7 @@ import type { GraphData, JoinData, Lane } from '../core/types';
 import { cloneLanes, getTotalWidth, oneWay, reverseLanes } from '../core/lane-template';
 import { splitSegment } from '../core/crossings';
 import { outOf } from '../core/segment-curve';
+import { CORNER_PX, measureRoads, type Measure } from '../core/measure';
 import { closestOnRoad, nodePoint, roadAt } from '../core/road-line';
 import { crossStreets } from '../core/crosswalks';
 import { attachShift, roadwayOf, sideToward } from '../core/attach';
@@ -143,6 +144,10 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// until the next click.
 	let flipped = false;
 	let lastWorld: { x: number; z: number } | null = null;
+	// For the hints: whether a piece was laid in this chain, and how the
+	// pending one lies, null while none shows.
+	let chained = false;
+	let pending: { snapped: boolean; curved: boolean } | null = null;
 
 	const ghost = roadGhost(editor);
 	const cursor = ghostCursor(editor);
@@ -587,6 +592,15 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		}
 		for (const id of nodeIds)
 			for (const s of graph.nodes.get(id)?.connectedSegments ?? []) segmentIds.add(s);
+		// One of those attached at another road's edge at its far end shows
+		// from that edge only beside the roads there: they come too.
+		for (const id of [...segmentIds]) {
+			const s = graph.segments.get(id);
+			for (const end of s ? [s.startNodeId, s.endNodeId] : []) {
+				const node = graph.nodes.get(end);
+				if (node?.junction?.sides?.[id]) for (const m of node.connectedSegments) segmentIds.add(m);
+			}
+		}
 		const segments = [...segmentIds].flatMap((id) => graph.segments.get(id) ?? []);
 		for (const s of segments) nodeIds.add(s.startNodeId).add(s.endNodeId);
 		return {
@@ -598,6 +612,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	const discardOrphanStart = () => {
 		startEdge = null;
 		chainForward = null;
+		chained = false;
+		pending = null;
 		if (startNodeId === null) return;
 		// A road cut to start from, with nothing drawn from it: uncut it.
 		if (cutForStart) {
@@ -618,6 +634,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 	const updatePreview = (worldX: number, worldZ: number) => {
 		const target = resolveTarget(worldX, worldZ);
+		pending = null;
 
 		// On a node the cursor sits where the node shows; a new road still
 		// starts from the node itself.
@@ -658,14 +675,26 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const control = solveControl(startNode, target);
 		const { lanes, forward, blocked } = plan(startNode, target, control);
 		const startId = startNodeId;
+		pending = { snapped: target.kind !== 'free', curved: control !== null };
 		let arrow: { at: Pt; dir: Pt } | null = null;
+		// The road's numbers as the click would lay it, snaps and all, read
+		// among the roads it meets.
+		let readout: Measure[] = [];
+		const reach = CORNER_PX * worldPerPixel();
 		ghost.show(
 			(graph) => {
 				const { endId, segment } = layRoad(graph, startId, target, control, cloneLanes(lanes));
+				if (segment) readout = measureRoads(graph, [segment], reach);
 				const mid = segment && forward !== null ? roadAt(graph, segment, 0.5) : null;
 				if (mid) {
 					const k = forward ? 1 : -1;
 					arrow = { at: mid.point, dir: { x: mid.tangent.x * k, y: mid.tangent.y * k } };
+					// The arrow has the road's middle: its length sits clear behind
+					// it, on a short road no further back than where it starts.
+					const [length] = readout;
+					const back = length ? Math.min(0.5, (reach * 1.25) / length.value) : 0;
+					const behind = segment && roadAt(graph, segment, 0.5 - k * back);
+					if (length && behind) [length.x, length.y] = [behind.point.x, behind.point.y];
 				}
 				return { roads: segment ? [segment.id] : [], nodes: [startId, endId] };
 			},
@@ -673,6 +702,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		);
 		ghost.point(arrow);
 		ghost.block(blocked);
+		editor.readout = readout;
 	};
 
 	const onMouseDown = (event: MouseEvent) => {
@@ -720,6 +750,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			startNodeId = editor.graph.nodes.has(endNodeId) ? endNodeId : null;
 			startEdge = null;
 			chainForward = forward;
+			chained = startNodeId !== null && (chained || segment !== null);
 			cutForStart = false;
 			ghost.clear();
 		}
@@ -776,11 +807,32 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		if (lastWorld) updatePreview(lastWorld.x, lastWorld.z);
 	};
 
+	// None until a road is under way. Then the key that reshapes the piece as
+	// it lies: F while it curves, else Shift while its end is on open ground;
+	// ⌘/Ctrl while its end is caught on a road or node. Last, Tab for the
+	// first piece of a road and Esc for every one after it.
+	const hints = () => {
+		if (startNodeId === null) return [];
+		const reshape = pending?.curved
+			? [{ keys: ['F'], label: 'Flip the curve' }]
+			: pending && !pending.snapped
+				? [{ keys: ['Shift'], label: 'Snap the direction' }]
+				: [];
+		return [
+			...reshape,
+			...(pending?.snapped ? [{ keys: ['Mod'], label: 'No snapping' }] : []),
+			chained
+				? { keys: ['Esc'], label: 'End the road' }
+				: { keys: ['Tab'], label: 'Change draw style' }
+		];
+	};
+
 	return {
 		onMouseDown,
 		onMouseMove,
 		onKeyDown,
 		refresh,
+		hints,
 		cleanup
 	};
 }

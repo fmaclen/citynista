@@ -4,13 +4,20 @@ import type { Editor } from '../editor.svelte';
 import type { Graph } from '../core/graph.svelte';
 import type { Segment } from '../core/segment.svelte';
 import type { Lane } from '../core/types';
-import { cloneLanes, getTotalWidth, oneWay, reverseLanes } from '../core/lane-template';
+import {
+	cloneLanes,
+	getTotalWidth,
+	oneWay,
+	reverseLanes,
+	serializeLanes
+} from '../core/lane-template';
 import { nodePoint } from '../core/road-line';
 import { ENDPOINT_EXCLUSION, splitSegment } from '../core/crossings';
 import { getQuadraticBezierPoint } from '../geometry/bezier';
 import { DIRECTION_HANDLE, disposeHandleObject, handleObject } from '../rendering/handle-shapes';
 import { nodeHitAt } from './picking';
 import { carries } from '../core/lane-types';
+import { metres } from '../core/measure';
 import { ghostCursor, roadGhost } from './ghost';
 
 // The circle tool: click a centre, move out to set the radius, click to lay
@@ -84,6 +91,11 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 			lanes: dir === 'backward' ? reverseLanes(lanes) : cloneLanes(lanes),
 			oneWay: dir !== null
 		};
+	};
+
+	const mirrored = () => {
+		const lanes = editor.activeBrush?.lanes ?? [];
+		return serializeLanes(lanes) === serializeLanes(reverseLanes(lanes));
 	};
 
 	// Screen y runs with world z, so on screen counter-clockwise is a falling
@@ -287,6 +299,9 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 				return graph.createNode(p.x, p.y).id;
 			})
 		);
+		// The radius, on the ring across from the cursor.
+		const across = onRing(ring.c, ring.r, ring.angle + Math.PI);
+		editor.readout = [{ kind: 'radius', value: metres(ring.r), ...across }];
 		if (!ring.oneWay) {
 			hideArrow();
 			return;
@@ -362,5 +377,9 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		cursor.destroy();
 	};
 
-	return { onMouseDown, onMouseMove, onKeyDown, cleanup };
+	// F, once a ring is under way and turning it round shows: not for a
+	// preset that reads the same from either side.
+	const hints = () => (centre && !mirrored() ? [{ keys: ['F'], label: 'Flip direction' }] : []);
+
+	return { onMouseDown, onMouseMove, onKeyDown, hints, cleanup };
 }

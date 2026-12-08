@@ -15,6 +15,7 @@ import { createMarquee } from './marquee';
 import { openConnector } from './connector';
 import { dragCrosswalk, dragWidth, grabCrosswalk, grabWidth, widthHandleAt } from './crosswalk';
 import { watchCrossings } from '../core/crossings';
+import { CORNER_PX, measureRoads } from '../core/measure';
 
 // Snap radii are sized in screen pixels and converted to world units at
 // the current zoom; hit areas live in modes/picking.
@@ -399,6 +400,23 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		editor.rebuildRoads();
 		editor.refreshSelectionVisuals();
 		if (check) editor.showRefused(refused());
+		editor.readout = reshaped();
+	};
+
+	// The numbers of a drag: every road at the one node held, or the road
+	// whose curve handle is held.
+	const reshaped = () => {
+		const roads =
+			dragTarget?.type === 'controlPoint'
+				? [dragTarget.segmentId]
+				: dragTarget?.type === 'nodes' && lone()
+					? (editor.graph.nodes.get([...editor.selectedNodes][0])?.connectedSegments ?? [])
+					: [];
+		return measureRoads(
+			editor.graph,
+			roads.flatMap((id) => editor.graph.segments.get(id) ?? []),
+			CORNER_PX * worldPerPixel()
+		);
 	};
 
 	// A drag mutates node positions cheaply on every mousemove but the rebuild
@@ -684,6 +702,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		isDragging = false;
 		dragTarget = null;
 		dragDistance = 0;
+		editor.readout = [];
 		onto = null;
 		controlFrames.clear();
 	};
@@ -762,6 +781,36 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		} else if (event.key === 'Escape') {
 			editor.clearSelection();
 		}
+		// A drag whose node or road the key took away has nothing left to read.
+		if (editor.readout.length) editor.readout = reshaped();
+	};
+
+	// A handle in hand, or a drag under way: what Shift does to it. Else,
+	// with something selected, how to select more; and at rest, until the
+	// camera was first dragged, how to.
+	const hints = () => {
+		const shift = (label: string) => [{ keys: ['Shift'], label }];
+		if (taperDrag) return shift('Set back every road');
+		if (offsetDrag) return offsetDrag.snaps.length ? shift('Snap into line') : [];
+		if (dragTarget && dragDistance > 0) {
+			if (dragTarget.type === 'controlPoint')
+				return editor.graph.segments.has(dragTarget.segmentId) ? shift('Snap the curve') : [];
+			// One node alone snaps, straight or smooth, along the roads it
+			// holds; a dead end only into line with a road at its far end.
+			const [id] = editor.selectedNodes;
+			const node = dragTarget.type === 'nodes' && lone() ? editor.graph.nodes.get(id) : null;
+			const [road, more] = (node?.connectedSegments ?? []).map((s) => editor.graph.segments.get(s));
+			const far =
+				road && editor.graph.nodes.get(road.startNodeId === id ? road.endNodeId : road.startNodeId);
+			return more || (far && approachDirectionsAt(road, far).length) ? shift('Snap into line') : [];
+		}
+		// A crosswalk's ring is selected on its own: nothing adds to it.
+		const ring = (id: string) => editor.graph.nodes.get(id)?.crosswalk;
+		if (editor.selectedSegments.size || [...editor.selectedNodes].some((id) => !ring(id)))
+			return [{ keys: ['Shift-click'], label: 'Add to the selection' }];
+		return editor.cameraMoved
+			? []
+			: [{ keys: ['Alt-drag', 'Space-drag'], label: 'Move the camera' }];
 	};
 
 	const cleanup = () => {
@@ -772,6 +821,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		dragTarget = null;
 		taperDrag = null;
 		offsetDrag = null;
+		editor.readout = [];
 		controlFrames.clear();
 		editor.setHoveredNode(null);
 		editor.setHoveredSegment(null);
@@ -786,6 +836,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		onMouseUp,
 		onDoubleClick,
 		onKeyDown,
+		hints,
 		cleanup
 	};
 }

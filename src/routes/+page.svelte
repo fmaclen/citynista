@@ -5,6 +5,7 @@
 	import FpsCounter from '$lib/components/FpsCounter.svelte';
 	import LaneEditor from '$lib/components/LaneEditor.svelte';
 	import ControlBadges from '$lib/components/ControlBadges.svelte';
+	import Readout from '$lib/components/Readout.svelte';
 	import { untrack } from 'svelte';
 	import { takeWork } from '$lib/road-model/work';
 
@@ -68,7 +69,7 @@
 					// the nodes shown, the crosswalks outlined, the loose ends
 					// marked, the selected roads' bands, the Crosswalk tool's preview,
 					// the roads a held move shows refused, the connector's movements
-					// lit.
+					// lit, the key hints listed, the numbers on the map.
 					w.__editorLook = () => ({
 						lane: editor.highlightedLane,
 						nodes: editor.nodeRenderer.shown,
@@ -79,7 +80,9 @@
 						guides: editor.guideRenderer.shown,
 						selection: editor.selectionRenderer.shown,
 						refused: editor.selectionRenderer.refusedShown,
-						movements: editor.connectionRenderer.lit
+						movements: editor.connectionRenderer.lit,
+						hints: editor.hints,
+						readout: editor.readout
 					});
 				}
 
@@ -109,5 +112,6 @@
 	<LaneEditor />
 	<CityBar />
 	<ControlBadges />
+	<Readout />
 	<div bind:this={containerElement} class="h-full w-full"></div>
 </div>
