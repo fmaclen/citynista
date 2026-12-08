@@ -610,7 +610,7 @@ test('a street dragged onto two side streets keeps its crosswalk where it was dr
 	builder.build(g);
 	for (const id of [street.startNodeId, street.endNodeId, cw.id]) g.nodes.get(id)!.y += 10;
 	const moved = builder.build(g);
-	expect(resolveCrossings(g, moved, [street.id])).toBe(true);
+	expect(resolveCrossings(g, moved, [street.id])).not.toBeNull();
 	const derived = builder.build(g);
 	const at = crosswalkAt(g, derived, cw)!.point;
 	// Between the two side streets, where it was drawn, its joined ends with

@@ -90,8 +90,8 @@ export const toScreen = screenAt();
 // preview band and whether it is refused, the loose ends marked, where
 // each selected road's band runs from and to, the roads a held move
 // shows refused, the connector's movements lit, each by the lanes it runs
-// between, the key hints listed, and the numbers on the map
-// (core/measure.ts).
+// between, the key hints listed, the numbers on the map
+// (core/measure.ts), and the lanes a road being drawn would join.
 // Needs `model` in the query.
 export interface EditorLook {
 	lane: number | null;
@@ -106,6 +106,7 @@ export interface EditorLook {
 	movements: { from: LaneRef; to: LaneRef }[];
 	hints: Hint[];
 	readout: Measure[];
+	joined: { id: string; lanes: string[] }[];
 }
 export const editorLook = (page: Page) =>
 	page.evaluate(() => (window as unknown as { __editorLook: () => EditorLook }).__editorLook());

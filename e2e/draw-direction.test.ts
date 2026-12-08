@@ -48,18 +48,23 @@ test.describe('Drawing at a road edge', () => {
 		await open(page);
 		await click(page, NORTH);
 		// The north edge: the road's end sits north of a's line, whichever way
-		// the far end goes, flipped (F) or not.
+		// the far end goes within 30° of the street's direction, flipped (F)
+		// or not.
 		const north = async () => expect((await endAtA(page, '__ghostModel')).y).toBeLessThan(-1);
-		await hover(page, at(-30, 5));
+		await hover(page, at(-30, -10));
 		await north();
-		await hover(page, at(-5, 25));
+		await hover(page, at(-30, 12));
 		await north();
-		// Flipped, this curve leaves a heading east while its far end lies
-		// west: the side used to be read off the line to the far end.
+		// Flipped, the curve bends the other way to a far end south of a.
 		await page.keyboard.press('f');
 		await north();
 		await page.screenshot({ path: testInfo.outputPath('edge-kept-flipped.png') });
-		await click(page, at(-5, 25));
+		// Turned further it crosses the street's end: a plain node, no edge.
+		await hover(page, at(-5, 25));
+		const a = (await ghostGraph(page)).nodes.find((n) => n.id === 'a')!;
+		expect(a.junction?.sides ?? {}).toEqual({});
+		await hover(page, at(-30, 12));
+		await click(page, at(-30, 12));
 
 		expect((await endAtA(page, '__roadModel')).y).toBeLessThan(-1);
 	});
@@ -145,36 +150,120 @@ test.describe('Drawing at a road edge', () => {
 		expect((await ghostLook(page)).arrow).toBeNull();
 	});
 
-	test('a road that would meet a lane head-on turns red and is not laid', async ({
+	test('a road finished on a lane runs the way that lane asks, however it was drawn', async ({
 		page
 	}, testInfo) => {
 		await open(page);
+		// Drawn toward the north edge, whose lane runs out of the street: the
+		// lane hands its traffic on, so the road runs away from a, west.
 		await click(page, at(-40, -2));
-		// Ending at the north edge it would run into traffic leaving the street.
 		await hover(page, NORTH);
-		expect((await ghostLook(page)).blocked).toBe(true);
-		await page.screenshot({ path: testInfo.outputPath('head-on-edge.png') });
-		await click(page, NORTH);
-		expect(added(await liveGraph(page))).toHaveLength(0);
-
-		// The south edge takes it.
-		await hover(page, SOUTH);
 		expect((await ghostLook(page)).blocked).toBe(false);
+		expect((await ghostLook(page)).arrow!.dir.x).toBeLessThan(-0.5);
+		await page.screenshot({ path: testInfo.outputPath('finished-on-lane.png') });
+		await click(page, NORTH);
+		await page.keyboard.press('Escape');
+		let [road] = added(await liveGraph(page));
+		expect(road.endNodeId).toBe('a');
+		expect(road.lanes.map((l) => l.direction)).toEqual(['backward']);
+
+		// Drawn toward the south edge, whose lane runs in: the road feeds it.
+		await click(page, at(-40, 6));
 		await click(page, SOUTH);
 		await page.keyboard.press('Escape');
-		expect(added(await liveGraph(page))).toHaveLength(1);
+		road = added(await liveGraph(page))[1];
+		expect(road.endNodeId).toBe('a');
+		expect(road.lanes.map((l) => l.direction)).toEqual(['forward']);
+	});
 
-		// A node every lane only runs into: a one-way road's far end.
+	test('a chain drawn toward a lane is turned to run with it', async ({ page }, testInfo) => {
+		await open(page);
+		// Two roads drawn east toward a's north edge, whose lane runs out of
+		// the street: the first runs as drawn until the second joins the lane,
+		// and then both run west, away from a.
+		await click(page, at(-60, -25));
+		await click(page, at(-30, -12));
+		expect(directions(await liveGraph(page))).toEqual(['forward']);
+		await hover(page, NORTH);
+		expect((await ghostLook(page)).blocked).toBe(false);
+		expect((await ghostLook(page)).arrow!.dir.x).toBeLessThan(-0.5);
+		await click(page, NORTH);
+		await page.keyboard.press('Escape');
+		await page.screenshot({ path: testInfo.outputPath('chain-turned.png') });
+
+		const roads = added(await liveGraph(page));
+		expect(roads.map((r) => r.lanes.map((l) => l.direction))).toEqual([['backward'], ['backward']]);
+	});
+
+	test('a chain laid across a street is turned whole, the pieces the street cut it into too', async ({
+		page
+	}) => {
+		// A street running north to south, west of a, and across it the first
+		// road of a chain drawn east toward a's north edge.
+		await open(page, 'Street');
+		await click(page, at(-45, -50));
+		await click(page, at(-45, 5));
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'One-way lane' }).click();
+		await click(page, at(-60, -25));
+		await click(page, at(-30, -12));
+		await click(page, NORTH);
+		await page.keyboard.press('Escape');
+
+		const lanes = added(await liveGraph(page)).filter((s) => s.lanes.length === 1);
+		expect(lanes.map((r) => r.lanes[0].direction)).toEqual(['backward', 'backward', 'backward']);
+	});
+
+	test('a second click on the node a chain stands on changes nothing', async ({ page }) => {
+		await open(page);
+		await click(page, at(-60, -25));
+		await click(page, at(-30, -12));
+		await click(page, at(-30, -12));
+		await click(page, at(-30, -40));
+		await page.keyboard.press('Escape');
+
+		const roads = added(await liveGraph(page));
+		expect(roads.map((r) => r.lanes.map((l) => l.direction))).toEqual([['forward'], ['forward']]);
+	});
+
+	test('a chain brought back onto its own first road against its traffic turns red', async ({
+		page
+	}) => {
+		// East, round a corner and back west onto the first road, 11° off it:
+		// the chain's own lane never turns the chain, so the road would merge
+		// against its traffic.
+		await open(page);
+		await page.getByRole('button', { name: 'Straight', exact: true }).click();
+		await click(page, at(-90, -45));
+		await click(page, at(-30, -45));
+		await click(page, at(-22, -36));
+		await hover(page, at(-70, -45));
+		expect((await ghostLook(page)).blocked).toBe(true);
+		await click(page, at(-70, -45));
+
+		const roads = added(await liveGraph(page));
+		expect(roads.map((r) => r.lanes.map((l) => l.direction))).toEqual([['forward'], ['forward']]);
+	});
+
+	test('a road whose two ends ask for opposite ways turns red and is not laid', async ({
+		page
+	}, testInfo) => {
+		await open(page);
+		// A one-way road on open ground, running west from p to q.
 		await click(page, at(-40, 20));
 		await click(page, at(-60, 20));
 		await page.keyboard.press('Escape');
-		await click(page, at(-60, 40));
+
+		// Started on the north edge, whose lane hands its traffic on, a road
+		// runs away from a. At q the other road's traffic arrives, so q asks
+		// it to run away from q too.
+		await click(page, NORTH);
 		await hover(page, at(-60, 20));
 		expect((await ghostLook(page)).blocked).toBe(true);
-		await page.screenshot({ path: testInfo.outputPath('head-on-node.png') });
+		await page.screenshot({ path: testInfo.outputPath('opposite-asks.png') });
 		await click(page, at(-60, 20));
-		expect(added(await liveGraph(page))).toHaveLength(2);
-		// Its start, where traffic leaves, takes it.
+		expect(added(await liveGraph(page))).toHaveLength(1);
+		// At p that road's traffic leaves: p takes it.
 		await hover(page, at(-40, 20));
 		expect((await ghostLook(page)).blocked).toBe(false);
 	});

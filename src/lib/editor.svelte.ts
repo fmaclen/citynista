@@ -924,11 +924,15 @@ export class Editor {
 
 	// Join the changed roads to what they pass over: a node under the road,
 	// or another road crossed mid-span, so overlapping roads become real
-	// intersections.
+	// intersections. Returns those roads as they are now: the pieces of any
+	// that were cut.
 	resolveSegmentCrossings(changed: Iterable<string>) {
-		if (!resolveCrossings(this.graph, this.roadRenderer.derived, changed)) return;
+		const ids = [...changed];
+		const pieces = resolveCrossings(this.graph, this.roadRenderer.derived, ids);
+		if (!pieces) return ids;
 		this.clearSelection();
 		this.rebuildRoads();
+		return pieces;
 	}
 
 	private setupCanvasEvents() {
