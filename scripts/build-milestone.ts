@@ -40,6 +40,8 @@ const context = await browser.newContext({
 	viewport: { width: W, height: H },
 	...(fast ? {} : { recordVideo: { dir: videoDir, size: { width: W, height: H } } })
 });
+// The steps below were written for the curve style, not a fresh browser's straight.
+await context.addInitScript(() => localStorage.setItem('citynista:draw-style', 'curve'));
 // A visible pointer: the recording has no cursor of its own.
 await context.addInitScript(() => {
 	window.addEventListener('DOMContentLoaded', () => {

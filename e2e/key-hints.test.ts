@@ -45,6 +45,7 @@ test('drawing shows a key only while a road is under way', async ({ page }, test
 
 	// A preset armed lists nothing.
 	await page.getByRole('button', { name: 'Street' }).click();
+	await page.getByRole('button', { name: 'Curve', exact: true }).click();
 	await hover(250, 400);
 	await expect.poll(shown).toEqual([]);
 

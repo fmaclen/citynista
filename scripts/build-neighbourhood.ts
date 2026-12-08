@@ -29,6 +29,8 @@ const browser = await chromium.launch({
 	args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
 });
 const page = await browser.newPage({ viewport: { width: W, height: H } });
+// The steps below were written for the curve style, not a fresh browser's straight.
+await page.addInitScript(() => localStorage.setItem('citynista:draw-style', 'curve'));
 await page.goto(`http://localhost:${port}/?topdown&model`);
 await page.waitForSelector('canvas');
 await page.waitForSelector('nav');

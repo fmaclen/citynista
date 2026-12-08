@@ -19,6 +19,7 @@ interface Look {
 const open = async (page: Page, preset = 'One-way lane') => {
 	await openScene(page, 'two-way-end', `topdown&model&cam=0,0,${ZOOM}`);
 	await page.getByRole('button', { name: preset }).click();
+	await page.getByRole('button', { name: 'Curve', exact: true }).click();
 };
 
 const hover = (page: Page, p: Pt) => page.locator('canvas').hover({ position: p, force: true });
