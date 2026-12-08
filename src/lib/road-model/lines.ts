@@ -342,7 +342,11 @@ export function pathLines(
 	const paths = cars.map((c, id) => ({
 		id,
 		curve: c.curve,
-		dirs: headings(c.curve, c.fromEnd, c.toEnd),
+		edges: laneEdges(
+			{ end: c.fromEnd, lane: c.curve.from },
+			{ end: c.toEnd, lane: c.curve.to },
+			c.curve.points.length - 1
+		),
 		forward: sa.includes(c.fromEnd),
 		start: 0,
 		part: 0
@@ -361,14 +365,18 @@ export function pathLines(
 			const p = along(path.curve.points, f);
 			const w = lerp(path.curve.widths, f);
 			const c = project(p);
-			// A path leaving the node at an angle (a ramp curving away) is
-			// read across the frame, but its lines go across the path itself:
-			// each at its offset from the path's middle, square to the path.
-			const t = along(path.dirs, f);
-			const turn = t.x * across.y - t.y * across.x >= 0 ? 1 : -1;
-			const l = turn * (Math.hypot(t.x, t.y) || 1);
-			const n = { x: -t.y / l, y: t.x / l };
-			const on = (o: number) => offsetPoint(p, n, o - c);
+			// A path is read across the frame, but its lines go across its
+			// lane as drawn: each as far between the lane's two edges there as
+			// it is between the slot's. So a line stays on its own side of an
+			// edge two lanes share, however the lanes slant across the frame
+			// (two road ends set apart sideways), and lies square to a path
+			// leaving at an angle (a ramp curving away).
+			const [l, r] = [along(path.edges.left, f), along(path.edges.right, f)];
+			const [e0, e1] = (r.x - l.x) * across.x + (r.y - l.y) * across.y < 0 ? [r, l] : [l, r];
+			const on = (o: number) => {
+				const g = (o - c) / w + 0.5;
+				return { x: e0.x + (e1.x - e0.x) * g, y: e0.y + (e1.y - e0.y) * g };
+			};
 			const way = path.forward ? (1 as const) : (-1 as const);
 			return { path, kind: 'travel' as const, way, c, lo: c - w / 2, hi: c + w / 2, on };
 		});
