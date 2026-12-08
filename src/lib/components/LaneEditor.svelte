@@ -239,7 +239,8 @@
 	}
 
 	// A dropdown hands focus back to the page once its menu has closed, as
-	// panel buttons do (`press`); width fields keep focus while typed in.
+	// panel buttons do (`press`); width fields keep focus while typed in,
+	// until Escape leaves them (the next one closes the panel).
 	function menuClosed(open: boolean) {
 		const focused = document.activeElement;
 		if (!open && focused instanceof HTMLElement) focused.blur();
@@ -424,6 +425,7 @@
 									class="h-8 w-16 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 									value={lane.width}
 									onchange={(e) => setWidth(i, e.currentTarget.value)}
+									onkeydown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
 								/>
 
 								{#if lane.role === 'vehicle'}

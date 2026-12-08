@@ -26,17 +26,18 @@ test.describe('Circle tool', () => {
 
 		await page.getByRole('button', { name: 'Street' }).click();
 		await expect(strip).toBeVisible();
-		await expect(style('Curve')).toHaveAttribute('aria-pressed', 'true');
+		// A fresh browser starts on Straight.
+		await expect(style('Straight')).toHaveAttribute('aria-pressed', 'true');
 		await page.screenshot({ path: testInfo.outputPath('style-strip.png') });
 
 		// Tab steps Straight → Curve → Circle and round; the page keeps focus.
 		await page.keyboard.press('Tab');
+		await expect(style('Curve')).toHaveAttribute('aria-pressed', 'true');
+		await expect(style('Straight')).toHaveAttribute('aria-pressed', 'false');
+		await page.keyboard.press('Tab');
 		await expect(style('Circle')).toHaveAttribute('aria-pressed', 'true');
-		await expect(style('Curve')).toHaveAttribute('aria-pressed', 'false');
 		await page.keyboard.press('Tab');
 		await expect(style('Straight')).toHaveAttribute('aria-pressed', 'true');
-		await page.keyboard.press('Tab');
-		await expect(style('Curve')).toHaveAttribute('aria-pressed', 'true');
 		expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 
 		// A click picks a style, and it stays through a switch of preset.
@@ -50,6 +51,70 @@ test.describe('Circle tool', () => {
 		// Nothing armed: Tab is the browser's again.
 		await page.keyboard.press('Tab');
 		await expect(strip).toHaveCount(0);
+	});
+
+	test('Tab leaves Circle for Straight with a ring begun under the pointer', async ({ page }) => {
+		const strip = page.getByRole('navigation', { name: 'Draw style' });
+		const style = (name: string) => strip.getByRole('button', { name, exact: true });
+		const canvas = page.locator('canvas');
+		await page.getByRole('button', { name: 'Street' }).click();
+		await style('Circle').click();
+		await canvas.click({ position: { x: 640, y: 360 }, force: true });
+		await canvas.hover({ position: { x: 740, y: 360 }, force: true });
+
+		await page.keyboard.press('Tab');
+		await expect(style('Straight')).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('Tab');
+		await expect(style('Curve')).toHaveAttribute('aria-pressed', 'true');
+		expect((await liveGraph(page)).segments).toHaveLength(0);
+	});
+
+	test('the style last used arms the next preset, after a reload too', async ({ page }) => {
+		const strip = page.getByRole('navigation', { name: 'Draw style' });
+		const style = (name: string) => strip.getByRole('button', { name, exact: true });
+		const reopen = async () => {
+			await page.reload();
+			await expect(page.getByTestId('city-name')).toHaveText('untitled');
+			await page.getByRole('button', { name: 'Street' }).click();
+		};
+
+		// Picked by a click.
+		await page.getByRole('button', { name: 'Street' }).click();
+		await style('Curve').click();
+		await reopen();
+		await expect(style('Curve')).toHaveAttribute('aria-pressed', 'true');
+
+		// Picked by Tab.
+		await page.keyboard.press('Tab');
+		await expect(style('Circle')).toHaveAttribute('aria-pressed', 'true');
+		await reopen();
+		await expect(style('Circle')).toHaveAttribute('aria-pressed', 'true');
+	});
+
+	test('an empty slot leaves Circle remembered; a continued road draws Straight', async ({
+		page
+	}) => {
+		const nav = page.locator('nav');
+		const strip = page.getByRole('navigation', { name: 'Draw style' });
+		const style = (name: string) => strip.getByRole('button', { name, exact: true });
+		const canvas = page.locator('canvas');
+		await page.getByRole('button', { name: 'Street' }).click();
+		await canvas.click({ position: { x: 300, y: 400 }, force: true });
+		await canvas.click({ position: { x: 500, y: 400 }, force: true });
+		await page.keyboard.press('Escape');
+		await style('Circle').click();
+		await page.keyboard.press('Escape');
+
+		await nav.getByRole('button', { name: 'Empty slot 6' }).click();
+		await expect(strip).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'Street' }).click();
+		await expect(style('Circle')).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('Escape');
+
+		// Double-clicking a road's loose end carries it on in draw mode.
+		await page.mouse.dblclick(500, 400);
+		await expect(style('Straight')).toHaveAttribute('aria-pressed', 'true');
 	});
 
 	test('lays the armed preset as a closed ring of 8 segments', async ({ page }) => {

@@ -18,6 +18,7 @@ test.describe('Draw styles', () => {
 	test('chained segments continue tangentially', async ({ page }) => {
 		const canvas = page.locator('canvas');
 		await page.getByRole('button', { name: 'Street' }).click();
+		await page.getByRole('button', { name: 'Curve', exact: true }).click();
 
 		// First segment has nothing to continue: straight. The second bends
 		// to leave the first without a kink.
@@ -41,6 +42,7 @@ test.describe('Draw styles', () => {
 	}) => {
 		const canvas = page.locator('canvas');
 		await page.getByRole('button', { name: 'Street' }).click();
+		await page.getByRole('button', { name: 'Curve', exact: true }).click();
 		await page.getByRole('button', { name: 'Straight', exact: true }).click();
 
 		// Above: an L in the straight style, F doing nothing.
@@ -71,6 +73,7 @@ test.describe('Draw styles', () => {
 	test('F flips the automatic curve to the other side of its chord', async ({ page }) => {
 		const canvas = page.locator('canvas');
 		await page.getByRole('button', { name: 'Street' }).click();
+		await page.getByRole('button', { name: 'Curve', exact: true }).click();
 
 		await canvas.click({ position: { x: 250, y: 400 }, force: true });
 		await canvas.click({ position: { x: 450, y: 400 }, force: true });

@@ -76,6 +76,18 @@ function storedHotbar() {
 	}
 }
 
+// The draw style last used is the browser's too; a fresh one starts straight.
+const DRAW_STYLE_KEY = 'citynista:draw-style';
+
+function storedDrawStyle() {
+	try {
+		const stored = localStorage.getItem(DRAW_STYLE_KEY);
+		return DRAW_STYLES.find((style) => style === stored) ?? 'straight';
+	} catch {
+		return 'straight';
+	}
+}
+
 export class Editor {
 	graph = new Graph();
 	private cityStore = new CityStore();
@@ -153,8 +165,9 @@ export class Editor {
 	continuationBrush = $state<Brush | null>(null);
 	activeBrush = $derived(this.continuationBrush ?? this.hotbar[this.activeSlot]);
 	// How an armed preset lays roads: straight pieces, pieces that curve on
-	// from the road they continue, or a ring. Kept across preset picks.
-	drawStyle = $state<DrawStyle>('curve');
+	// from the road they continue, or a ring. Kept across preset picks and
+	// reloads.
+	drawStyle = $state<DrawStyle>(storedDrawStyle());
 	private pendingDrawAnchor: string | null = null;
 	// The roads a drawing or paste would lay on the next click and their
 	// drawing, while it shows them (read by ?model scripts): the arrow for the
@@ -262,6 +275,17 @@ export class Editor {
 		$effect(() => {
 			void this.building;
 			untrack(() => this.roadRenderer && this.rebuildRoads());
+		});
+		// Stored once it differs from what a reload would read: a browser that
+		// never picked a style holds nothing.
+		$effect(() => {
+			const style = this.drawStyle;
+			if (style === storedDrawStyle()) return;
+			try {
+				localStorage.setItem(DRAW_STYLE_KEY, style);
+			} catch {
+				// best-effort
+			}
 		});
 	}
 
@@ -973,14 +997,23 @@ export class Editor {
 		if (mode !== 'place') this.pendingPlacement = null;
 		// A continued road can be laid as a ring too, so circle keeps its brush.
 		if (mode !== 'draw' && mode !== 'circle') this.continuationBrush = null;
-		// Draw mode is never the circle style (an empty slot armed, a road
-		// continued from its end), and circle mode always is.
-		if (mode === 'draw' && this.drawStyle === 'circle') this.drawStyle = 'curve';
+		// Drawing is never the circle style (a road continued from its end, an
+		// empty slot given its first lane), and circle mode always is. An empty
+		// slot draws nothing, so opening one leaves the style as it was.
+		if (mode === 'draw' && this.activeBrush && this.drawStyle === 'circle')
+			this.drawStyle = 'straight';
 		if (mode === 'circle') this.drawStyle = 'circle';
 		this.modeHandlers = null;
 
 		if (mode === 'draw') {
-			this.modeHandlers = this.drawing ? setupDrawMode(this) : null;
+			// An armed slot with no lanes draws nothing, and Escape still leaves it.
+			this.modeHandlers = this.drawing
+				? setupDrawMode(this)
+				: {
+						onKeyDown: (event) => {
+							if (event.key === 'Escape') this.mode = 'select';
+						}
+					};
 		} else if (mode === 'circle') {
 			this.modeHandlers = setupCircleMode(this);
 		} else if (mode === 'bulldoze') {
