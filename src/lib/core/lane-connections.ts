@@ -1,4 +1,4 @@
-import type { LaneRef } from './types';
+import type { JunctionConnection, LaneRef } from './types';
 
 interface Point {
 	x: number;
@@ -13,6 +13,8 @@ export function sameLaneRef(a: LaneRef, b: LaneRef): boolean {
 // with the travel direction at each end so the arc leaves and arrives along
 // its lanes.
 export interface LaneConnection {
+	// The junction's connection it draws.
+	connection: JunctionConnection;
 	from: LaneRef;
 	to: LaneRef;
 	fromPoint: Point;

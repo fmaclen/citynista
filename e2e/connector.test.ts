@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { openGraph, openScene, liveGraph, roadModel, screenAt } from './app';
+import { editorLook, openGraph, openScene, liveGraph, roadModel, screenAt } from './app';
 import { nodeOf } from '../unit/model';
 
 // The lane connector is a per-junction mode entered by double-clicking a
@@ -117,6 +117,166 @@ test.describe('Lane connector', () => {
 
 		// Dragging the same movement again undoes the edit.
 		await drag();
+		await expect.poll(() => editCount(page)).toBe(0);
+	});
+
+	test("hovering a movement's line lights it; a click removes it as one undo step", async ({
+		page
+	}) => {
+		await openConnectorsDemo(page);
+		const junction = async () => nodeOf(await liveGraph(page), 'c').junction;
+		const lit = async () =>
+			(await editorLook(page)).movements.map((m) => [m.from.segmentId, m.to.segmentId]);
+
+		// Straight on from the north runs down x = 620; the pointer is a few
+		// pixels off it, and nearer to it than to any other line.
+		await page.mouse.move(614, 360);
+		await expect.poll(lit).toEqual([['seg-n', 'seg-s']]);
+
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect.poll(async () => (await junction())?.removed).toHaveLength(1);
+		const [removed] = (await junction())!.removed!;
+		expect([removed.from.road, removed.to.road]).toEqual(['seg-n', 'seg-s']);
+		expect((await junction())?.added ?? []).toEqual([]);
+		// The line is gone, so nothing there lights.
+		await page.mouse.move(615, 360);
+		await expect.poll(lit).toEqual([]);
+
+		await page.keyboard.press('ControlOrMeta+z');
+		await expect.poll(() => editCount(page)).toBe(0);
+		await page.mouse.move(614, 360);
+		await expect.poll(lit).toEqual([['seg-n', 'seg-s']]);
+	});
+
+	test('a click removes a line no drag could draw, left by a lane since turned round', async ({
+		page
+	}) => {
+		// The avenue in two roads at the origin, its node keeping a connection
+		// added from the inner eastbound lane to what is now a westbound one.
+		const lanes = createLanesFrom('avenue').map((lane, i) => ({ ...lane, id: `lane-${i}` }));
+		const stale = {
+			from: { road: 'west', end: 'end' as const, lane: 'lane-5' },
+			to: { road: 'east', end: 'start' as const, lane: 'lane-3' }
+		};
+		await openGraph(
+			page,
+			{
+				nodes: [
+					{ id: 'w', x: -60, y: 0 },
+					{ id: 'm', x: 0, y: 0, junction: { added: [stale] } },
+					{ id: 'e', x: 60, y: 0 }
+				],
+				segments: [
+					{ id: 'west', startNodeId: 'w', endNodeId: 'm', lanes },
+					{ id: 'east', startNodeId: 'm', endNodeId: 'e', lanes }
+				]
+			},
+			'topdown&model&cam=0,0,6'
+		);
+		const node = at6(0, 0);
+		await page.mouse.dblclick(node.x, node.y);
+
+		// Its line bends across the median; past it, the line runs midway
+		// between the median's own and the inner westbound lane's.
+		const on = at6(5.2, -1.4);
+		await page.mouse.move(on.x, on.y);
+		await expect
+			.poll(async () => (await editorLook(page)).movements)
+			.toEqual([
+				{ from: { segmentId: 'west', laneIndex: 5 }, to: { segmentId: 'east', laneIndex: 3 } }
+			]);
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect.poll(async () => nodeOf(await liveGraph(page), 'm').junction?.added).toEqual([]);
+	});
+
+	test("a crossing's handle lying over the lines still switches at a click", async ({ page }) => {
+		// The avenue in two roads at the origin, a crossing added on the east
+		// one by a drag between its two sidewalk dots: its handle lies mid-road,
+		// where the lanes' lines run across from road to road.
+		const lanes = createLanesFrom('avenue');
+		await openGraph(
+			page,
+			{
+				nodes: [
+					{ id: 'w', x: -60, y: 0 },
+					{ id: 'm', x: 0, y: 0 },
+					{ id: 'e', x: 60, y: 0 }
+				],
+				segments: [
+					{ id: 'west', startNodeId: 'w', endNodeId: 'm', lanes },
+					{ id: 'east', startNodeId: 'm', endNodeId: 'e', lanes }
+				]
+			},
+			'topdown&model&cam=0,0,6'
+		);
+		const junction = async () => nodeOf(await liveGraph(page), 'm').junction;
+		const node = at6(0, 0);
+		await page.mouse.dblclick(node.x, node.y);
+		const from = at6(5, -10.5);
+		const to = at6(5, 10.5);
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		await page.mouse.move(to.x, to.y, { steps: 8 });
+		await page.mouse.up();
+		await expect.poll(async () => (await junction())?.crossings?.map((c) => c.on)).toEqual([true]);
+
+		const handle = at6(3.6, 0);
+		await page.mouse.move(handle.x, handle.y);
+		await expect
+			.poll(async () => (await editorLook(page)).handle?.ref)
+			.toEqual({ kind: 'crossing', index: 0 });
+		expect((await editorLook(page)).movements).toEqual([]);
+		await page.mouse.down();
+		await page.mouse.up();
+		await expect.poll(async () => (await junction())?.crossings?.map((c) => c.on)).toEqual([false]);
+		expect((await junction())?.removed ?? []).toEqual([]);
+	});
+
+	test('a double-click on a line removes that one line and stays in the connector', async ({
+		page
+	}) => {
+		await openConnectorsDemo(page);
+		// Just below the north dot, where its three lines still run together:
+		// the second press finds another line within reach.
+		await page.mouse.dblclick(621, 336);
+		await expect.poll(() => editCount(page)).toBe(1);
+		// Nor does a second press that slid onto the dot drop the dot's last line.
+		await page.mouse.click(621, 336);
+		await page.mouse.move(620, 326);
+		await page.mouse.down({ clickCount: 2 });
+		await page.mouse.up({ clickCount: 2 });
+		await expect.poll(() => editCount(page)).toBe(2);
+		// Still open: the dot lights the line it has left.
+		await page.mouse.move(620, 322);
+		await expect.poll(async () => (await editorLook(page)).movements).toHaveLength(1);
+	});
+
+	test('a double-click on a lane dot drops every line it has', async ({ page }) => {
+		await openConnectorsDemo(page);
+		// The north dot: left, straight on and right.
+		await page.mouse.dblclick(620, 322);
+		await expect
+			.poll(async () => nodeOf(await liveGraph(page), 'c').junction?.removed)
+			.toHaveLength(3);
+		await page.mouse.move(620, 323);
+		await expect.poll(async () => (await editorLook(page)).movements).toEqual([]);
+	});
+
+	test('a press on a dot straight after a line is clicked still starts a drag', async ({
+		page
+	}) => {
+		await openConnectorsDemo(page);
+		// Straight on from the north goes at a click; the next press, counted
+		// as that click's second, drags it back from the north dot to the south.
+		await page.mouse.click(614, 360);
+		await expect.poll(() => editCount(page)).toBe(1);
+		await page.mouse.move(620, 322);
+		await page.mouse.down({ clickCount: 2 });
+		await page.mouse.move(620, 360, { steps: 5 });
+		await page.mouse.move(620, 398, { steps: 5 });
+		await page.mouse.up({ clickCount: 2 });
 		await expect.poll(() => editCount(page)).toBe(0);
 	});
 

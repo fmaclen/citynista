@@ -17,6 +17,7 @@ import {
 import { crossSection, frameAt, offsetPoint } from '../road-model/geometry';
 import { CROSSING_HANDLE, hitsHandle } from '../rendering/handle-shapes';
 import { HANDLE_HIT_SLACK_PX, LANE_DOT_PX } from '../rendering/editor-palette';
+import { CONNECTION_Y } from '../rendering/connection-renderer';
 import { pickAt } from './picking';
 import { nodePoint } from '../core/road-line';
 
@@ -25,13 +26,14 @@ import { nodePoint } from '../core/road-line';
 // traffic enters the node, a hollow ring where it leaves, and a filled disc on
 // lanes that connect either way (medians, grass, sidewalks). Drag from a disc
 // to a dot of the same kind on another road to add that connection, or to
-// remove it if it is there; the drawing follows the connections. Every
-// crossing at the node shows as a line straight across its road with a
-// handle: click it to switch the crossing off (a hollow handle) or on
-// again. A crossing moves in Select, as every crosswalk does. Dragging between
-// the two sidewalk dots of one road adds a crossing there. A badge on each
-// approach steps its control through none, stop, yield and signal, as one
-// on a crosswalk point steps the crosswalk's.
+// remove it if it is there; a click on a connection's line removes it too.
+// The drawing follows the connections. Every crossing at the node shows as a
+// line straight across its road with a handle: click it to switch the
+// crossing off (a hollow handle) or on again. A crossing moves in Select, as
+// every crosswalk does. Dragging between the two sidewalk dots of one road
+// adds a crossing there. A badge on each approach steps its control through
+// none, stop, yield and signal, as one on a crosswalk point steps the
+// crosswalk's.
 //
 // The mode is modal: while it's open nothing else hovers or selects. Clicking a
 // road or node is ignored (so you can't accidentally grab the road next door);
@@ -41,6 +43,9 @@ import { nodePoint } from '../core/road-line';
 const NEW_CROSSING_BEYOND = 3;
 // Lane dots of two road ends that nearly meet sit at least this far apart.
 const CONNECTOR_SPREAD = 10;
+// A connection's line is picked from this far off it on screen, so a near
+// miss takes the line rather than leaving the mode.
+const LINE_REACH_PX = 12;
 
 // A lane end in the lane connector: travel lanes are entered (`in`) or left
 // (`out`); medians, grass and sidewalks connect either way (`both`).
@@ -147,6 +152,7 @@ function refreshConnectors(editor: Editor) {
 		const to = find(c.to);
 		if (!from || !to) continue;
 		connections.push({
+			connection: c,
 			from: from.ref,
 			to: to.ref,
 			fromPoint: from.point,
@@ -183,6 +189,23 @@ function endpointNear(editor: Editor, worldX: number, worldZ: number) {
 		}
 	}
 	return best;
+}
+
+// The connection whose line is nearest the cursor on screen; where lines
+// cross, the nearest is the one lit and clicked.
+function movementNear(editor: Editor, clientX: number, clientY: number) {
+	// Where the cursor, and a pixel right of it and below it, lie on the
+	// level the lines are drawn at.
+	const level = (dx: number, dy: number) => {
+		const p = editor.sceneManager.screenToWorld(clientX + dx, clientY + dy, CONNECTION_Y);
+		return { x: p.x, y: p.z };
+	};
+	return editor.connectionRenderer.movementNear(
+		level(0, 0),
+		level(1, 0),
+		level(0, 1),
+		LINE_REACH_PX
+	);
 }
 
 // Two different sidewalks at the same road end.
@@ -348,6 +371,8 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 	// A mousedown on empty ground becomes an exit on mouseup, unless it turned
 	// into a drag.
 	let pendingExit = false;
+	// Whether a press of the click or double-click under way took a line away.
+	let tookLine = false;
 
 	const setCursor = (cursor: string) => {
 		canvas.style.cursor = cursor;
@@ -361,11 +386,15 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 	const onMouseDown = (event: MouseEvent) => {
 		if (event.button !== 0) return;
 		const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		pendingExit = false;
+		// A double-click's later presses, where its first took a line away,
+		// do nothing more: they switch no crossing, take no other line and
+		// do not leave the mode. A dot they land on can still be dragged.
+		if (event.detail < 2) tookLine = false;
 
 		const crossing = crossingHandleAt(editor, world.x, world.z);
 		if (crossing) {
-			editCrossing(editor, (node) => switchCrossing(node, crossing.crossing));
-			pendingExit = false;
+			if (!tookLine) editCrossing(editor, (node) => switchCrossing(node, crossing.crossing));
 			return;
 		}
 
@@ -373,12 +402,24 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 		if (near) {
 			// Only discs are grabbable; an outgoing ring is a passive target.
 			dragStart = near.flow !== 'out' ? near : null;
-			pendingExit = false;
 			if (dragStart) setCursor('grabbing');
 			return;
 		}
 
-		// No dot: leave only from empty ground; clicking a road or node is ignored.
+		if (tookLine) return;
+
+		// A line is clicked only where no handle and no dot is. One shown goes
+		// whatever its lanes: one left by a lane since turned round is one no
+		// drag could make or unmake.
+		const movement = movementNear(editor, event.clientX, event.clientY);
+		if (movement) {
+			tookLine = true;
+			editConnections(editor, [movement.connection]);
+			return;
+		}
+
+		// Nothing to act on: leave only from empty ground; clicking a road or
+		// node is ignored.
 		const { node, crosswalk, segment } = pickAt(editor, world.x, world.z);
 		pendingExit = !node && !crosswalk && !segment;
 	};
@@ -406,9 +447,12 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 
 		// Hovering ANY dot (incoming or outgoing) highlights it and every movement
 		// that starts or ends there; only incoming dots are grabbable for a drag.
+		// Off the handles and dots, the line under the cursor lights, as the
+		// one a click removes.
 		const near = endpointNear(editor, world.x, world.z);
-		editor.connectionRenderer.setHovered(near ? near.ref : null);
-		setCursor(near ? (near.flow !== 'out' ? 'grab' : 'pointer') : 'default');
+		const movement = crossing || near ? null : movementNear(editor, event.clientX, event.clientY);
+		editor.connectionRenderer.setHovered(near ? near.ref : null, movement);
+		setCursor(near && near.flow !== 'out' ? 'grab' : near || movement ? 'pointer' : 'default');
 	};
 
 	const onMouseUp = (event: MouseEvent) => {
@@ -429,9 +473,10 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 		}
 	};
 
-	// Double-clicking a lane dot drops all of its connections.
+	// Double-clicking a lane dot drops all of its connections, unless the
+	// double-click began on a line and took it.
 	const onDoubleClick = (event: MouseEvent) => {
-		if (event.button !== 0) return;
+		if (event.button !== 0 || tookLine) return;
 		const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
 		if (crossingHandleAt(editor, world.x, world.z)) return;
 		const near = endpointNear(editor, world.x, world.z);
