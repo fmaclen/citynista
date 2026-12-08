@@ -610,16 +610,18 @@ export class SceneManager {
 		return this.getFrustumWidth() / height;
 	}
 
-	screenToWorld(screenX: number, screenY: number): { x: number; z: number } {
+	screenToWorld(screenX: number, screenY: number, height = 0): { x: number; z: number } {
 		const rect = this.renderer.domElement.getBoundingClientRect();
 		const ndcX = ((screenX - rect.left) / rect.width) * 2 - 1;
 		const ndcY = -((screenY - rect.top) / rect.height) * 2 + 1;
 
 		// Cast a ray through the pixel and intersect the ground plane (y=0) — under
 		// a tilted perspective the screen no longer maps linearly to the ground.
+		// An overlay drawn above the ground is met at its own `height`.
 		this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
 		const hit = new THREE.Vector3();
-		if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
+		const plane = height ? new THREE.Plane(this.groundPlane.normal, -height) : this.groundPlane;
+		if (this.raycaster.ray.intersectPlane(plane, hit)) {
 			return { x: hit.x, z: hit.z };
 		}
 

@@ -67,7 +67,8 @@
 					// panel, the handle lit for its state, a node's setback guides,
 					// the nodes shown, the crosswalks outlined, the loose ends
 					// marked, the selected roads' bands, the Crosswalk tool's preview,
-					// the roads a held move shows refused.
+					// the roads a held move shows refused, the connector's movements
+					// lit.
 					w.__editorLook = () => ({
 						lane: editor.highlightedLane,
 						nodes: editor.nodeRenderer.shown,
@@ -77,7 +78,8 @@
 						handle: editor.litHandle,
 						guides: editor.guideRenderer.shown,
 						selection: editor.selectionRenderer.shown,
-						refused: editor.selectionRenderer.refusedShown
+						refused: editor.selectionRenderer.refusedShown,
+						movements: editor.connectionRenderer.lit
 					});
 				}
 

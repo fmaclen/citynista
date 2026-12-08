@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { SCHEMA_VERSION } from '../src/lib/core/city-store';
 import { shownAt } from '../src/lib/core/road-line';
-import type { CameraState, GraphData } from '../src/lib/core/types';
+import type { CameraState, GraphData, LaneRef } from '../src/lib/core/types';
 import type { HandleRef } from '../src/lib/editor.svelte';
 import type { HandleState } from '../src/lib/rendering/editor-palette';
 import type { Place } from '../src/lib/road-model/model';
@@ -86,8 +86,9 @@ export const toScreen = screenAt();
 // each node shown with its tone, each crosswalk outlined (by its key, a
 // crosswalk point's being its node's id) with its tone, the Crosswalk tool's
 // preview band and whether it is refused, the loose ends marked, where
-// each selected road's band runs from and to, and the roads a held move
-// shows refused.
+// each selected road's band runs from and to, the roads a held move
+// shows refused, and the connector's movements lit, each by the lanes it
+// runs between.
 // Needs `model` in the query.
 export interface EditorLook {
 	lane: number | null;
@@ -99,6 +100,7 @@ export interface EditorLook {
 	loose: string[];
 	selection: { id: string; from: Pt; to: Pt }[];
 	refused: string[];
+	movements: { from: LaneRef; to: LaneRef }[];
 }
 export const editorLook = (page: Page) =>
 	page.evaluate(() => (window as unknown as { __editorLook: () => EditorLook }).__editorLook());
