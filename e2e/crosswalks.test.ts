@@ -554,8 +554,16 @@ test('a crosswalk its street is too short to draw shows a ring, selected on its 
 	await expect
 		.poll(async () => (await editorLook(page)).nodes)
 		.toContainEqual({ id: 'cw', tone: 'hover' });
-	// Its ring selected, then another street Shift-clicked: just the street.
+	// Its ring selected, then another street Shift-clicked: just the street,
+	// so no hint offered adding to the ring.
 	await page.mouse.click(ring.x, ring.y);
+	await expect
+		.poll(async () => (await editorLook(page)).nodes)
+		.toContainEqual({
+			id: 'cw',
+			tone: 'selected'
+		});
+	expect((await editorLook(page)).hints.map((h) => h.label)).not.toContain('Add to the selection');
 	await page.locator('canvas').click({ position: view(0, 12), modifiers: ['Shift'] });
 	await page.mouse.move(640, 700);
 	await expect

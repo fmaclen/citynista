@@ -11,6 +11,7 @@ import { join, joinPlan } from './core/join';
 import { nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
 import { loose } from './core/anchors';
+import type { Measure } from './core/measure';
 import type { Control } from './road-model/model';
 import { SceneManager, GRID_SUB } from './rendering/scene.svelte';
 import { NodeRenderer, type NodeTone } from './rendering/node-renderer';
@@ -61,6 +62,7 @@ const EDITOR_CONTEXT_KEY = Symbol('editor');
 // switching cities. Read once when the editor is made; unreadable or missing
 // data keeps the defaults.
 const HOTBAR_KEY = 'citynista:hotbar';
+const CAMERA_MOVED_KEY = 'citynista:camera-moved';
 
 function storedHotbar() {
 	try {
@@ -131,6 +133,10 @@ export class Editor {
 	// makes (null on a road with no room to draw one, which shows a ring),
 	// and whether a crosswalk already there refuses it.
 	crosswalkPreview: { band: { x: number; y: number }[] | null; blocked: boolean } | null = null;
+	// The numbers shown on the map (core/measure.ts, Readout.svelte): of the
+	// road being drawn, the roads a held node or curve handle reshapes, or the
+	// pending ring. Empty when nothing is measured.
+	readout = $state.raw<Measure[]>([]);
 	// The junction being edited in connector mode (modes/connector.ts), and
 	// the lane dots it shows there.
 	connectorNodeId: string | null = null;
@@ -210,6 +216,18 @@ export class Editor {
 	private drawsCar = $derived(carries(this.activeBrush?.lanes ?? []));
 
 	private modeHandlers: ModeHandlers | null = null;
+	// The key hints shown above the toolbar (KeyHints.svelte): the keys that
+	// would change what is under way in the mode right now. A mode's state is
+	// its own and not reactive, so `handled` counts what may have changed it:
+	// the mode set up, and each mouse event and key it was handed.
+	private handled = $state(0);
+	hints = $derived.by(() => {
+		void this.handled;
+		return this.modeHandlers?.hints?.() ?? [];
+	});
+	// Whether the camera was ever dragged in this browser: until then select
+	// mode at rest hints at how.
+	cameraMoved = $state(false);
 	private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private boundHistoryKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private boundMouseUp: ((e: MouseEvent) => void) | null = null;
@@ -289,6 +307,7 @@ export class Editor {
 		this.graph.onSaved = (serialized) => this.recordHistory(serialized);
 		this.sceneManager.onCameraPersist = () => this.saveCameraToCache();
 		this.gridEnabled = localStorage.getItem('citynista:grid') === '1';
+		this.cameraMoved = localStorage.getItem(CAMERA_MOVED_KEY) === '1';
 		this.sceneManager.setGridVisible(this.gridEnabled);
 		this.setupCanvasEvents();
 		this.setupHistoryKeys();
@@ -376,8 +395,10 @@ export class Editor {
 		const mode = style === 'circle' ? 'circle' : 'draw';
 		// Straight and curve share draw mode, which reads the style on each
 		// move: the pending road keeps its start and only its preview redraws.
-		if (this.mode === mode) this.modeHandlers?.refresh?.();
-		else this.mode = mode;
+		if (this.mode === mode) {
+			this.modeHandlers?.refresh?.();
+			this.handled++;
+		} else this.mode = mode;
 	}
 
 	cycleDrawStyle() {
@@ -899,21 +920,34 @@ export class Editor {
 			if (this.sceneManager.isCameraPanning()) return;
 			pressedOnCanvas = true;
 			this.modeHandlers?.onMouseDown?.(e);
+			this.handled++;
 		});
 		canvas.addEventListener('mousemove', (e) => {
-			if (this.sceneManager.isCameraPanning()) return;
+			if (this.sceneManager.isCameraPanning()) return this.cameraDragged();
 			this.modeHandlers?.onMouseMove?.(e);
+			this.handled++;
 		});
 		this.boundMouseUp = (e: MouseEvent) => {
 			if (!pressedOnCanvas) return;
 			pressedOnCanvas = false;
 			this.modeHandlers?.onMouseUp?.(e);
+			this.handled++;
 		};
 		window.addEventListener('mouseup', this.boundMouseUp);
 		canvas.addEventListener('dblclick', (e) => {
 			if (this.sceneManager.isCameraPanning()) return;
 			this.modeHandlers?.onDoubleClick?.(e);
 		});
+	}
+
+	private cameraDragged() {
+		if (this.cameraMoved) return;
+		this.cameraMoved = true;
+		try {
+			localStorage.setItem(CAMERA_MOVED_KEY, '1');
+		} catch {
+			// best-effort
+		}
 	}
 
 	private setupMode(mode: Mode) {
@@ -966,10 +1000,13 @@ export class Editor {
 			// Mode shortcuts (Delete, Escape...) must not fire while typing in
 			// the lane panel or other UI controls.
 			this.boundKeyDown = (e) => {
-				if (fromPage(e)) handler(e);
+				if (!fromPage(e)) return;
+				handler(e);
+				this.handled++;
 			};
 			window.addEventListener('keydown', this.boundKeyDown);
 		}
+		this.handled++;
 	}
 
 	selectNode(nodeId: string) {

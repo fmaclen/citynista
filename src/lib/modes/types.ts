@@ -6,7 +6,17 @@ export interface ModeHandlers {
 	onKeyDown?: (event: KeyboardEvent) => void;
 	// Redraws the preview after a setting it reads changes under it.
 	refresh?: () => void;
+	// The keys that would change what is under way right now; none for a
+	// tool merely armed.
+	hints?: () => Hint[];
 	cleanup?: () => void;
+}
+
+// A key hint (KeyHints.svelte): the keys, any one of which does what the
+// label says. 'Mod' is ⌘ on a Mac and Ctrl elsewhere.
+export interface Hint {
+	keys: string[];
+	label: string;
 }
 
 // 'connector' and 'place' are transient editing modes; they are not toolbar

@@ -22,6 +22,7 @@
 		Tractor
 	} from '@lucide/svelte';
 	import type { DrawStyle } from '$lib/modes/types';
+	import KeyHints from './KeyHints.svelte';
 
 	const editor = getEditorContext();
 
@@ -129,10 +130,15 @@
 
 <svelte:window onkeydown={onKeyDown} />
 
-<div class="fixed bottom-8 left-1/2 z-50 -translate-x-1/2">
+<!-- A column growing up from the toolbar: the key hints, the draw styles
+     while a preset is armed, the toolbar. Only its rows take the pointer. -->
+<div
+	class="pointer-events-none fixed bottom-8 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2"
+>
+	<KeyHints />
 	{#if armed}
 		<nav
-			class="absolute bottom-full left-1/2 mb-2 flex -translate-x-1/2 flex-row items-center gap-1 rounded-lg border bg-background p-1 shadow-lg"
+			class="pointer-events-auto flex flex-row items-center gap-1 rounded-lg border bg-background p-1 shadow-lg"
 			aria-label="Draw style"
 		>
 			{#each STYLES as { style, label, title, icon: Icon } (style)}
@@ -150,7 +156,7 @@
 		</nav>
 	{/if}
 	<nav
-		class="flex flex-row items-center gap-2 rounded-lg border bg-background p-2 shadow-lg"
+		class="pointer-events-auto flex flex-row items-center gap-2 rounded-lg border bg-background p-2 shadow-lg"
 		onwheel={onWheel}
 	>
 		{#each editor.hotbar as brush, i (i)}

@@ -33,7 +33,8 @@ interface Pt {
 // they touch, built as the click will build them. The copied roads are already
 // on the map and aren't drawn again. `point` shows an arrow for the way a
 // one-way road runs; `block` turns the roads red where the click would lay
-// nothing.
+// nothing. The mode sets the numbers of what is pending (`editor.readout`);
+// they go when the roads do.
 export function roadGhost(editor: Editor) {
 	const renderer = new RoadRenderer(editor.sceneManager.scene, {
 		opacity: GHOST_OPACITY,
@@ -80,9 +81,11 @@ export function roadGhost(editor: Editor) {
 			renderer.clear();
 			point(null);
 			block(false);
+			editor.readout = [];
 		},
 		destroy() {
 			point(null);
+			editor.readout = [];
 			renderer.destroy();
 			if (editor.ghost === state) editor.ghost = null;
 		}
