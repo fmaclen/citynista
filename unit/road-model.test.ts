@@ -384,6 +384,21 @@ test('two lane changes close enough to merge keep the sidewalks running through'
 	expect(walks).toEqual(['north-south', 'north-south']);
 });
 
+test('a double yellow keeps its two lines apart across a junction whose road ends are set apart sideways', () => {
+	// Either node of the short link moved 5 m off the street's line: the two
+	// draw as one junction whose lanes slant across it from one road end to
+	// the other.
+	for (const id of ['b', 'c'])
+		for (const dy of [5, -5]) {
+			const graph = readScene('tight-junction');
+			nodeOf(graph, id).y += dy;
+			const { scene } = buildModel(graph);
+			const yellow = scene.node('b+c')!.markings.filter((m) => m.colour === 'yellow');
+			expect(yellow.length, `${id} moved ${dy}`).toBe(2);
+			expect(check(scene), `${id} moved ${dy}`).toEqual([]);
+		}
+});
+
 const drive = (direction: 'forward' | 'backward'): Lane => ({
 	role: 'vehicle',
 	material: 'asphalt',

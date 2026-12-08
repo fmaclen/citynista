@@ -30,8 +30,6 @@ const GRAPHS: [string, GraphData][] = [
 // Rules a graph already breaks on the current drawing, left out for that
 // graph only.
 const KNOWN: Record<string, string[]> = {
-	// b or c moved 5 m north or south: the merged junction's own lines cross.
-	'tight-junction': ['lines cross: b+c and b+c'],
 	// a or b moved toward the other, tightening the hairpin: the sidewalk on
 	// the inside of the fold lies over the far lanes and their paint.
 	'tight-bend': ['paint on sidewalk', 'sidewalk over asphalt']

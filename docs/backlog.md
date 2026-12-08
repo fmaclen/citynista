@@ -99,8 +99,6 @@ exclusion.
   (as on master). Roads leaving side by side report no straight run.
 - **later** — An avenue meeting a street at 75°, the street's taper at its
   154 m maximum: two sidewalk spikes (master has eight open seams there).
-- **later** — `tight-junction`: with `b` or `c` moved 5 m north or south, the
-  merged junction's own lines cross.
 - **later** — `tight-bend`: with `a` or `b` moved toward the other, tightening
   the hairpin, the sidewalk on the inside of the fold lies over the far lanes
   and their paint.
