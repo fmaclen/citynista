@@ -31,6 +31,9 @@ import {
 // any camera tilt without z-fighting.
 // A selected road also shows its curvature handle: a square on the control
 // point, on beaded guides from the road's ends (see handle-shapes.ts).
+// One lane of a selected road is lit while its row in the lane panel is
+// hovered, and the lanes a road being drawn would join are lit the same way
+// (modes/draw.ts), each the whole length of its road.
 const HIGHLIGHT_OPACITY = 0.2;
 const FILL_RENDER_ORDER = 1;
 const GUIDE_RENDER_ORDER = 2;
@@ -158,6 +161,9 @@ export class SelectionRenderer {
 	private guideMaterial = createEditorLineMaterial(HANDLE_FILL);
 	// The curvature handle under the pointer or in hand.
 	private lit: { segmentId: string; state: HandleState } | null = null;
+	// The lanes a road being drawn would join at each of its ends, and their
+	// ribbons.
+	private joined: { id: string; lanes: string[]; ribbon: THREE.Mesh }[] = [];
 	// One lane of a selected road, lit while its row in the lane panel is hovered.
 	private laneMaterial = new THREE.MeshBasicMaterial({
 		color: HOVER_COLOR,
@@ -283,6 +289,37 @@ export class SelectionRenderer {
 		visual.control.position.set(control.x, CONTROL_Y, control.y);
 	}
 
+	// Lights the lanes of each road given between `lo` and `hi` across it (from
+	// its centre, to its right as drawn), named for ?model scripts, in place of
+	// those lit before.
+	showJoined(
+		roads: {
+			segment: Segment;
+			startNode: Pt;
+			endNode: Pt;
+			lanes: string[];
+			lo: number;
+			hi: number;
+		}[]
+	) {
+		for (const { ribbon } of this.joined) {
+			this.scene.remove(ribbon);
+			ribbon.geometry.dispose();
+		}
+		this.joined = roads.map(({ segment, startNode, endNode, lanes, lo, hi }) => {
+			const geometry = buildRibbonGeometry(segment, startNode, endNode, lo, hi, LANE_Y);
+			const ribbon = new THREE.Mesh(geometry, this.laneMaterial);
+			ribbon.renderOrder = FILL_RENDER_ORDER;
+			this.scene.add(ribbon);
+			return { id: segment.id, lanes, ribbon };
+		});
+	}
+
+	// The roads and lanes lit as joined.
+	get joinedShown() {
+		return this.joined.map(({ id, lanes }) => ({ id, lanes }));
+	}
+
 	// Tints one road's curvature handle for its state and the rest back to
 	// rest; null for none.
 	lightControl(segmentId: string | null, state: HandleState = 'hover') {
@@ -321,6 +358,7 @@ export class SelectionRenderer {
 	dispose() {
 		this.clear();
 		this.showRefused([]);
+		this.showJoined([]);
 		this.guideMaterial.dispose();
 		this.laneMaterial.dispose();
 	}

@@ -69,7 +69,8 @@
 					// the nodes shown, the crosswalks outlined, the loose ends
 					// marked, the selected roads' bands, the Crosswalk tool's preview,
 					// the roads a held move shows refused, the connector's movements
-					// lit, the key hints listed, the numbers on the map.
+					// lit, the key hints listed, the numbers on the map, the lanes a
+					// road being drawn would join.
 					w.__editorLook = () => ({
 						lane: editor.highlightedLane,
 						nodes: editor.nodeRenderer.shown,
@@ -82,7 +83,8 @@
 						refused: editor.selectionRenderer.refusedShown,
 						movements: editor.connectionRenderer.lit,
 						hints: editor.hints,
-						readout: editor.readout
+						readout: editor.readout,
+						joined: editor.selectionRenderer.joinedShown
 					});
 				}
 

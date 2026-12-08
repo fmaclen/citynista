@@ -5,13 +5,9 @@ import type { GraphData } from '../core/types';
 import { RoadRenderer } from '../rendering/road-renderer';
 import { DANGER_COLOR, HOVER_COLOR, SELECT_COLOR } from '../rendering/editor-palette';
 import { nodeRingGeometry } from '../rendering/node-renderer';
-import {
-	DIRECTION_HANDLE,
-	disposeHandleObject,
-	dotShape,
-	handleObject
-} from '../rendering/handle-shapes';
+import { DIRECTION_HANDLE, disposeHandleObject, handleObject } from '../rendering/handle-shapes';
 import { getTotalWidth } from '../core/lane-template';
+import { segmentEnds } from '../core/attach';
 
 // What the drawing modes show before a click: the roads it would lay, drawn
 // faint from a scratch graph, and a ring under the cursor.
@@ -27,11 +23,30 @@ interface Pt {
 	y: number;
 }
 
+// An arrow for the way traffic runs: where it sits and the way it points.
+export interface Arrow {
+	at: Pt;
+	dir: Pt;
+}
+
+function addArrow(editor: Editor, to: Arrow) {
+	const arrow = handleObject(DIRECTION_HANDLE, to.at, to.dir, ARROW_Y, ARROW_ORDER);
+	editor.sceneManager.screenSized.set(arrow, Infinity);
+	editor.sceneManager.scene.add(arrow);
+	return arrow;
+}
+
+function dropArrow(editor: Editor, arrow: THREE.Object3D) {
+	editor.sceneManager.screenSized.delete(arrow);
+	editor.sceneManager.scene.remove(arrow);
+	disposeHandleObject(arrow);
+}
+
 // The pending roads: `show` lays them into a scratch graph and draws it. Given
 // a copy of the roads they touch (`around`), it lays them in among those and
 // draws only what `lay` names: the pending roads and the joints at the nodes
 // they touch, built as the click will build them. The copied roads are already
-// on the map and aren't drawn again. `point` shows an arrow for the way a
+// on the map and aren't drawn again. `point` shows arrows for the way a
 // one-way road runs; `block` turns the roads red where the click would lay
 // nothing. The mode sets the numbers of what is pending (`editor.readout`);
 // they go when the roads do.
@@ -43,20 +58,13 @@ export function roadGhost(editor: Editor) {
 	const graph = new Graph();
 	const state: NonNullable<Editor['ghost']> = { graph, renderer, arrow: null, blocked: false };
 	editor.ghost = state;
-	let arrow: THREE.Object3D | null = null;
+	let arrows: THREE.Object3D[] = [];
 
-	const point = (to: { at: Pt; dir: Pt } | null) => {
-		if (arrow) {
-			editor.sceneManager.screenSized.delete(arrow);
-			editor.sceneManager.scene.remove(arrow);
-			disposeHandleObject(arrow);
-			arrow = null;
-		}
-		state.arrow = to;
-		if (!to) return;
-		arrow = handleObject(DIRECTION_HANDLE, to.at, to.dir, ARROW_Y, ARROW_ORDER);
-		editor.sceneManager.screenSized.set(arrow, Infinity);
-		editor.sceneManager.scene.add(arrow);
+	// Arrows along the pending road, the middle one of them reported.
+	const point = (to: Arrow[]) => {
+		for (const arrow of arrows) dropArrow(editor, arrow);
+		arrows = to.map((arrow) => addArrow(editor, arrow));
+		state.arrow = to[Math.floor(to.length / 2)] ?? null;
 	};
 
 	const block = (on: boolean) => {
@@ -79,12 +87,12 @@ export function roadGhost(editor: Editor) {
 		clear() {
 			graph.clear();
 			renderer.clear();
-			point(null);
+			point([]);
 			block(false);
 			editor.readout = [];
 		},
 		destroy() {
-			point(null);
+			point([]);
 			editor.readout = [];
 			renderer.destroy();
 			if (editor.ghost === state) editor.ghost = null;
@@ -158,37 +166,46 @@ export function ghostCursor(editor: Editor) {
 	};
 }
 
-// The attach points across a road, in screen pixels: the live one a filled
-// dot, the others rings, all in the committed tint.
-const DOT_PX = 4.5;
-const DOT_HOLE_PX = 2.5;
-const DOT_Y = 0.33;
-const DOT_ORDER = 8;
+// The lanes of a road that the road being drawn would join: lit the whole
+// length of their road, as the lane panel lights a lane (selection-renderer.ts),
+// each one-way lane with an arrow for the way its traffic runs, so the lane
+// and the traffic it hands on or takes show before the click.
+export interface Join {
+	road: string;
+	// The lanes joined, each with its span across the road from its centre.
+	lanes: { id: string; lo: number; hi: number }[];
+	arrows: Arrow[];
+}
 
-export function attachDots(editor: Editor) {
-	let shown: THREE.Object3D[] = [];
+export function joinMarks(editor: Editor) {
+	let arrows: THREE.Object3D[] = [];
 
 	const hide = () => {
-		for (const dot of shown) {
-			editor.sceneManager.screenSized.delete(dot);
-			editor.sceneManager.scene.remove(dot);
-			disposeHandleObject(dot);
-		}
-		shown = [];
+		for (const arrow of arrows) dropArrow(editor, arrow);
+		arrows = [];
+		editor.selectionRenderer.showJoined([]);
 	};
 
 	return {
-		show(points: { x: number; y: number }[], live: number) {
+		// One entry for each end of the road being drawn that joins lanes.
+		show(joins: Join[]) {
 			hide();
-			shown = points.map((at, i) => {
-				const shape = i === live ? dotShape(DOT_PX) : dotShape(DOT_PX, DOT_HOLE_PX);
-				const dot = handleObject(shape, at, { x: 1, y: 0 }, DOT_Y, DOT_ORDER, 'active');
-				editor.sceneManager.screenSized.set(dot, Infinity);
-				editor.sceneManager.scene.add(dot);
-				return dot;
+			const lit = joins.flatMap((join) => {
+				const segment = editor.graph.segments.get(join.road);
+				const ends = segment && segmentEnds(editor.graph, segment);
+				if (!segment || !ends || !join.lanes.length) return [];
+				arrows.push(...join.arrows.map((to) => addArrow(editor, to)));
+				return {
+					segment,
+					startNode: ends.a,
+					endNode: ends.b,
+					lanes: join.lanes.map((l) => l.id),
+					lo: Math.min(...join.lanes.map((l) => l.lo)),
+					hi: Math.max(...join.lanes.map((l) => l.hi))
+				};
 			});
+			editor.selectionRenderer.showJoined(lit);
 		},
-		hide,
 		destroy: hide
 	};
 }

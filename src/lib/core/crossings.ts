@@ -36,7 +36,8 @@ export interface Crossing {
 // Only the changed roads (and the pieces they split into) are looked at, so an
 // edit never rewires roads elsewhere, and each meets only roads of its own
 // kind: a footpath lying across a car road shares nothing with it
-// (core/separate.ts). Returns whether the graph changed.
+// (core/separate.ts). Returns the changed roads as they are now, pieces and
+// all, or null where the graph did not change.
 export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Iterable<string>) {
 	const scope = new Set(changed);
 	const scoped = () => [...scope].flatMap((id) => graph.segments.get(id) ?? []);
@@ -75,7 +76,7 @@ export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Ite
 		changedGraph = true;
 	}
 
-	return changedGraph;
+	return changedGraph ? [...scope] : null;
 }
 
 // A move may not lay a road across one of its kind, nor leave its body lying

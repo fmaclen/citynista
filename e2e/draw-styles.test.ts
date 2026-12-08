@@ -220,7 +220,8 @@ test.describe('Attach points', () => {
 		await page.keyboard.press('Escape');
 	};
 
-	// A side road started 3 m off the street's line, inside its outer quarter.
+	// A side road started 3 m off the street's line, near its edge, leaving
+	// square to it.
 	const branchFromEdge = async (
 		page: Page,
 		at: (x: number, z: number) => { x: number; y: number },
@@ -234,23 +235,12 @@ test.describe('Attach points', () => {
 		await page.keyboard.press('Escape');
 	};
 
-	test('zoomed in, the edge under the cursor is the live attach point', async ({
+	test('a road leaving a street square to it joins at its middle, wherever across it the click was', async ({
 		page
 	}, testInfo) => {
 		const at = await open(page, 4);
 		await drawStreet(page, at);
-		await branchFromEdge(page, at, testInfo.outputPath('edge-live.png'));
-
-		const data = await liveGraph(page);
-		const cut = data.nodes.find((n) => Math.hypot(n.x, n.y) < 0.5)!;
-		expect(Object.keys(cut.junction?.sides ?? {})).toHaveLength(1);
-	});
-
-	test('zoomed out, a narrow roadway attaches at its middle', async ({ page }) => {
-		// 7 m of roadway is about 10 px here, under the 16 px edges need.
-		const at = await open(page, 1);
-		await drawStreet(page, at);
-		await branchFromEdge(page, at);
+		await branchFromEdge(page, at, testInfo.outputPath('square-middle.png'));
 
 		const data = await liveGraph(page);
 		expect(data.segments).toHaveLength(3);
@@ -258,21 +248,43 @@ test.describe('Attach points', () => {
 		expect(cut.junction?.sides ?? {}).toEqual({});
 	});
 
+	// A one-way lane carried on west from the street's west end, started over
+	// its north lane, `off` metres north of its line.
+	const carryOn = async (
+		page: Page,
+		at: (x: number, z: number) => { x: number; y: number },
+		off = 1.75
+	) => {
+		const canvas = page.locator('canvas');
+		await page.getByRole('button', { name: 'One-way lane' }).click();
+		await canvas.click({ position: at(-39.5, -off), force: true });
+		await canvas.click({ position: at(-70, -5), force: true });
+		await page.keyboard.press('Escape');
+		const data = await liveGraph(page);
+		const end = data.nodes.find((n) => Math.hypot(n.x + 40, n.y) < 0.5)!;
+		return { data, end };
+	};
+
+	test('zoomed out until its lanes are too close to tell apart, a road end attaches at its middle', async ({
+		page
+	}) => {
+		// The street's lanes are 3.5 m wide, about 5 px here, under the 8 px a
+		// lane needs.
+		const at = await open(page, 1);
+		await drawStreet(page, at);
+		const { end } = await carryOn(page, at);
+		expect(end.junction?.sides ?? {}).toEqual({});
+	});
+
 	test("a road's end reaches its node across its whole width", async ({ page }) => {
 		// Half a metre from the street's west end and 3.2 m off its line:
-		// outside the end node's 20 px ring (2.3 m here), on the street's edge.
+		// outside the end node's 20 px ring (2.3 m here), on its north lane.
 		// (The west end, clear of the lane panel.)
 		const at = await open(page, 6);
 		await drawStreet(page, at);
-		const canvas = page.locator('canvas');
-		await canvas.click({ position: at(-39.5, -3.2), force: true });
-		await canvas.click({ position: at(-39.5, -30), force: true });
-		await page.keyboard.press('Escape');
-
-		const data = await liveGraph(page);
-		// The street isn't cut; the new road starts at its end, on its edge.
+		const { data, end } = await carryOn(page, at, 3.2);
+		// The street isn't cut; the new road starts at its end, on that lane.
 		expect(data.segments).toHaveLength(2);
-		const end = data.nodes.find((n) => Math.hypot(n.x + 40, n.y) < 0.5)!;
 		expect(data.segments.filter((s) => [s.startNodeId, s.endNodeId].includes(end.id))).toHaveLength(
 			2
 		);
