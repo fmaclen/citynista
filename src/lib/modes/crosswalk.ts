@@ -44,7 +44,7 @@ export function grabCrosswalk(editor: Editor, picked: PickedCrosswalk, x: number
 
 export function dragCrosswalk(editor: Editor, grab: CrosswalkGrab, x: number, z: number) {
 	const derived = editor.roadRenderer.derived;
-	// Let go of (Escape) mid-drag, it stays where it is.
+	// No longer the one selected, it stays where it is.
 	if (editor.selectedCrosswalk !== grab.key) return;
 	const cw = drawnCrosswalks(derived).find((c) => c.key === grab.key);
 	if (!derived || !cw) return;

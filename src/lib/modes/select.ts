@@ -699,12 +699,39 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		}
 
 		if (isDragging) settle(onto);
+		letGo();
+	};
+
+	// Nothing is in hand any more.
+	const letGo = () => {
 		isDragging = false;
 		dragTarget = null;
+		taperDrag = null;
+		offsetDrag = null;
+		pendingShiftToggle = null;
 		dragDistance = 0;
 		editor.readout = [];
 		onto = null;
 		controlFrames.clear();
+	};
+
+	// Escape with a move in hand (roads, nodes, a crosswalk or a handle) ends
+	// it there and puts it back as a refused one goes back, with no undo
+	// step, but for the selection, which stays as it is; the button still
+	// down moves nothing more.
+	const cancel = () => {
+		if (!isDragging && !taperDrag && !offsetDrag) return false;
+		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
+		check = null;
+		editor.showRefused([]);
+		editor.putBack({
+			nodes: [...editor.selectedNodes],
+			segments: [...editor.selectedSegments],
+			crosswalk: editor.selectedCrosswalk
+		});
+		editor.lightHandle(null);
+		letGo();
+		return true;
 	};
 
 	// A move ends kept, as one undo step, or refused and put back.
@@ -778,8 +805,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				event.preventDefault();
 				editor.deleteSelected();
 			}
-		} else if (event.key === 'Escape') {
-			editor.clearSelection();
+		} else if (event.key === 'Escape' && !event.repeat) {
+			// Held down, it does no more than its first press did.
+			if (!cancel()) editor.clearSelection();
 		}
 		// A drag whose node or road the key took away has nothing left to read.
 		if (editor.readout.length) editor.readout = reshaped();
@@ -817,12 +845,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		// A refused move held as the mode changes goes back.
 		if (refusedAtEnd()) editor.putBack(found);
 		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
-		isDragging = false;
-		dragTarget = null;
-		taperDrag = null;
-		offsetDrag = null;
-		editor.readout = [];
-		controlFrames.clear();
+		letGo();
 		editor.setHoveredNode(null);
 		editor.setHoveredSegment(null);
 		editor.setHoveredCrosswalk(null);

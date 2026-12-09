@@ -121,7 +121,7 @@ test.describe('Readout', () => {
 		await page.mouse.up();
 		expect(await readout(page)).toEqual([]);
 
-		// Escape mid-drag lets go of the node, and its numbers go with it.
+		// Escape mid-drag puts the node back, and its numbers go with it.
 		await page.mouse.down();
 		await page.mouse.move(at(40, 20).x, at(40, 20).y, { steps: 4 });
 		await expect.poll(() => numbers(page)).toEqual(['length 44.7', 'angle 63']);
