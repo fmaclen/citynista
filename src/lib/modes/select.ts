@@ -74,7 +74,12 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		}
 		if (!join || !road) return null;
 		const held = { ...join, t: closestOnRoad(editor.graph, road, x, z).t };
-		const p = sidewalkAt(editor.graph, held, widestAt(editor.graph, node));
+		const p = sidewalkAt(
+			editor.graph,
+			editor.roadRenderer.derived,
+			held,
+			widestAt(editor.graph, node)
+		);
 		return p && { ...p, join: held };
 	};
 	const dragged = (id: string) =>

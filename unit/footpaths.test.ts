@@ -44,22 +44,22 @@ test('ends nearly in line are joined by an even S, not a straight run', () => {
 test('an end is loose where one road ends and nothing is joined to it', () => {
 	const graph = scene();
 	const isLoose = (id: string) => loose(graph, graph.nodes.get(id)!);
-	expect(['crosss', 'crossw', 'node-2'].map(isLoose)).toEqual([true, true, true]);
-	expect(['cross', 'node-0'].map(isLoose)).toEqual([false, false]);
+	expect(['crosss', 'crossw', 'leavee'].map(isLoose)).toEqual([true, true, true]);
+	expect(['cross', 'leave'].map(isLoose)).toEqual([false, false]);
 	const street = graph.segments.get('leave-street')!;
 	const lanes = street.lanes;
-	graph.anchors.set(graph.nodes.get('node-2')!, {
+	graph.anchors.set(graph.nodes.get('leavee')!, {
 		joined: { road: street.id, t: 1, side: 'left' }
 	});
-	expect(isLoose('node-2')).toBe(false);
+	expect(isLoose('leavee')).toBe(false);
 	graph.editSections([street], lanes.slice(lanes.findIndex((l) => l.role !== 'pedestrian')));
 	expect(street.lanes.some((l) => l.role === 'pedestrian')).toBe(true);
-	expect(isLoose('node-2')).toBe(true);
+	expect(isLoose('leavee')).toBe(true);
 	graph.editSections([street], lanes);
 	const cw = graph.createNode(220, 0);
 	graph.anchors.set(cw, { crosswalk: { road: street.id, t: 0.5 } });
-	graph.anchors.set(graph.nodes.get('node-2')!, { joined: { crosswalk: cw.id, side: 'left' } });
-	expect([isLoose('node-2'), isLoose(cw.id)]).toEqual([false, false]);
+	graph.anchors.set(graph.nodes.get('leavee')!, { joined: { crosswalk: cw.id, side: 'left' } });
+	expect([isLoose('leavee'), isLoose(cw.id)]).toEqual([false, false]);
 });
 
 test.each([

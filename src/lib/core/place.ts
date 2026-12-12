@@ -23,7 +23,15 @@ import { laneLayout } from './lane-template';
 import { segmentEnds } from './attach';
 
 import type { Graph, Segment } from './graph';
-import { crossingPlace, crosswalkAt, crosswalkKey, joinedAt, sidewalkOn } from './road-line';
+import {
+	crossingPlace,
+	crosswalkAt,
+	crosswalkKey,
+	joinedAt,
+	sidewalkAlong,
+	sidewalkOn,
+	widestAt
+} from './road-line';
 import type { Drawn, ShownCrosswalk, Span } from './road-line';
 import { curveOf, distanceAt, headingFrom, station, pointAt, STEPS } from '../geometry/alignment';
 import { crosswalkDepth, gapBetween, leastDepth, metWidths, sameCrossing } from './crosswalks';
@@ -744,7 +752,11 @@ export class Network {
 				const crossing = 'crosswalk' in join ? join.crosswalk : undefined;
 				const at = crossing
 					? crosswalkAt(graph, { shown, spans: network.spans }, graph.nodes.get(crossing))!.along
-					: distanceAt(host.path.curve, parent.t) - host.path.from;
+					: sidewalkAlong(
+							network.spans.get(host.id)!,
+							distanceAt(host.path.curve, parent.t),
+							widestAt(graph, node)
+						);
 				const landing = { road: host.id, lane, at, side: join.side, crosswalk: crossing };
 				for (const roadId of node.connectedSegments) {
 					const road = roadsById.get(roadId);

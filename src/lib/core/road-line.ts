@@ -167,15 +167,28 @@ export function sidewalkOn(lanes: Lane[], side: 'left' | 'right') {
 	return null;
 }
 
-// Land on the sidewalk centre, or half a path width inside an unpaved edge.
+// Keep the path cap on the visible sidewalk. A dead end can still be extended right at its tip.
+export function sidewalkAlong(span: Span, distance: number, width: number) {
+	const room = Math.min(width / 2, span.length / 2);
+	const start = span.d0 > 0 ? room : 0;
+	const end = span.d0 + span.length < span.total - 1e-6 ? span.length - room : span.length;
+	return Math.max(start, Math.min(end, distance - span.d0));
+}
+
 export function sidewalkAt(
 	graph: Graph,
+	drawn: Drawn | null,
 	j: { road: string; t: number; side: 'left' | 'right' },
 	width: number
 ) {
 	const segment = graph.segments.get(j.road);
-	const at = segment && roadAt(graph, segment, j.t);
-	if (!at) return null;
+	const ends = segment && segmentEnds(graph, segment);
+	if (!ends) return null;
+	const curve = curveOf(segment, ends.a, ends.b);
+	const span = drawn?.spans.get(j.road);
+	const distance = distanceAt(curve, j.t);
+	const along = span ? span.d0 + sidewalkAlong(span, distance, width) : distance;
+	const at = station(segment, curve, Math.abs(along - distance) < 1e-9 ? j.t : tAt(curve, along));
 	const k = j.side === 'left' ? -1 : 1;
 	const walk = sidewalkOn(segment.lanes, j.side);
 	const off = walk ? walk.edge - walk.lane.width / 2 : segment.totalWidth / 2 - width / 2;
@@ -194,7 +207,7 @@ export function joinedAt(
 	if (!j) return null;
 	if ('crosswalk' in j)
 		return crosswalkAt(graph, drawn, graph.nodes.get(j.crosswalk))?.[j.side] ?? null;
-	return sidewalkAt(graph, j, widestAt(graph, node));
+	return sidewalkAt(graph, drawn, j, widestAt(graph, node));
 }
 
 export function nodePoint(

@@ -133,7 +133,7 @@ export function footJoinAt(editor: Editor, x: number, z: number, width: number, 
 	const { normal } = roadAt(editor.graph, segment, near.t)!;
 	const side = (x - near.x) * normal.x + (z - near.y) * normal.y < 0 ? 'left' : 'right';
 	const join = { road: segment.id, t: near.t, side } as const;
-	const p = sidewalkAt(editor.graph, join, width);
+	const p = sidewalkAt(editor.graph, editor.roadRenderer.derived, join, width);
 	return p && { ...p, join };
 }
 

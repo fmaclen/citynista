@@ -124,36 +124,6 @@
 			"id": "bendx",
 			"x": 670,
 			"y": 0
-		},
-		{
-			"id": "node-0",
-			"x": 0,
-			"y": 0
-		},
-		{
-			"id": "node-1",
-			"x": 120,
-			"y": 0
-		},
-		{
-			"id": "node-2",
-			"x": 240,
-			"y": 0
-		},
-		{
-			"id": "node-3",
-			"x": 360,
-			"y": 0
-		},
-		{
-			"id": "node-4",
-			"x": 480,
-			"y": 0
-		},
-		{
-			"id": "node-5",
-			"x": 610,
-			"y": 0
 		}
 	],
 	"segments": [
@@ -230,7 +200,7 @@
 		{
 			"id": "cross-path-w",
 			"startNodeId": "crossw",
-			"endNodeId": "node-0",
+			"endNodeId": "cross",
 			"lanes": [
 				{
 					"id": "p",
@@ -243,7 +213,7 @@
 		},
 		{
 			"id": "cross-path-e",
-			"startNodeId": "node-0",
+			"startNodeId": "cross",
 			"endNodeId": "crosse",
 			"lanes": [
 				{
@@ -328,7 +298,7 @@
 		{
 			"id": "arc-path-w",
 			"startNodeId": "arcw",
-			"endNodeId": "node-1",
+			"endNodeId": "arc",
 			"lanes": [
 				{
 					"id": "p",
@@ -343,7 +313,7 @@
 		},
 		{
 			"id": "arc-path-e",
-			"startNodeId": "node-1",
+			"startNodeId": "arc",
 			"endNodeId": "arce",
 			"lanes": [
 				{
@@ -394,7 +364,7 @@
 		},
 		{
 			"id": "leave-path",
-			"startNodeId": "node-2",
+			"startNodeId": "leave",
 			"endNodeId": "leavee",
 			"lanes": [
 				{
@@ -443,7 +413,7 @@
 		},
 		{
 			"id": "eased-path",
-			"startNodeId": "node-3",
+			"startNodeId": "eased",
 			"endNodeId": "easede",
 			"lanes": [
 				{
@@ -494,7 +464,7 @@
 		},
 		{
 			"id": "corner-path",
-			"startNodeId": "node-4",
+			"startNodeId": "corner",
 			"endNodeId": "cornern",
 			"lanes": [
 				{
@@ -583,7 +553,7 @@
 		{
 			"id": "bend-path-w",
 			"startNodeId": "bendw",
-			"endNodeId": "node-5",
+			"endNodeId": "bend",
 			"lanes": [
 				{
 					"id": "p",
@@ -596,7 +566,7 @@
 		},
 		{
 			"id": "bend-path-e",
-			"startNodeId": "node-5",
+			"startNodeId": "bend",
 			"endNodeId": "bendx",
 			"lanes": [
 				{

@@ -161,7 +161,9 @@ export function describeJunction(
 		asphalt = union([...outlines.polygons, ...lanes.seams].map(toPath));
 		[across, outline] = [lanes, outlines];
 	} else {
-		const whole = outlineOf(ends);
+		// Footpaths crossing a bend leave the two street curbs on their through curves.
+		const streets = ends.filter((e) => e.roadway);
+		const whole = outlineOf(ends, streets.length === 2 ? [[streets[0]], [streets[1]]] : null);
 		asphalt = whole.polygon.length >= 3 ? union([toPath(whole.polygon)]) : [];
 		across = uncurbed
 			? {
