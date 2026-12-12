@@ -1,26 +1,18 @@
 import type { CameraState, CityRecord, CitySummary, GraphData } from './types';
 
-// The shape of saved cities and examples. Bump it whenever the saved graph's
-// shape changes: anything written with another version is ignored, never
-// migrated, so a library from an older build starts clean.
+// A schema bump discards older cities on the next boot.
 export const SCHEMA_VERSION = 5;
 
-// The user's own cities live in localStorage, in dev exactly as in production.
 const INDEX_KEY = 'citynista:cities';
 const CURRENT_KEY = 'citynista:current-city';
 const cityKey = (id: string) => `citynista:city:${id}`;
 const cameraKey = (id: string) => `citynista:cam:${id}`;
 
-// What is stored: each index entry and each city carries the version it was
-// written with.
 type StoredSummary = CitySummary & { version: number };
 type StoredCity = CityRecord & { version: number };
 
 const EMPTY_GRAPH: GraphData = { nodes: [], segments: [] };
 
-// Examples are read-only files under static/examples/<id>.json, built by
-// their scripts under scripts/. Opening one never writes; saving it asks for a
-// name and stores it as a city of your own.
 export const EXAMPLES: CitySummary[] = [
 	{ id: 'neighbourhood', name: 'Neighbourhood' },
 	{ id: 'lane-workshop', name: 'Lane workshop' }
@@ -36,32 +28,26 @@ function slugify(name: string) {
 }
 
 export class CityStore {
-	list(): CitySummary[] {
+	private index(): StoredSummary[] {
 		try {
-			const index: StoredSummary[] = JSON.parse(localStorage.getItem(INDEX_KEY) ?? '[]');
-			return index.map(({ id, name }) => ({ id, name }));
+			const index = JSON.parse(localStorage.getItem(INDEX_KEY) ?? '[]');
+			return Array.isArray(index) ? index.filter((c) => typeof c?.id === 'string') : [];
 		} catch {
 			return [];
 		}
 	}
 
-	// Drop every city written with another version, or none: its index entry
-	// or its record. Run once on boot, so the library holds current cities only.
+	list(): CitySummary[] {
+		return this.index().map(({ id, name }) => ({ id, name }));
+	}
+
 	prune() {
-		let index: StoredSummary[] = [];
-		try {
-			index = JSON.parse(localStorage.getItem(INDEX_KEY) ?? '[]');
-		} catch {
-			// unreadable: rewritten empty below
-		}
-		if (!Array.isArray(index)) index = [];
+		const index = this.index();
 		const kept = index.filter((c) => c?.version === SCHEMA_VERSION && this.load(c.id));
-		for (const c of index)
-			if (!kept.includes(c) && typeof c?.id === 'string') this.removeKeys(c.id);
+		for (const c of index) if (!kept.includes(c)) this.removeKeys(c.id);
 		if (kept.length !== index.length) this.writeIndex(kept);
 	}
 
-	// A city from another version (or none) reads as absent.
 	load(id: string): CityRecord | null {
 		let city: StoredCity | null = null;
 		try {
@@ -73,11 +59,7 @@ export class CityStore {
 		return { id: city.id, name: city.name, graph: city.graph, camera: city.camera ?? null };
 	}
 
-	// True only when the city and its index entry are both stored. The index is
-	// written only when the entry is new or renamed; if that write fails a new
-	// city's record is removed, and a renamed one's is put back as it was.
-	// Putting it back can itself be refused: the record then carries the name
-	// the menu doesn't show until the city is next saved under its listed name.
+	// Roll back the record if the index write runs out of storage.
 	save(city: CityRecord) {
 		const stored: StoredCity = { ...city, version: SCHEMA_VERSION };
 		const key = cityKey(city.id);
@@ -88,7 +70,6 @@ export class CityStore {
 		try {
 			localStorage.setItem(key, JSON.stringify(stored));
 		} catch {
-			// Quota exceeded: nothing was written.
 			return false;
 		}
 		if (indexed) return true;
@@ -148,7 +129,6 @@ export class CityStore {
 		}
 	}
 
-	// The first id from the name that no city in the index uses.
 	private freeId(name: string) {
 		const taken = new Set(this.list().map((c) => c.id));
 		const base = slugify(name);
@@ -164,9 +144,6 @@ export class CityStore {
 		return this.save(city) ? city : null;
 	}
 
-	// The working city on boot: the current one, else a fresh empty city.
-	// `stored` is false when storage refused that fresh city: it is worked on
-	// unstored, under an id no other city has, until a save succeeds.
 	ensureCurrent() {
 		this.prune();
 		const id = this.currentId();
@@ -174,21 +151,16 @@ export class CityStore {
 			const current = this.load(id);
 			if (current) return { city: current, stored: true };
 		}
-		const created = this.create('untitled');
-		const free = this.freeId('untitled');
-		const city = created ?? { id: free, name: free, graph: EMPTY_GRAPH, camera: null };
+		const name = this.freeId('untitled');
+		const city = { id: name, name, graph: EMPTY_GRAPH, camera: null };
+		const stored = this.save(city);
 		this.setCurrentId(city.id);
-		return { city, stored: !!created };
+		return { city, stored };
 	}
 }
 
-function getExample(id: string) {
-	return EXAMPLES.find((example) => example.id === id) ?? null;
-}
-
-// Fetch an example's original graph and camera. Never cached or written back.
 export async function loadExample(id: string): Promise<CityRecord | null> {
-	const example = getExample(id);
+	const example = EXAMPLES.find((e) => e.id === id);
 	if (!example) return null;
 	try {
 		const response = await fetch(`/examples/${id}.json`);

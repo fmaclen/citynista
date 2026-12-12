@@ -2,9 +2,6 @@
 	import { getEditorContext } from '$lib/editor.svelte';
 	import { cycleControl } from '$lib/modes/connector';
 
-	// In the lane connector: a badge beside each approach saying how its
-	// traffic is controlled. Clicking it steps through none, stop, yield and
-	// signal.
 	const editor = getEditorContext();
 
 	const LOOK = {

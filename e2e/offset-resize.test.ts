@@ -100,7 +100,6 @@ test('irregular widths snap to the old footprint, lane centers and actual bounda
 	await first.press('Tab');
 	await grab(page);
 	await page.keyboard.down('Shift');
-	// The 9.5 m road starts at -4.75. Its first lane center is -2, the divider is at +0.75.
 	for (const [cursor, expected] of [
 		[-1.9, -2],
 		[0.66, 0.75],

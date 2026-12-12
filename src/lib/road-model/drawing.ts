@@ -1,7 +1,4 @@
 import type { Road } from './model';
-// A place's drawing: cached road and node descriptions that rebuild only when
-// their keys (set by core/place.ts) or a road's end cuts change.
-// rendering/road-renderer.ts turns them into meshes.
 
 import type { Material, EndCut, NodeDescription, RoadDescription } from './description';
 
@@ -56,7 +53,6 @@ export class Drawing {
 		}
 		for (const id of [...this.nodes.keys()]) if (!live.has(id)) this.nodes.delete(id);
 		const free: EndCut = { paint: 0, nose: null };
-		// Only the roads drawn now are kept for next time.
 		const roads: typeof this.roads = new Map();
 		for (const road of this.place.roads) {
 			const c = {

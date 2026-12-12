@@ -12,7 +12,6 @@ export function originAt(node: Pt, visible: Pt, prior?: Pt) {
 }
 
 export interface RoadEdit {
-	// Control hull and maximum reach of the section, for the preview only.
 	points: Pt[];
 	reach: number;
 	nodes?: string[];
@@ -23,9 +22,6 @@ export interface RoadEdit {
 	lay(graph: Graph): Segment[];
 }
 
-// Copy the roads beneath the whole edit, including the arms of nearby
-// junctions. A long street is only expanded at its far end if that end
-// depends on another road. Keep crossing and path attachments with it.
 export function preparePreview(editor: Editor, scratch: Graph, edit: RoadEdit) {
 	const { graph } = editor;
 	const index = drawIndex(editor);

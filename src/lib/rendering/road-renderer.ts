@@ -1,8 +1,3 @@
-// Draws the road model (src/lib/road-model) into the editor's Three.js scene.
-// Its Drawing (road-model/drawing.ts) builds and caches one description per
-// road and per node; this turns each into one group of flat meshes
-// (road-meshes.ts), rebuilt only when that description was rebuilt.
-
 import * as THREE from 'three';
 import type { Graph } from '../core/graph';
 import { Network, type Derived } from '../core/place';
@@ -11,17 +6,7 @@ import { Drawing } from '../road-model/drawing';
 import { work } from '../road-model/work';
 import { LAYERS, trianglesOf } from './road-meshes';
 
-// How far a tint (a blocked preview) pulls each colour toward it.
 const TINT = 0.7;
-// The road model is one flat picture on the ground. Every piece lies in one
-// plane, just above the grid, and its layers (LAYERS in road-meshes.ts) are an
-// order of painting, not heights: each batch is painted over what is already
-// there, bottom layer first (renderOrder), its depth test always passing. So
-// there is no step between two surfaces to see under at a tilt, and paint lies
-// on what it is painted on. Each still leaves its depth, so the grid below
-// stays hidden and whatever stands above the road is drawn over it; and the
-// road is painted before anything else in its pass (a negative renderOrder),
-// so it never covers something nearer the camera.
 const ROAD_Y = 0.07;
 
 export class RoadRenderer {
@@ -76,7 +61,6 @@ export class RoadRenderer {
 		this.refreshOverlay();
 	}
 
-	// Washes every surface and paint toward one colour (null: their own).
 	tint(colour: number | null) {
 		if (colour === this.tinted) return;
 		this.tinted = colour;
@@ -88,14 +72,10 @@ export class RoadRenderer {
 		return this.tinted === null ? own : own.lerp(new THREE.Color(this.tinted), TINT);
 	}
 
-	// Holds a node's taper where it is (while its connections are edited);
-	// null lets it follow its connections again.
 	holdTaper(nodeId: string | null) {
 		this.builder.hold(nodeId);
 	}
 
-	// The shortest and longest each road may be set to stop short of a node,
-	// by segment id: its side of a taper, or its setback at a junction.
 	taperLimits(nodeId: string) {
 		return this.builder.limits.get(nodeId);
 	}
@@ -144,10 +124,6 @@ export class RoadRenderer {
 		return m;
 	}
 
-	// The connection overlay: every stored connection as a dashed line along
-	// the curve it drives, with a dot on each lane end (filled where traffic
-	// comes in), and every crossing as a line straight across its road
-	// between the sidewalks it joins.
 	private refreshOverlay() {
 		const scene = this.scene;
 		const key = this.showConnections

@@ -1,11 +1,5 @@
 import * as THREE from 'three';
 
-// The shared look of every "editor line" — connector movement arcs, handle
-// stems, bezier curvature guides: a row of small rounded beads, drawn above
-// everything so it reads as editor UI and never as road paint. This is the ONE
-// place to change how those lines look (bead size, spacing, opacity); they
-// are drawn in the handle fill, or a state's tint (editor-palette.ts). Every
-// editor line is built from `editorLineGeometry` + `createEditorLineMaterial`.
 const EDITOR_LINE_OPACITY = 0.95;
 
 const BEAD_DIAMETER = 0.5;
@@ -18,8 +12,6 @@ const UNIT_CIRCLE = Array.from({ length: BEAD_SEGMENTS + 1 }, (_, k) => {
 	return { c: Math.cos(a), s: Math.sin(a) };
 });
 
-// A row of beads spaced evenly by arc length along the polyline (XZ plane at
-// height y). The polyline can be straight (a stem) or a sampled curve (an arc).
 export function editorLineGeometry(
 	points: { x: number; y: number }[],
 	y: number

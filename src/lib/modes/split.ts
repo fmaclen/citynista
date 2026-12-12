@@ -20,27 +20,8 @@ import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
 import { bandOutline } from '../rendering/crosswalk-renderer';
 import { DANGER_COLOR, SELECT_COLOR } from '../rendering/editor-palette';
 
-// Sit the marker at the node ring's exact height so it doesn't drift on screen
-// against the node that replaces it once a tilted camera projects them.
 const MARKER_Y = NODE_Y_OFFSET;
 
-// Split cuts a road where it is clicked, clear of its ends. The Crosswalk
-// tool (`crosswalk`) picks car roads only, adding a crosswalk point there
-// instead (core/crosswalks.ts) and cutting nothing, anywhere along the road
-// clear of the crosswalks there: one too near an end is drawn at the
-// nearest place with room.
-//
-// Split previews the node the cut makes: a node ring, sized on screen like
-// one. The Crosswalk tool previews the crosswalk the click makes, outlined
-// as a placed one is (crosswalkCorners in road-model/road.ts), where it
-// will be drawn (crosswalkPlace in road-line.ts), as deep as a crosswalk
-// with no footpath joined is (crosswalkDepth in core/crosswalks.ts). On a
-// road with no room to draw one (crosswalkShown in core/place.ts), or
-// merged into a junction, it previews the ring the click leaves instead.
-// Nearer another crosswalk drawn than two keep apart (gapBetween in
-// core/crosswalks.ts) the preview is red and a click adds none; over a
-// crosswalk, or the ring of one its road is too short to draw, that
-// crosswalk is outlined, as Select hovers it.
 export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers {
 	const markerMaterial = new THREE.MeshBasicMaterial({
 		color: SELECT_COLOR,
@@ -54,8 +35,6 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 	marker.visible = false;
 	editor.sceneManager.scene.add(marker);
 	editor.sceneManager.screenSized.set(marker, Infinity);
-	// The band's outline, painted after the node rings (order 0) so a refused
-	// band reads red over the selected crosswalk it lands on.
 	const outline = new THREE.Mesh(new THREE.BufferGeometry(), markerMaterial);
 	outline.position.y = MARKER_Y;
 	outline.renderOrder = 1;
@@ -90,8 +69,6 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			index
 		);
 		if (!segment || score >= 1) return;
-		// Where along the road the pointer is (the road as drawn, offset and
-		// all); the cut itself lands on the segment's line, where nodes live.
 		const on = roadAt(editor.graph, segment, near.t);
 		if (!on) return;
 		if (crosswalk) {
@@ -99,7 +76,6 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			const derived = editor.roadRenderer.derived;
 			const geo = derived?.roadsById.get(segment.id);
 			const span = derived?.spans.get(segment.id);
-			// As deep as it will be drawn, with no footpath joined yet.
 			const depth = crosswalkDepth(leastDepth(metWidths(editor.graph, segment)));
 			const { along } = crosswalkPlace(editor.graph, derived, segment, near.t, depth)!;
 			const shown = geo && span ? crosswalkShown(geo, span, along, depth) : null;
@@ -112,7 +88,6 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			editor.crosswalkPreview = { band, blocked };
 			markerMaterial.color.setHex(blocked ? DANGER_COLOR : SELECT_COLOR);
 			if (band) {
-				// Its stroke a ring's width on screen at the zoom it is laid out at.
 				outline.geometry.dispose();
 				outline.geometry = bandOutline(band, editor.sceneManager.worldPerPixel());
 				outline.visible = true;
@@ -124,11 +99,7 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			return;
 		}
 
-		// Too close to an endpoint would stack nodes — also stops a second click
-		// landing right beside a node just placed (it is now an endpoint here).
-		// The gap is the road's half width plus 2 m, half again; zoomed in far
-		// enough that a node ring is smaller, the ring sets it instead, so a
-		// cut can land as close as you can aim.
+		// Keep cuts clear of existing nodes while allowing finer placement at higher zoom.
 		const gap = 1.5 * Math.min(segment.totalWidth / 2 + 2, editor.nodeRingRadius());
 		for (const t of [0, 1]) {
 			const end = roadAt(editor.graph, segment, t)!.point;
@@ -159,8 +130,6 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			splitSegment(editor.graph, editor.roadRenderer.derived, target.segment, target.t, node.id);
 		clear();
 		editor.rebuildRoads();
-		// Select the fresh node or crosswalk so the cut or crosswalk reads as
-		// confirmed.
 		editor.clearSelection();
 		if (crosswalk) editor.selectCrosswalk(node.id);
 		if (!editor.selectedCrosswalk) editor.selectNode(node.id);

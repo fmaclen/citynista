@@ -14,12 +14,6 @@ import {
 	type ScreenSized
 } from './handle-shapes';
 
-// Draggable handles of one kind (see handle-shapes.ts for the shapes): a
-// node's taper ends (arrows pointing along their road, away from the node),
-// a road's offset (a double arrow across it), the connector's crossings (bars
-// across their road, hollow when switched off, each on a beaded line from
-// sidewalk to sidewalk while on). One of them can be lit for its state. A
-// cheap overlay, rebuilt on selection and edits.
 const STEM_Y = 0.3;
 const HANDLE_Y = 0.31;
 const RENDER_ORDER = 8;
@@ -34,8 +28,6 @@ function shapeOf(kind: HandleKind, hollow: boolean): HandleShape {
 
 export interface Handle {
 	at: Point;
-	// The handle's axis on the ground (a unit vector): along the road for a
-	// taper, across it for an offset or a crossing.
 	dir: Point;
 	stem?: [Point, Point];
 	// A crossing that is switched off.
@@ -49,7 +41,6 @@ export class HandleRenderer {
 	private group: THREE.Group | null = null;
 	private handles: THREE.Object3D[] = [];
 	private lineMaterial = createEditorLineMaterial(HANDLE_FILL);
-	// The handle under the pointer or in hand, by its place in the list shown.
 	private lit: { index: number; state: HandleState } | null = null;
 
 	constructor(scene: THREE.Scene, screenSized: ScreenSized, kind: HandleKind) {
@@ -88,7 +79,6 @@ export class HandleRenderer {
 		this.group = group;
 	}
 
-	// Tints one handle for its state and the rest back to rest; null for none.
 	light(index: number | null, state: HandleState = 'hover') {
 		this.lit = index === null ? null : { index, state };
 		this.handles.forEach((h, i) => setHandleState(h, i === index ? state : 'rest'));

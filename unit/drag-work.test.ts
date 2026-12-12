@@ -1,10 +1,9 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import type { Graph } from '../src/lib/core/graph';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { takeWork } from '../src/lib/road-model/work';
-import { liveShape } from './model';
+import { neighbourhood, liveShape } from './model';
 
 const nudge = (graph: Graph, id: string) => {
 	const node = graph.nodes.get(id)!;
@@ -23,10 +22,8 @@ const CASES: Record<string, (graph: Graph) => () => void> = {
 	}
 };
 
-const example = JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph;
-
 test.each(Object.entries(CASES))('moving %s leaves distant meshes alone', (_, moveAt) => {
-	const graph = liveShape(example);
+	const graph = liveShape(neighbourhood());
 	const renderer = new RoadRenderer(new THREE.Scene());
 	const move = moveAt(graph);
 	renderer.update(graph);

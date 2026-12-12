@@ -1,8 +1,3 @@
-// A road's or a node's description (road-model/description.ts) as flat triangles,
-// one list per layer and colour; rendering/road-renderer.ts makes the meshes.
-// Rings are triangulated by three's earcut (ShapeUtils) exactly as
-// THREE.ShapeGeometry does it, but nothing here touches a scene.
-
 import { ShapeUtils, Vector2 } from 'three';
 import { arrowOutline } from '../road-model/arrows';
 import type { Description, Ribbon, Ring, Sign, Surface } from '../road-model/description';
@@ -54,14 +49,10 @@ const RANK = [
 export interface Batch {
 	layer: Layer;
 	colour: string;
-	// When it is painted: its layer's index, plus a fraction for its colour's
-	// rank within the layer.
 	level: number;
-	// x, y of each corner, three corners a triangle.
 	tris: number[];
 }
 
-// A simple polygon's triangles, as THREE.ShapeGeometry makes them.
 function fill(ring: Pt[], out: number[]) {
 	let contour: Vector2[] = [];
 	for (const p of ring) {
@@ -80,7 +71,6 @@ function strip({ left, right }: Ribbon, out: number[]) {
 	}
 }
 
-// A sign's white polygons.
 export function signShapes(sign: Sign): Pt[][] {
 	if (sign.kind === 'arrow') {
 		const side = { x: -sign.dir.y, y: sign.dir.x };
@@ -92,7 +82,6 @@ export function signShapes(sign: Sign): Pt[][] {
 	}
 	if (sign.kind !== 'yield')
 		return [quad(sign.a, sign.b, (sign.kind === 'stop' ? STOP_LINE : LINE) / 2)];
-	// A row of teeth across a to b, centred, each pointing `toward`.
 	const { a, b, toward } = sign;
 	const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
 	const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
@@ -111,7 +100,6 @@ export function signShapes(sign: Sign): Pt[][] {
 	});
 }
 
-// Everything painted but hatching: the markings stroked, and the signs.
 export function paintOf(d: Description) {
 	const white: Pt[][] = [];
 	const yellow: Pt[][] = [];

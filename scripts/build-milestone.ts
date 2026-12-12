@@ -3,26 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// The road-model editor's milestone: the SW 136th St layout, built from an
-// empty map with real mouse and keyboard input only, against a running dev
-// server, the way a person would build it:
-//   1. two Avenues crossing;
-//   2. a left-turn pocket on the eastbound approach: a short segment next to
-//      the junction whose median becomes a turn lane and hatching;
-//   3. that segment slid sideways so the westbound side runs straight;
-//   4. a gentler taper where the pocket opens;
-//   5. a second left-turn lane (and the slide again);
-//   6. the kerb lane made right-turn only, and the westbound left turn
-//      taken away, in the junction's connections;
-//   7. a mid-block crossing on the road behind the pocket, slid along it to
-//      where people cross, with a refuge in the median.
-// Run with the dev server up (`bun run dev`):
-//   bun scripts/build-milestone.ts <out-dir> [--fast]
-// It records a video (mp4 when ffmpeg is available) and close-zoom stills.
+// Run bun scripts/build-milestone.ts <out-dir> [--fast] against the dev server
+// to record the SW 136th St turn pocket and crossing walkthrough.
 
 const W = 1280;
 const H = 720;
-// Top-down px per metre at zoom 1 (500 m fill the viewport height).
 const SCALE = H / 500;
 const WHEEL = 1.12;
 
@@ -40,9 +25,7 @@ const context = await browser.newContext({
 	viewport: { width: W, height: H },
 	...(fast ? {} : { recordVideo: { dir: videoDir, size: { width: W, height: H } } })
 });
-// The steps below were written for the curve style, not a fresh browser's straight.
 await context.addInitScript(() => localStorage.setItem('citynista:draw-style', 'curve'));
-// A visible pointer: the recording has no cursor of its own.
 await context.addInitScript(() => {
 	window.addEventListener('DOMContentLoaded', () => {
 		const dot = document.createElement('div');
@@ -60,7 +43,6 @@ await context.addInitScript(() => {
 			dot.style.top = `${e.clientY}px`;
 		};
 		window.addEventListener('mousemove', move, true);
-		// A lane-panel row being dragged sends drag events, not mouse moves.
 		window.addEventListener('dragover', move, true);
 		window.addEventListener('mousedown', () => (dot.style.transform = 'scale(0.7)'), true);
 		window.addEventListener('mouseup', () => (dot.style.transform = ''), true);
@@ -74,7 +56,6 @@ await page.waitForSelector('nav');
 const pause = (ms: number) => page.waitForTimeout(fast ? Math.min(ms, 150) : ms);
 const hold = () => pause(2000);
 
-// The top-down camera: the world point at the viewport centre and the zoom.
 const camera = { x: 0, y: 0, notches: 0 };
 const ppm = () => SCALE * WHEEL ** camera.notches;
 const screen = (x: number, y: number) => ({
@@ -88,7 +69,6 @@ async function moveTo(p: { x: number; y: number }, steps?: number) {
 	await page.mouse.move(p.x, p.y, { steps: steps ?? Math.max(4, Math.round(d / 12)) });
 	pointer = p;
 }
-// Shift snaps the drawing direction to whole angles, as in the editor.
 async function clickAt(x: number, y: number, shift = false) {
 	await moveTo(screen(x, y));
 	if (shift) await page.keyboard.down('Shift');
@@ -123,7 +103,6 @@ async function zoomTo(notches: number) {
 	}
 	await pause(300);
 }
-// Pan so (x, y) sits at the viewport centre: Alt-drag the map.
 async function centreOn(x: number, y: number) {
 	let dx = Math.round((camera.x - x) * ppm());
 	let dy = Math.round((camera.y - y) * ppm());
@@ -145,8 +124,6 @@ async function centreOn(x: number, y: number) {
 	await pause(200);
 }
 async function still(name: string) {
-	// Park the pointer in a corner, out of the way of hover highlights, and
-	// hide its dot for the still.
 	const back = pointer;
 	await moveTo({ x: 6, y: H - 6 }, 6);
 	await page.evaluate(() => document.body.classList.add('still'));
@@ -168,12 +145,8 @@ async function key(k: string) {
 	await pause(300);
 }
 
-// Where the pocket segment begins, and the junction it leads to.
 const SPLIT = -70;
 const JUNCTION = 0;
-// Each Avenue arm stops this far from the junction's centre; the south arm
-// further, clear of the pocket's flared south side (3.25 m of slide on a
-// 30.5 m road, plus 3 m for the corner).
 const MOUTH = 15;
 const SOUTH_MOUTH = 21.5;
 
@@ -205,7 +178,6 @@ async function typeWidth(i: number, width: number) {
 	await page.keyboard.press('Enter');
 	await pause(300);
 }
-// Drag a lane-panel row by its grip onto another row.
 async function moveRow(from: number, to: number) {
 	const a = await moveOnto(row(from).getByLabel('Drag to reorder'));
 	const box = await row(to).getByLabel('Drag to reorder').boundingBox();
@@ -222,14 +194,12 @@ async function moveRow(from: number, to: number) {
 	await page.mouse.up();
 	await pause(400);
 }
-// Add a left-turn lane (3.5 m, eastbound) just right of the westbound lanes.
 async function addTurnLane() {
 	await press(panel.getByRole('button', { name: 'Add lane' }));
 	const last = (await panel.locator('[role="listitem"]').count()) - 1;
 	await typeWidth(last, 3.5);
 	await moveRow(last, 4);
 }
-// Double-click a node: opens its connections.
 async function doubleClickAt(x: number, y: number) {
 	const p = screen(x, y);
 	await moveTo(p);
@@ -337,12 +307,9 @@ await centreOn(0, 0);
 await doubleClickAt(JUNCTION, 0);
 await hold();
 await still('6-connector');
-// The kerb lane right-turn only: take away its straight-on connection.
 await dragBetween({ x: -MOUTH, y: 12.75 }, { x: MOUTH, y: 6.25 });
 await hold();
 await still('6-kerb-right-only-connector');
-// No left turn for westbound: the inner westbound lane (2.75 m north on the
-// east arm) loses its turn into the south arm's inner lane (2.75 m west).
 await dragBetween({ x: MOUTH, y: -2.75 }, { x: -2.75, y: SOUTH_MOUTH });
 await hold();
 await still('6-no-left-connector');
@@ -357,11 +324,9 @@ await zoomTo(13);
 await centreOn(SPLIT - 18, 0);
 await doubleClickAt(SPLIT, 0);
 await hold();
-// The road behind the pocket ends 15 m west of the node (half the taper).
 await dragBetween({ x: SPLIT - 15, y: -10.5 }, { x: SPLIT - 15, y: 10.5 });
 await hold();
 await still('7-crossing-added');
-// It lands 3 m beyond the taper: slide it 20 m further west.
 await dragBetween({ x: SPLIT - 18, y: 0 }, { x: SPLIT - 38, y: 0 });
 await hold();
 await still('7-crossing-placed-connector');

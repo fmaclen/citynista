@@ -6,10 +6,7 @@ import { RING_THICKNESS_PX } from '../rendering/editor-palette';
 const MARQUEE_Y = 0.5;
 const FRAME_OPACITY = 0.9;
 
-// One inset corner of the frame: move `cur` inward along the angle bisector of
-// its two edges by enough that the border keeps a constant perpendicular width
-// `t` on both edges (a miter join). Works for the parallelogram the marquee
-// becomes once the camera is rotated, not just an axis-aligned rectangle.
+// A miter keeps both edges equally thick when the camera skews the marquee.
 function insetCorner(
 	prev: { x: number; y: number },
 	cur: { x: number; y: number },
@@ -37,12 +34,7 @@ function insetCorner(
 	return { x: cur.x + bx * dist, y: cur.y + by * dist };
 }
 
-// A screen-space selection marquee. The drag is tracked in screen pixels, so the
-// rectangle is always what the user draws; its world footprint is the four
-// unprojected screen corners — a parallelogram once the camera is rotated or
-// tilted — which the fill, the frame and the containment test all use. The frame
-// is a solid mesh band (not a 1px line, which WebGL can't thicken) as wide on
-// screen as a node ring's stroke.
+// Unproject the same four screen corners for rendering and picking.
 export function createMarquee(editor: Editor, color: number, fillOpacity: number) {
 	const fillPositions = new Float32Array(12);
 	const fillGeometry = new THREE.BufferGeometry();

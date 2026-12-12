@@ -3,8 +3,6 @@
 	import type { Measure } from '$lib/core/measure';
 	import { CHIP, NOTE } from './chip';
 
-	// The numbers of what is being drawn or reshaped (core/measure.ts), each
-	// on the map where the thing it measures is, following it and the camera.
 	const editor = getEditorContext();
 
 	const text = (m: Measure) =>

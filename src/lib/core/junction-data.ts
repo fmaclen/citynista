@@ -2,11 +2,7 @@ import type { JunctionData, JunctionLaneRef } from './types';
 
 type End = 'start' | 'end';
 
-// A node's junction edits (connections added and removed, crossings,
-// approach controls, setbacks, attached roads' sides) carried over to other
-// roads: copied with the roads they name, pasted onto another node, or kept
-// when a road is split in two or two are joined into one. `end` maps a road end to its new road end (or drops it);
-// `lane` maps a lane id on an old road to the lane id on the new one.
+// A missing road or lane drops only the edits that reference it.
 export function mapJunction(
 	data: JunctionData,
 	end: (road: string, end: End) => { road: string; end: End } | null,
@@ -42,7 +38,6 @@ export function mapJunction(
 	if (removed.length) out.removed = removed;
 	if (crossings.length) out.crossings = crossings;
 	if (Object.keys(control).length) out.control = control;
-	// A road meets the node at one end only.
 	const mapped = (road: string) => end(road, 'start') ?? end(road, 'end');
 	const setbacks: Record<string, number> = {};
 	for (const [road, value] of Object.entries(data.setbacks ?? {})) {

@@ -25,8 +25,6 @@
 
 	const editor = getEditorContext();
 
-	// Selected roads or the armed preset slot; the panel edits either the same
-	// way through editor.editLanes. Roads with different cross-sections are 'mixed'.
 	const source = $derived(editor.laneSource);
 	const lanes = $derived(source && source !== 'mixed' ? source.lanes : []);
 
@@ -81,12 +79,6 @@
 		editor.editLanes((lanes) => (lanes[index].direction = direction));
 	}
 
-	// Reordering by the grip: pointer events, not HTML drag-and-drop, so the
-	// dragged row can turn into the drop slot without cancelling the drag. A
-	// copy of the row follows the pointer; the row itself becomes an empty
-	// dashed slot that the other rows flip around, at the row the pointer is
-	// over. Nothing changes until the drop: released outside the list, or on
-	// Escape, the lane goes back where it was.
 	const DRAG_START_PX = 4;
 	let drag = $state<{ from: number; to: number } | null>(null);
 	const shown = $derived(drag ? moved(lanes, drag.from, drag.to) : lanes);
@@ -103,8 +95,6 @@
 		list: HTMLElement;
 		pointerId: number;
 	} | null = null;
-	// Each row's place in the list (its gap included), taken at the grab:
-	// rows are one height, so the slot at index k is where row k was.
 	let places: { top: number; bottom: number }[] = [];
 	let floating: HTMLElement | null = null;
 
@@ -147,7 +137,6 @@
 		drag.to = dropIndex(event) ?? grabbed.from;
 	}
 
-	// The row under the pointer, or null with the pointer off the list.
 	function dropIndex(event: PointerEvent) {
 		if (!grabbed || places.length === 0) return null;
 		const box = grabbed.list.getBoundingClientRect();
@@ -194,8 +183,6 @@
 
 	$effect(() => release);
 
-	// A static copy of the row, floated over the page where the row is. Rows
-	// line up on their list's columns, so the copy takes the list's track sizes.
 	function lift(row: HTMLElement, list: HTMLElement) {
 		const copy = row.cloneNode(true);
 		if (!(copy instanceof HTMLElement)) return null;
@@ -220,8 +207,6 @@
 		return copy;
 	}
 
-	// The row of a lane just removed slides closed; rows that go any other
-	// way (undo, a different selection) just go.
 	let removed = $state.raw<Lane | null>(null);
 
 	function removeLane(index: number) {
@@ -230,12 +215,8 @@
 		editor.editLanes((lanes) => lanes.splice(index, 1));
 	}
 
-	// The row a lane was just added at slides open; rows that appear any other
-	// way (undo, a different selection) just show.
 	let addedAt = $state<number | null>(null);
 
-	// A new lane is a 3.5 m asphalt travel lane at the given row; the user
-	// sets the rest from there.
 	function insertLane(index: number) {
 		addedAt = index;
 		editor.editLanes((lanes) =>
@@ -248,7 +229,6 @@
 		);
 	}
 
-	// The copy lands directly below the original, the same in every field.
 	function copyLane(index: number) {
 		addedAt = index + 1;
 		editor.editLanes((lanes) => lanes.splice(index + 1, 0, { ...lanes[index] }));
@@ -270,7 +250,6 @@
 
 	const MOVE_MS = 150;
 
-	// Icon buttons rest muted and darken under the pointer.
 	const ICON_BUTTON =
 		'size-7 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 </script>
@@ -290,8 +269,6 @@
 	{/if}
 {/snippet}
 
-<!-- The strip above each row: hovered a moment, a faint
-     line with a + fades in, and a click inserts a lane there. -->
 {#snippet gap(index: number)}
 	<button
 		class="group relative col-span-5 col-start-3 h-2"

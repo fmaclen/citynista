@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import type { GraphData } from '../src/lib/core/types';
-import { liveGraph, openEditor, openGraph, screenAt } from './app';
+import { liveGraph, openEditor, openGraph, screenAt, ghostGraph } from './app';
 
 const arc = (preset = 'lane', half = 40, bow = 40): GraphData => ({
 	nodes: [
@@ -19,8 +19,6 @@ const arc = (preset = 'lane', half = 40, bow = 40): GraphData => ({
 		}
 	]
 });
-const ghost = (page: Page) =>
-	page.evaluate(() => (window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph());
 const at = screenAt(5);
 const arm = async (page: Page, data = arc()) => {
 	await openGraph(page, data, 'topdown&model&cam=0,0,5');
@@ -35,9 +33,9 @@ test('tracing adds a lane alongside an arc, F changes sides, and Undo restores i
 	await canvas.click({ position: at(-40, 0) });
 	await canvas.hover({ position: at(40, 0) });
 	await expect(page.getByText('Flip side', { exact: true })).toBeVisible();
-	expect((await ghost(page)).segments[0].offsetStart).toBe(1.75);
+	expect((await ghostGraph(page)).segments[0].offsetStart).toBe(1.75);
 	await page.keyboard.press('f');
-	const preview = await ghost(page);
+	const preview = await ghostGraph(page);
 	expect(preview.segments[0].offsetStart).toBe(-1.75);
 	await page.screenshot({ path: info.outputPath('parallel-preview.png') });
 	await canvas.click({ position: at(40, 0) });
@@ -58,10 +56,10 @@ test('Shift makes an independent reverse lane and releasing it restores the merg
 	await canvas.click({ position: at(40, 0) });
 	await canvas.hover({ position: at(-40, 0) });
 	await page.keyboard.down('Shift');
-	const preview = await ghost(page);
+	const preview = await ghostGraph(page);
 	expect(preview.segments).toHaveLength(2);
 	await page.keyboard.up('Shift');
-	expect((await ghost(page)).segments).toHaveLength(1);
+	expect((await ghostGraph(page)).segments).toHaveLength(1);
 	await canvas.click({ position: at(-40, 0), modifiers: ['Shift'] });
 	const after = await liveGraph(page);
 	expect(after.nodes).toHaveLength(4);
@@ -120,7 +118,9 @@ test('the road widens about its center and marking edits undo separately', async
 	expect(await liveGraph(page)).toEqual(widened);
 });
 
-test('an unmarked boundary stays blank and can be painted again', async ({ page }, info) => {
+test('restoring an avenue marking and widening its median keeps the road centered', async ({
+	page
+}, info) => {
 	await openGraph(page, arc('avenue'), 'topdown&model&cam=0,0,5');
 	await page.locator('canvas').click({ position: at(-20, 15) });
 	const panel = page.locator('aside');
@@ -139,6 +139,13 @@ test('an unmarked boundary stays blank and can be painted again', async ({ page 
 	await page.screenshot({ path: info.outputPath('unmarked-menu.png'), animations: 'disabled' });
 	await page.getByRole('option', { name: 'Auto', exact: true }).click();
 	await expect(edge.locator('svg')).toBeVisible();
+	const median = panel.getByRole('listitem').nth(4).getByRole('spinbutton');
+	await panel.getByRole('button', { name: 'Add lane' }).click();
+	await median.fill('9');
+	await median.press('Tab');
+	await expect(panel.getByText('34.5m total')).toBeVisible();
+	const [avenue] = (await liveGraph(page)).segments;
+	expect([avenue.offsetStart ?? 0, avenue.offsetEnd ?? 0]).toEqual([0, 0]);
 });
 
 test('the workshop opens ready to trace the isolated curve', async ({ page }, info) => {
@@ -178,7 +185,7 @@ test('pasting a footpath across a street creates a crossing and joins both ends'
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('ControlOrMeta+v');
 	await canvas.hover({ position: pos(40, 0) });
-	const preview = await ghost(page);
+	const preview = await ghostGraph(page);
 	expect((await liveGraph(page)).nodes.some((n) => n.crosswalk)).toBe(false);
 	await canvas.click({ position: pos(40, 0) });
 	const after = await liveGraph(page);
@@ -197,26 +204,6 @@ test('pasting a footpath across a street creates a crossing and joins both ends'
 			)
 			.sort()
 	).toEqual(['left', 'right']);
-});
-
-test('adding a lane and widening the median keeps the avenue centered', async ({ page }, info) => {
-	await openGraph(page, arc('avenue'), 'topdown&model&cam=0,0,5');
-	await page.locator('canvas').click({ position: at(-20, 15) });
-	const panel = page.locator('aside');
-	const rows = panel.getByRole('listitem');
-	await panel.getByRole('button', { name: 'Add lane' }).click();
-	await expect(rows).toHaveCount(10);
-	await page.mouse.move(100, 100);
-	await panel.screenshot({
-		path: info.outputPath('asymmetric-avenue.png'),
-		animations: 'disabled'
-	});
-	const width = rows.nth(4).getByRole('spinbutton');
-	await width.fill('9');
-	await width.press('Tab');
-	await expect(panel.getByText('34.5m total')).toBeVisible();
-	expect((await liveGraph(page)).segments[0].offsetStart ?? 0).toBe(0);
-	await panel.screenshot({ path: info.outputPath('wide-median.png'), animations: 'disabled' });
 });
 
 test('a street drawn across an existing path commits the crossing it previews', async ({
@@ -238,7 +225,7 @@ test('a street drawn across an existing path commits the crossing it previews', 
 	const canvas = page.locator('canvas');
 	await canvas.click({ position: at(-60, 0) });
 	await canvas.hover({ position: at(60, 0) });
-	const preview = await ghost(page);
+	const preview = await ghostGraph(page);
 	await canvas.click({ position: at(60, 0) });
 	const after = await liveGraph(page);
 	expect(after).toEqual(preview);

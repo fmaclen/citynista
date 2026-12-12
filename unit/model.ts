@@ -7,10 +7,6 @@ import { crossSection, frameAt, offsetPoint } from '../src/lib/road-model/geomet
 import type { Road } from '../src/lib/road-model/model';
 import { Drawing } from '../src/lib/road-model/drawing';
 
-// Reading a plain saved graph in Node, without the browser: the road model
-// the editor would draw from it, and points on it.
-
-// Test-only graphs live in e2e/scenes/, outside anything the app serves.
 export function readScene(name: string): GraphData {
 	return JSON.parse(readFileSync(`e2e/scenes/${name}.json`, 'utf8'));
 }
@@ -18,24 +14,24 @@ export function readScene(name: string): GraphData {
 export const nodeOf = (graph: GraphData, id: string) => graph.nodes.find((n) => n.id === id)!;
 export const segmentOf = (graph: GraphData, id: string) => graph.segments.find((s) => s.id === id)!;
 
-// A saved graph read into the editor's live Graph, as a stored city is read.
+export function neighbourhood(): GraphData {
+	return JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph;
+}
+
 export function liveShape(data: GraphData) {
 	const graph = new Graph();
 	graph.fromJSON(data);
 	return graph;
 }
 
-// The road model and its drawing, built the way the editor builds them.
-export function buildModel(graph: GraphData) {
-	const derived = new Network().update(liveShape(graph));
+export function buildModel(graph: GraphData | Graph) {
+	const derived = new Network().update(graph instanceof Graph ? graph : liveShape(graph));
 	const scene = new Drawing(derived.place, derived.roadsById);
 	scene.build();
 	return { derived, scene };
 }
 
-// The editor's renderer without Three.js (rendering/road-renderer.ts, update):
-// one Network and one Drawing kept across builds, so the caches are
-// exercised as a drag exercises them.
+// Reuse both caches across edits to catch stale geometry during drags.
 export function editorDrawing(builder = new Network()) {
 	let scene: Drawing | null = null;
 	return (graph: Graph) => {
@@ -48,7 +44,6 @@ export function editorDrawing(builder = new Network()) {
 	};
 }
 
-// Road keys are build counters, so compare each road separately.
 export function pieces(scene: Drawing) {
 	const out = new Map<string, unknown>();
 	for (const r of scene.place.roads) out.set(`road:${r.id}`, scene.road(r.id));
@@ -62,8 +57,6 @@ export function pieces(scene: Drawing) {
 	return out;
 }
 
-// Where a road's end at `nodeId` shows: the node, moved to the edge it is
-// attached at (core/attach.ts).
 export function attachedEnd(data: GraphData, segmentId: string, nodeId: string) {
 	const graph = liveShape(data);
 	const node = graph.nodes.get(nodeId)!;
@@ -71,7 +64,6 @@ export function attachedEnd(data: GraphData, segmentId: string, nodeId: string) 
 	return { x: node.x + shift.x, y: node.y + shift.y };
 }
 
-// The middle of a road's cross-section as drawn, at a fraction of its length.
 export function drawnCentre(road: Road, f: number) {
 	const { path } = road;
 	const d = path.length * f;

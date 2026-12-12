@@ -168,8 +168,6 @@ test('trimmed surfaces follow the picked road along a curve with varying offset'
 	const { scene } = buildModel(graph.toJSON());
 	const drawn = scene.road(host.id)!;
 	expect(drawn.path.from).toBeGreaterThan(0);
-	// Use the mesh boundaries themselves so the test catches a renderer
-	// measuring a trimmed sub-curve differently from the picker.
 	for (let i = 0; i < drawn.along.length; i++) {
 		const left = drawn.edges[0][i],
 			right = drawn.edges.at(-1)![i];

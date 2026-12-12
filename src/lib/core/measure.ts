@@ -1,8 +1,3 @@
-// The numbers shown on the map while a road is drawn or reshaped
-// (Readout.svelte), each placed on what it measures: a road's length on its
-// middle, an angle in the corner it reads, a ring's radius on the ring.
-// Lengths are rounded to 0.1 m, angles to 1°.
-
 import type { Graph, Segment } from './graph';
 import type { End } from '../road-model/model';
 import { roadAt, roadLine } from './road-line';
@@ -15,15 +10,9 @@ export interface Measure {
 	y: number;
 }
 
-// How far from its node an angle sits, in screen pixels; the modes turn it
-// into metres at the present zoom.
 export const CORNER_PX = 40;
 
 export const metres = (m: number) => Math.round(m * 10) / 10;
-
-// Every number reads a road where it shows (road-line.ts): an end attached
-// at another road's edge lies at that edge, not on its node, and an offset
-// moves the whole line sideways.
 
 function heading(graph: Graph, segment: Segment, t: number, to: number) {
 	const at = roadAt(graph, segment, t);
@@ -32,24 +21,15 @@ function heading(graph: Graph, segment: Segment, t: number, to: number) {
 	return { at: at.point, out: { x: k * at.tangent.x, y: k * at.tangent.y } };
 }
 
-// Where a road's end shows and the way the road leaves it.
 const leaving = (graph: Graph, segment: Segment, end: End) =>
 	heading(graph, segment, end === 'start' ? 0 : 1, 0.5);
 
-// The corner beside a road at one of its ends: the angle between it and the
-// road at that node it lies nearest to, as a protractor reads it (90 square,
-// 180 straight on), placed `reach` into that corner, half way between the
-// two. Where it meets a road carrying on through, that is the sharper of the
-// two corners; so too for a footpath end joined to a street's side or a
-// crosswalk, read against the street where it meets it. Keyed by its pair of
-// roads, which share it.
 function cornerAt(graph: Graph, segment: Segment, end: End, reach: number) {
 	const nodeId = end === 'start' ? segment.startNodeId : segment.endNodeId;
 	const node = graph.nodes.get(nodeId);
 	const own = leaving(graph, segment, end);
 	if (!node || !own) return null;
 	const { at, out } = own;
-	// Every way a road leaves here, a street joined to both ways along it.
 	const others: { id: string; x: number; y: number }[] = [];
 	for (const id of node.connectedSegments) {
 		const other = id === segment.id ? null : graph.segments.get(id);
@@ -80,8 +60,6 @@ function cornerAt(graph: Graph, segment: Segment, end: End, reach: number) {
 	return { key: `${nodeId}:${[segment.id, best.id].sort()}`, measure };
 }
 
-// The numbers of the roads being drawn or reshaped: each one's length along
-// its curve, then the corner beside it at each end another road reaches.
 export function measureRoads(graph: Graph, segments: Segment[], reach: number) {
 	const lengths: Measure[] = [];
 	const corners = new Map<string, Measure>();

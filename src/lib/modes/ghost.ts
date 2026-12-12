@@ -1,3 +1,4 @@
+import type { Pt } from '../road-model/model';
 import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
 import { Graph, type Segment } from '../core/graph';
@@ -9,21 +10,12 @@ import { DIRECTION_HANDLE, disposeHandleObject, handleObject } from '../renderin
 import { getTotalWidth } from '../core/lane-template';
 import { segmentEnds } from '../core/attach';
 
-// What the drawing modes show before a click: the roads it would lay, drawn
-// faint from a scratch graph, and a ring under the cursor.
-
 const GHOST_OPACITY = 0.45;
 const GHOST_ELEVATION = 0.06;
 const CURSOR_Y = 0.3;
 const ARROW_Y = 0.32;
 const ARROW_ORDER = 8;
 
-interface Pt {
-	x: number;
-	y: number;
-}
-
-// An arrow for the way traffic runs: where it sits and the way it points.
 export interface Arrow {
 	at: Pt;
 	dir: Pt;
@@ -53,7 +45,6 @@ export function roadGhost(editor: Editor) {
 	editor.ghost = state;
 	let arrows: THREE.Object3D[] = [];
 
-	// Arrows along the pending road, the middle one of them reported.
 	const point = (to: Arrow[]) => {
 		for (const arrow of arrows) dropArrow(editor, arrow);
 		arrows = to.map((arrow) => addArrow(editor, arrow));
@@ -96,10 +87,6 @@ export function roadGhost(editor: Editor) {
 	};
 }
 
-// A node ring under the cursor, the size and style of the node the click
-// makes: cyan while free (hover), yellow once snapped (committed). Around it
-// a faint disc in the same colour, world-sized, as wide as the armed preset
-// is across, so the road's width shows before the first click at any zoom.
 const WIDTH_OPACITY = 0.18;
 const WIDTH_Y = CURSOR_Y - 0.01;
 const WIDTH_SEGMENTS = 64;
@@ -116,7 +103,6 @@ export function ghostCursor(editor: Editor) {
 	editor.sceneManager.scene.add(mesh);
 	editor.sceneManager.screenSized.set(mesh, Infinity);
 
-	// A unit-diameter disc, scaled to the preset's width.
 	const widthMaterial = new THREE.MeshBasicMaterial({
 		color: HOVER_COLOR,
 		transparent: true,
@@ -157,13 +143,8 @@ export function ghostCursor(editor: Editor) {
 	};
 }
 
-// The lanes of a road that the road being drawn would join: lit the whole
-// length of their road, as the lane panel lights a lane (selection-renderer.ts),
-// each one-way lane with an arrow for the way its traffic runs, so the lane
-// and the traffic it hands on or takes show before the click.
 export interface Join {
 	road: string;
-	// The lanes joined, each with its span across the road from its centre.
 	lanes: { id: string; lo: number; hi: number }[];
 	arrows: Arrow[];
 }
@@ -178,7 +159,6 @@ export function joinMarks(editor: Editor) {
 	};
 
 	return {
-		// One entry for each end of the road being drawn that joins lanes.
 		show(joins: Join[]) {
 			hide();
 			const lit = joins.flatMap((join) => {

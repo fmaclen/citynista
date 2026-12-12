@@ -1,8 +1,4 @@
-// Close junctions merge. A road between two junctions that is shorter than
-// MERGE_GAP, or whose junctions come within MERGE_GAP of touching, is too
-// short to exist: its two junctions draw as one, with the road's lanes chained
-// through, and the road itself isn't drawn. Pulled apart, they are two again.
-// Nothing is stored; the stored junctions stay as they are.
+// Merge only for drawing. The original junctions must return when pulled apart.
 
 import { intersect, offset, toPath, union, type Paths } from './clip';
 import { connectionKey, cornerConnections, priorityPairs } from './defaults';
@@ -20,8 +16,6 @@ import {
 const MERGE_GAP = 2.5;
 const SEARCH = 30;
 
-// Each junction as drawn lists the nodes it covers (`members`). `memo` keeps
-// a road's touching test while its two junctions stay the same.
 export function effectiveJunctions(
 	roads: Road[],
 	junctions: Junction[],
@@ -36,10 +30,6 @@ export function effectiveJunctions(
 	const owners = new Map<string, Junction>();
 	for (const j of junctions) for (const e of j.ends) owners.set(`${e.road}:${e.end}`, j);
 	const owner = (road: string, end: 'start' | 'end') => owners.get(`${road}:${end}`);
-	// Outlines, to tell whether two junctions joined by a short road nearly
-	// touch; worked out only for junctions that have one. Each keeps its box
-	// grown by as much as the outline is (a round-join offset stays inside
-	// it), so two whose boxes miss are told apart without growing either.
 	const outlines = new Map<string, { expanded: () => Paths; box: number[] }>();
 	const outline = (j: Junction) => {
 		let o = outlines.get(j.id);
@@ -139,7 +129,6 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 			else if (key !== laneKey(from)) chained.push({ from, to: at });
 		}
 	}
-	// A sidewalk carried across from both sides is one connection.
 	const seen = new Set(kept.map(connectionKey));
 	const unique = chained.filter((c) => {
 		const key = connectionKey(c);

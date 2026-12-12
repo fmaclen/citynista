@@ -32,7 +32,6 @@ export function resolveCrossings(
 	let lines = linesOf(graph, graph.segments.values());
 	const scope = new Set(laid.map((r) => r.id));
 	let spots = spotsOf(graph, graph.nodes.values());
-	// Later cuts only affect the roads and node they touch.
 	const split = (segment: Segment, t: number, nodeId: string, target: Pt) => {
 		const halves = splitSegment(graph, drawn, segment, t, nodeId, target);
 		if (!halves) throw new Error('Cannot split a road without both endpoints');
@@ -164,9 +163,6 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 	};
 }
 
-// A body is read in straight pieces no longer than PIECE metres, boxed
-// together RUN at a time, so a long road is read only where another lies
-// near it.
 const PIECE = 16;
 const RUN = 16;
 
@@ -175,7 +171,6 @@ function bodiesOf(build: Derived, roads: Segment[]) {
 	return roads.flatMap((segment) => {
 		const geo = build.roadsById.get(segment.id);
 		if (!geo || !shown.has(geo)) return [];
-		// Where its edges lie across its line, a distance along it.
 		const { lanes, offset, lean = 0 } = geo;
 		const total = lanes.reduce((sum, l) => sum + l.width, 0);
 		const edges = (d: number) => {
@@ -254,8 +249,6 @@ function liesOver(graph: Graph, a: Body, b: Body, joining?: string[]) {
 	return into(a, b) || into(b, a);
 }
 
-// Each road that passes over one of `nodes` of other roads of its kind,
-// away from the road's own ends.
 function* nodePasses(graph: Graph, lines: Line[], list: Spot[], joinSeams = false) {
 	for (const { segment, box, mode } of lines) {
 		const reach = reachOf(segment);
@@ -319,8 +312,6 @@ function refine(graph: Graph, segmentA: Segment, segmentB: Segment, tA: number, 
 	return { tA, tB, at: { x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2 } };
 }
 
-// Both junctions and crosswalks start with the same visible intersection.
-// A walkway may cross at a road end, where another street would snap instead.
 interface Line {
 	segment: Segment;
 	line: Pt[];
@@ -404,7 +395,6 @@ function cutPath(
 	const ends = [roadAt(graph, path, 0)!.point, roadAt(graph, path, 1)!.point];
 	const hits: { tPath: number; crosswalk: string; before: 'left' | 'right'; within: boolean[] }[] =
 		[];
-	// The crosswalks it makes are drawn at least as deep as it is wide.
 	const depthOver = (road: Segment) =>
 		crosswalkDepth(leastDepth([...metWidths(graph, road), path.totalWidth]));
 	for (const { segmentB: road, tA: tPath, tB: tRoad } of crossings) {
@@ -421,8 +411,6 @@ function cutPath(
 	}
 
 	hits.sort((a, b) => a.tPath - b.tPath);
-	// Cut at each crossing in turn, the piece beyond it ending and the next
-	// starting on nodes joined to the crosswalk's two ends.
 	const pieces: Segment[] = [];
 	let rest = path;
 	let done = 0;
@@ -470,7 +458,6 @@ const EPS = 1e-10;
 const overlaps = (p: Box, q: Box) =>
 	p.x0 <= q.x1 + EPS && q.x0 <= p.x1 + EPS && p.y0 <= q.y1 + EPS && q.y0 <= p.y1 + EPS;
 
-// Whether a point is close to where one of the segment's ends shows.
 function isNearSegmentEndpoint(graph: Graph, segment: Segment, point: { x: number; y: number }) {
 	for (const t of [0, 1]) {
 		const end = roadAt(graph, segment, t);
@@ -480,8 +467,6 @@ function isNearSegmentEndpoint(graph: Graph, segment: Segment, point: { x: numbe
 	return false;
 }
 
-// Whether a crossing of two roads lies near a node they share
-// (`sharedReach`).
 const nearSharedNode = (graph: Graph, a: Segment, b: Segment, point: { x: number; y: number }) =>
 	sharedReach(graph, a, b, [], false).some(
 		(n) => Math.hypot(point.x - n.x, point.y - n.y) < n.reach
@@ -542,7 +527,6 @@ export function splitSegment(
 	const endNode = graph.nodes.get(segment.endNodeId);
 	if (!startNode || !endNode) return;
 
-	// The shift where it is cut, so both halves show where the road did.
 	const station = roadAt(graph, segment, t)!;
 	const cut = station.shift;
 	const hadControl = segment.hasControlPoint;

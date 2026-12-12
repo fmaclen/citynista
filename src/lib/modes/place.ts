@@ -34,14 +34,6 @@ const translatedNode = (node: Pt, translation: Translation) => ({
 	y: node.y + translation.dy
 });
 
-// Lays the copied roads into `graph` where the placement puts them, a copied
-// node it snaps onto taking the existing node's place. A copied crosswalk
-// lies on its road's copy nearest where its node was copied, the place the
-// original is drawn (core/place.ts stores it there), so the copy shows it
-// in the same spot. A footpath end joined to a copied crosswalk or road is
-// joined to its copy, as is a node it snaps onto that is joined to nothing;
-// one joined to what was not copied is laid loose. Returns the new id of
-// each copied node and road.
 export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: Placement) {
 	const nodeIds = new Map<string, string>();
 	const segmentIds = new Map<string, string>();
@@ -81,7 +73,6 @@ export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: P
 			);
 		}
 	}
-	// Each new node keeps its junction edits on the copied roads.
 	for (const snapshot of clipboard.nodes) {
 		const node = graph.nodes.get(nodeIds.get(snapshot.id) ?? '');
 		if (!node || !snapshot.junction || placement.snap?.clipboardNodeId === snapshot.id) continue;
@@ -118,8 +109,6 @@ export function setupPlaceMode(editor: Editor) {
 			point: nodePoint(source, node),
 			lanes: node.connectedSegments.flatMap((id) => source.segments.get(id)!.lanes)
 		}));
-	// Free placement follows the copied node centroid. Only magnetic
-	// alignment uses the visible ring at each end.
 	const centroid = ends.reduce(
 		(sum, { node }) => ({ x: sum.x + node.x / ends.length, y: sum.y + node.y / ends.length }),
 		{ x: 0, y: 0 }
@@ -140,7 +129,6 @@ export function setupPlaceMode(editor: Editor) {
 		transparent: true,
 		opacity: 0.9
 	});
-	// Crossing markers preview the nodes a paste makes: node rings, one shape.
 	const markerGeometry = nodeRingGeometry();
 	const crossingMarkers: THREE.Mesh[] = [];
 	const proposal = (event: MouseEvent): RoadEdit => {

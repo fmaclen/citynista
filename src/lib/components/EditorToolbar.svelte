@@ -30,10 +30,6 @@
 		Math.max(1, ...editor.hotbar.flatMap((b) => (b ? [getTotalWidth(b.lanes)] : [])))
 	);
 
-	// The paint a preset's thumbnail shows: the road's own rule (laneLines) run
-	// over the preset's lanes laid side by side, each line placed as a
-	// fraction of the preset's width. A line at the preset's outer edge is
-	// held 2 px in, or a white edge line would vanish into the toolbar.
 	function paint(lanes: Lane[]) {
 		const total = getTotalWidth(lanes);
 		return laneLines(laneSpans(lanes)).map((mark) => ({ ...mark, at: (mark.o / total) * 100 }));
@@ -61,7 +57,6 @@
 			icon: Circle
 		}
 	];
-	// The style strip shows only while a preset is armed.
 	const armed = $derived(
 		(editor.mode === 'draw' || editor.mode === 'circle') && !!editor.activeBrush
 	);
@@ -124,8 +119,6 @@
 
 <svelte:window onkeydown={onKeyDown} />
 
-<!-- A column growing up from the toolbar: the key hints, the draw styles
-     while a preset is armed, the toolbar. Only its rows take the pointer. -->
 <div
 	class="pointer-events-none fixed bottom-8 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2"
 >

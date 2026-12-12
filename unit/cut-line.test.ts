@@ -2,11 +2,6 @@ import { expect, test } from 'bun:test';
 import { cutLine, within } from '../src/lib/road-model/geometry';
 import type { Pt } from '../src/lib/road-model/model';
 
-// Cutting a line to rings (cutLine): the pieces inside, found at a cost that
-// grows with the line and the rings, not with the one times the other.
-
-// A wavy ring of n points round a round hole, and a wavy line of n points
-// across both, sampled as finely as the ring.
 function shape(n: number) {
 	const ring = Array.from({ length: n }, (_, i) => {
 		const t = (2 * Math.PI * i) / n;
@@ -38,8 +33,6 @@ test('a line cut to a ring with a hole keeps what lies inside, cut at the edges'
 			expect(within(rings, mid)).toBe(true);
 		}
 	}
-	// From the ring's wavy edge to the hole's and on from the hole's to the
-	// ring's: each end where its edge is.
 	const xs = pieces.map(({ line: p }) => [p[0].x, p[p.length - 1].x].map((x) => Math.round(x)));
 	expect(xs).toEqual([
 		[-52, -10],
@@ -48,7 +41,6 @@ test('a line cut to a ring with a hole keeps what lies inside, cut at the edges'
 });
 
 test('cutting a line costs about as much more as the line and ring are finer', () => {
-	// The quickest of a few runs, a few milliseconds at most.
 	const time = (n: number) => {
 		const { rings, line } = shape(n);
 		cutLine(line, rings);
@@ -60,7 +52,5 @@ test('cutting a line costs about as much more as the line and ring are finer', (
 		}
 		return best;
 	};
-	// Eight times the points: eight times the time, give or take; sixty-four
-	// were every segment tested against every edge.
 	expect(time(2000) / time(250)).toBeLessThan(25);
 });

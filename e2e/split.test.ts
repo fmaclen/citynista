@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { openGraph, liveGraph, screenAt, toScreen } from './app';
+import { openGraph, openScene, liveGraph, screenAt, toScreen } from './app';
 
 const GRAPH_DATA = {
 	nodes: [
@@ -20,40 +20,36 @@ const GRAPH_DATA = {
 const enterSplitMode = (page: Page) =>
 	page.getByTitle('Split (click a road to cut it at that point)').click();
 
-test.describe('Split tool', () => {
-	test.beforeEach(async ({ page }) => {
-		await openGraph(page, GRAPH_DATA);
-	});
+test('a split preserves the lanes and can be joined back after leaving the tool', async ({
+	page
+}) => {
+	await openGraph(page, GRAPH_DATA);
+	const canvas = page.locator('canvas');
+	const before = await liveGraph(page);
+	await enterSplitMode(page);
+	await canvas.click({ position: toScreen(20, 0) });
+	const split = await liveGraph(page);
+	expect(split.segments).toHaveLength(2);
+	expect(split.nodes).toHaveLength(3);
+	const cut = split.nodes.find((n) => !before.nodes.some((old) => old.id === n.id))!;
+	expect(Math.hypot(cut.x - 20, cut.y)).toBeLessThan(1);
+	for (const half of split.segments) expect(half.lanes).toEqual(before.segments[0].lanes);
+	await page.keyboard.press('Escape');
+	await canvas.click({ position: toScreen(-30, 0) });
+	await expect(page.locator('aside')).toBeVisible();
+	await canvas.click({ position: toScreen(cut.x, cut.y) });
+	await page.getByTitle(/^Join —/).click();
+	const joined = await liveGraph(page);
+	expect(joined.nodes).toEqual(before.nodes);
+	expect(joined.segments).toMatchObject([
+		{ startNodeId: 'node-0', endNodeId: 'node-1', lanes: before.segments[0].lanes }
+	]);
+});
 
-	test('clicking a road cuts it into two segments at that point', async ({ page }) => {
-		await enterSplitMode(page);
-		await page.locator('canvas').click({ position: toScreen(20, 0) });
-
-		await expect.poll(async () => (await liveGraph(page)).nodes.length).toBe(3);
-
-		const graph = await liveGraph(page);
-		expect(graph.segments.length).toBe(2);
-
-		const newNode = graph.nodes.find((node) => node.id !== 'node-0' && node.id !== 'node-1')!;
-		expect(Math.abs(newNode.x - 20)).toBeLessThan(8);
-		expect(Math.abs(newNode.y)).toBeLessThan(8);
-
-		// Both halves keep the original four-lane cross-section.
-		for (const segment of graph.segments) {
-			expect(segment.lanes.length).toBe(4);
-		}
-	});
-
-	test('Escape exits split mode back to select', async ({ page }) => {
-		await enterSplitMode(page);
-		await page.keyboard.press('Escape');
-
-		// Back in select mode a click selects the road (opening the lane panel)
-		// instead of cutting it.
-		await page.locator('canvas').click({ position: toScreen(20, 0) });
-		await expect(page.locator('aside')).toBeVisible();
-		expect((await liveGraph(page)).segments.length).toBe(1);
-	});
+test('a junction with branches cannot be dissolved', async ({ page }) => {
+	await openScene(page, 'connectors-demo');
+	await page.locator('canvas').click({ position: toScreen(0, 0) });
+	await expect(page.getByTitle(/^Join —/)).toHaveCount(0);
 });
 
 test('a long road can be cut near its visible end when the rings are clear', async ({ page }) => {

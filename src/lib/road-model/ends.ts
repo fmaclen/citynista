@@ -150,13 +150,10 @@ export function connectionCurve(
 	const points = curveBetween(p0, neg(fromEnd.frame.run), p3, toEnd.frame.run, samples);
 	const w0 = from.right - from.left;
 	const w1 = to.right - to.left;
-	// Widths blend as the path moves across (TAPER.EASE).
 	const widths = points.map((_, i) => w0 + (w1 - w0) * TAPER.EASE(i / samples));
 	return { from, to, points, widths };
 }
 
-// The ground a car path sweeps, as wide as its widths, run 0.3 m back over
-// the road at either end: what lies beside a line is asked of it.
 export function band(curve: Curve) {
 	const pts = curve.points;
 	const last = pts.length - 1;
@@ -177,10 +174,6 @@ export function band(curve: Curve) {
 	return { left, right, path: toPath([...right, ...[...left].reverse()]) };
 }
 
-// A node's two sides, when its lanes find their way across it from one to
-// the other: its two ends, or the sides core/place.ts sorted its ends into
-// (`junction.link`), each led by its first. Nothing here reads a heading:
-// where the roads are trimmed back to must never change which side one is on.
 export function linkSides(junction: Junction, ends: EndInfo[]): [EndInfo[], EndInfo[]] | null {
 	if (ends.length === 2) return [[ends[0]], [ends[1]]];
 	if (!junction.link) return null;
@@ -189,8 +182,6 @@ export function linkSides(junction: Junction, ends: EndInfo[]): [EndInfo[], EndI
 	return a.length && b.length ? [a, b] : null;
 }
 
-// Whether a polyline crosses any of the curves (a turning movement over a
-// lane line).
 export function crossesAny(pts: Pt[], curves: Curve[]) {
 	for (const c of curves)
 		for (let i = 1; i < pts.length; i++)

@@ -39,10 +39,6 @@
 		void editor.openExample(id);
 	}
 
-	// Rename (in the menu) edits the name in place. It starts once the menu has
-	// closed without handing focus back to its trigger, so the input keeps
-	// focus. Escape ends editing before the input goes away, so the blur that
-	// follows commits nothing.
 	let editing = $state(false);
 	let renameNext = false;
 	let draft = $state('');
@@ -63,8 +59,6 @@
 		input.select();
 	}
 
-	// Save-as (saving an example) and Duplicate share one dialog, prefilled with
-	// the current name.
 	let saveName = $state('');
 	let saveFailed = $state(false);
 	$effect(() => {

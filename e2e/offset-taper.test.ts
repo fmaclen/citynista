@@ -5,12 +5,6 @@ import type { Lane } from '../src/lib/core/types';
 import { dragOffset, liveGraph, openGraph, roadModel, screenAt, PX_PER_M } from './app';
 import { drawnCentre, nodeOf, segmentOf } from '../unit/model';
 
-// A two-way road (lane, buffer, lane) from w (-60,0) east to n (0,0),
-// extended east by a road of the same lanes to a dead end e (60,0). Where
-// two roads with the same lanes meet the offset handle takes their node
-// along; once the extension is cut down to one lane they meet in a taper,
-// and its end there keeps a shift instead, so the two-way road stays put.
-// At 4× zoom, looking at (10, 0).
 const ZOOM = 4;
 const PX = PX_PER_M * ZOOM;
 const CAM = { x: 10, y: 0 };
@@ -59,7 +53,6 @@ test('an extension cut to one lane slides onto a lane of the two-way road', asyn
 			clip: { x: toScreen(-30, 0).x, y: 360 - 15 * PX, width: 70 * PX, height: 30 * PX }
 		});
 	};
-	// Cut the extension down to its eastbound lane in the lane panel.
 	const ext = toScreen(40, 0);
 	await page.mouse.click(ext.x, ext.y);
 	const remove = page.locator('aside').getByTitle('Remove lane');
@@ -71,7 +64,6 @@ test('an extension cut to one lane slides onto a lane of the two-way road', asyn
 	expect(segmentOf(before, 'ext').lanes.map((l) => l.id)).toEqual(['x2']);
 	await shot('taper-before.png');
 
-	// About 2 m south with Shift snaps to 2.25 m, on the eastbound lane.
 	await dragOffset(page, toScreen, 'ext', 2, true);
 
 	await expect
@@ -81,10 +73,8 @@ test('an extension cut to one lane slides onto a lane of the two-way road', asyn
 	expect(nodeOf(after, 'n')).toMatchObject({ x: 0, y: 0 });
 	expect(nodeOf(after, 'w')).toMatchObject({ x: -60, y: 0 });
 	expect(segmentOf(after, 'road')).toEqual(segmentOf(before, 'road'));
-	// The dead end goes along with the road and keeps no shift.
 	expect(nodeOf(after, 'e').y).toBeCloseTo(2.25, 3);
 	expect(segmentOf(after, 'ext').offsetEnd ?? 0).toBe(0);
-	// As drawn: the lane runs on along the eastbound lane's centre, y = 2.25.
 	const place = (await roadModel(page))!;
 	const road = place.roads.find((r) => r.id === 'ext')!;
 	for (const f of [0, 0.5, 1]) expect(drawnCentre(road, f).y).toBeCloseTo(2.25, 1);

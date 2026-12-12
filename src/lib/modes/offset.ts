@@ -8,7 +8,6 @@ import { offsetAt, roadAt, shownAt, shownLine, type Pt } from '../core/road-line
 
 export interface OffsetHandle {
 	segmentId: string;
-	// Where the handle shows, and the road's right normal there.
 	point: Pt;
 	normal: Pt;
 }
@@ -18,16 +17,11 @@ type EndName = 'start' | 'end';
 interface EndAtStart {
 	end: EndName;
 	nodeId: string;
-	// Whether the node moves with the road (a dead end or a plain bend).
 	free: boolean;
-	// The other road where only two meet with different lanes (a taper).
 	taper: { segment: Segment; end: EndName } | null;
 	node: Pt;
 	shift: number;
-	// The shifts it may take (a kept shift's; unbounded for a free end).
 	range: { lo: number; hi: number };
-	// The drawn line there: its point, its right normal, and the way it
-	// heads into the road (toward the control point).
 	at: Pt;
 	n: Pt;
 	into: Pt;
@@ -39,12 +33,8 @@ export interface OffsetDrag {
 	normal: Pt;
 	ends: EndAtStart[];
 	control: Pt | null;
-	// Other roads' control points at a moving node, kept in their own frame
-	// (along and across from their start to their end) so they bend with it.
 	frames: Map<string, { u: number; v: number }>;
-	// How far the drag may go either way, every kept end in its range.
 	limit: { lo: number; hi: number };
-	// Shifts of the drag worth snapping to.
 	alignments: number[];
 	laneStops: number[];
 	origin: { width: number; by: number };
@@ -52,7 +42,6 @@ export interface OffsetDrag {
 	pointer: Pt;
 }
 
-// Where along the line the handle sits (the curvature handle has the middle).
 const AT = 0.25;
 // A kept end's shift grows by 1 / cos of how far its road turned, so the
 // road stays parallel; never by more than this.
@@ -66,17 +55,12 @@ export function offsetHandle(editor: Editor): OffsetHandle | null {
 	return { segmentId: segment.id, point: at.point, normal: at.normal };
 }
 
-// Reads the other road's edges across this one at their node: shifted by its
-// own shift there, and flipped when the two are drawn opposite ways through
-// the node (both start or both end there).
 function acrossAt(end: EndName, other: Segment, otherEnd: EndName) {
 	const sign = end === otherEnd ? -1 : 1;
 	const shift = offsetAt(other, otherEnd);
 	return (x: number) => (x + shift) * sign;
 }
 
-// The shifts a taper end may take: its roadway stays within the other road's
-// there, or theirs within its own when it is the wider.
 function taperRange(segment: Segment, end: EndName, other: Segment, otherEnd: EndName) {
 	const at = acrossAt(end, other, otherEnd);
 	const theirs = laneLayout(other.lanes).kerb;
@@ -99,9 +83,6 @@ function junctionRange(editor: Editor, segment: Segment, nodeId: string) {
 	return { lo: -reach, hi: reach };
 }
 
-// Shifts worth snapping one kept end to: centred, and those that line
-// this road's kerb or outer edge up with the same edge of a road carrying on
-// from it there, on either side.
 function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 	const targets = [0];
 	const mine = laneLayout(segment.lanes);
@@ -118,7 +99,6 @@ function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 		const theirs = laneLayout(other.lanes);
 		if (theirs.primary !== mine.primary) continue;
 		const shift = offsetAt(other, other.startNodeId === node.id ? 'start' : 'end');
-		// Their edges across this road, nearest-side first.
 		const across = (lo: number, hi: number) => {
 			const a = (lo + shift) * dot;
 			const b = (hi + shift) * dot;
@@ -144,9 +124,6 @@ function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 	return targets;
 }
 
-// What a road's end meets at its node: nothing else or a road carrying the
-// same lanes on (the node moves with the road), a road with other lanes (a
-// taper), or a junction of three or more or one attaching roads at an edge.
 function endAt(editor: Editor, segment: Segment, end: EndName) {
 	const node = editor.graph.nodes.get(end === 'start' ? segment.startNodeId : segment.endNodeId);
 	const sides = Object.keys(node?.junction?.sides ?? {}).length;
@@ -159,8 +136,6 @@ function endAt(editor: Editor, segment: Segment, end: EndName) {
 	return { free: false, taper: { segment: other, end: otherEnd } };
 }
 
-// Takes hold of the handle: what the road and its ends were at the start, so
-// every pointer move is measured from there.
 export function beginOffsetDrag(
 	editor: Editor,
 	handle: OffsetHandle,
@@ -260,7 +235,6 @@ export function beginOffsetDrag(
 	};
 }
 
-// Where two lines (a point and a direction each) cross, if they do.
 function meet(p: Pt, d: Pt, q: Pt, e: Pt) {
 	const det = d.x * e.y - d.y * e.x;
 	if (Math.abs(det) < 1e-6) return null;
@@ -268,12 +242,9 @@ function meet(p: Pt, d: Pt, q: Pt, e: Pt) {
 	return { x: p.x + d.x * s, y: p.y + d.y * s };
 }
 
-// Moves the road `by` metres to the right of where it was when the drag
-// began.
 function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 	const segment = editor.graph.segments.get(drag.segmentId);
 	if (!segment) return;
-	// How far each end's drawn point moves across its road.
 	const across = drag.ends.map((e) => (e.free && by !== 0 ? e.shift + by : 0));
 	for (const [i, e] of drag.ends.entries()) {
 		const node = editor.graph.nodes.get(e.nodeId);
@@ -281,8 +252,6 @@ function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 		node.x = e.node.x + e.n.x * across[i];
 		node.y = e.node.y + e.n.y * across[i];
 	}
-	// The curve keeps the way it heads out of each end: its control point
-	// goes where those two lines, each moved with its end, now cross.
 	if (drag.control && across.every((d) => d === 0))
 		setControlPoint(segment, drag.control.x, drag.control.y);
 	else if (drag.control) {
@@ -314,9 +283,6 @@ function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 	}
 }
 
-// Follows the pointer: the road moves across by how far the pointer has
-// moved across it since the drag began (to a tenth of a metre), or, with
-// Shift, by the nearest snap; never past the drag's limit.
 export function dragOffset(editor: Editor, drag: OffsetDrag, x: number, y: number, snap: boolean) {
 	drag.pointer = { x, y };
 	const raw = (x - drag.grab.x) * drag.normal.x + (y - drag.grab.y) * drag.normal.y;
@@ -327,8 +293,6 @@ export function dragOffset(editor: Editor, drag: OffsetDrag, x: number, y: numbe
 			values.reduce((best, t) => (distance(t) < distance(best) ? t : best), Infinity);
 		const alignment = closest(drag.alignments);
 		const lane = closest(drag.laneStops);
-		// Within one pixel of the midpoint, favor a continuing lane or the
-		// old edge. An exact hit on a local stop still wins at any zoom.
 		const bias = Math.min(2 * distance(lane), 2 * editor.sceneManager.worldPerPixel());
 		by = distance(alignment) <= distance(lane) + bias ? alignment : lane;
 	}

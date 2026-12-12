@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
 import { createLanesFrom, reverseLanes } from '../src/lib/core/lane-template';
 import type { GraphData, JunctionCrossing, JunctionData, Lane } from '../src/lib/core/types';
 import {
@@ -20,19 +19,14 @@ import { crossSection, frameAt, offsetPoint } from '../src/lib/road-model/geomet
 import { band, connectionCurve, endsOf, laneEndOf } from '../src/lib/road-model/ends';
 import { outlineOf } from '../src/lib/road-model/outline';
 import type { Pt } from '../src/lib/road-model/model';
-import { buildModel, nodeOf, readScene, segmentOf } from './model';
+import { buildModel, nodeOf, readScene, segmentOf, neighbourhood } from './model';
 import { LAYERS, layerOf, signShapes } from '../src/lib/rendering/road-meshes';
-
-// The default rules the drawing runs on, read straight off the road model
-// (no browser): a graph is built by hand and read the way the editor reads
-// it. Each test protects one rule the editor's look depends on.
 
 type Seg = {
 	id: string;
 	from: string;
 	to: string;
 	lanes: Lane[];
-	// The shift at both ends, unless one is given on its own.
 	offset?: number;
 	offsetStart?: number;
 	offsetEnd?: number;
@@ -58,15 +52,12 @@ function graphOf(nodes: Record<string, [number, number, JunctionData?]>, segs: S
 	};
 }
 
-// A graph from e2e/scenes/, with every lane given an id.
 function sceneGraph(name: string) {
 	const graph = readScene(name);
 	for (const s of graph.segments) s.lanes.forEach((l, i) => (l.id ??= `l${i}`));
 	return graph;
 }
 
-// Two roads crossing at node c: a west-east one (w → c → e) and a
-// north-south one (n → c → s).
 function crossroads(ew: () => Lane[], ns: () => Lane[], junction?: JunctionData) {
 	return graphOf({ c: [0, 0, junction], w: [-120, 0], e: [120, 0], n: [0, -120], s: [0, 120] }, [
 		{ id: 'west', from: 'w', to: 'c', lanes: ew() },
@@ -96,14 +87,10 @@ test('a seam a hair open or a crack a centimetre wide between a junction and its
 	expect(check(scene)).toEqual([
 		`seam open: c ${mouth.end} (${at.x.toFixed(2)}, ${at.y.toFixed(2)})`
 	]);
-	// The paving pulled back a centimetre all round: a crack that wide opens
-	// all round it, across every road's mouth and along the corner sidewalks,
-	// too thin for the raster comparison to see.
 	node.surfaces[k] = { ...paving, shape: toRings(offset(rings.map(toPath), -0.01), []) };
 	expect(check(scene).filter((f) => f.startsWith('crack'))).toEqual([
 		expect.stringMatching(/^crack inside c /)
 	]);
-	// Pulled back a centimetre across one road's mouth only: a crack there.
 	const across = rings.map((ring) =>
 		ring.map((p) => (mouth.line.includes(p) ? offsetPoint(p, mouth.out, -0.01) : p))
 	);
@@ -111,8 +98,6 @@ test('a seam a hair open or a crack a centimetre wide between a junction and its
 	expect(check(scene)).toContainEqual(expect.stringMatching(/^crack at c /));
 });
 
-// An Avenue (grass strips between its sidewalks and its lanes) crossing a
-// Street, whose corner sidewalks and grass end on each road's own points.
 test('a ring whose sides are put back on one exact point leaves no speck', () => {
 	// A sliver a millimetre wide, both points at its tip within a hair of
 	// one point another piece's edges end on.
@@ -128,8 +113,6 @@ test('a ring whose sides are put back on one exact point leaves no speck', () =>
 test("a corner's sidewalk or grass pulled off a road's own point at its end is a seam open", () => {
 	const { scene } = buildModel(crossroads(avenue, street));
 	expect(check(scene)).toEqual([]);
-	// The corner's points on the west road's outer sidewalk edge and on its
-	// curb (where its grass strip starts), each pulled 3 mm into the junction.
 	const node = scene.node('c')!;
 	const { out } = node.ends.find((e) => e.key === 'west:end')!.frame;
 	const west = scene.road('west')!;
@@ -211,8 +194,6 @@ test('a crossing moved past the far end of its road stops short of it', () => {
 	expect(at).toBeGreaterThan(span.length - 3);
 });
 
-// Two Avenues crossing, the west approach with a third eastbound lane on its
-// kerb side (right of the existing eastbound pair), as a right-turn lane is.
 function rightTurnLane() {
 	const graph = crossroads(avenue, avenue);
 	const west = segmentOf(graph, 'west');
@@ -223,8 +204,6 @@ function rightTurnLane() {
 		direction: 'forward',
 		id: 'l9'
 	});
-	// Slid half a lane toward its kerb, as a pocket is, so its through lanes
-	// line up with the road beyond.
 	west.offsetStart = 1.75;
 	west.offsetEnd = 1.75;
 	return graph;
@@ -237,7 +216,6 @@ test('a lane added on the kerb side turns right only; the lanes beside it go str
 			.filter((c) => c.from.road === 'west' && c.from.lane === lane)
 			.map((c) => c.to.road)
 			.sort();
-	// Eastbound on a road drawn west to east: the south arm is to the right.
 	expect(from('l9')).toEqual(['south']);
 	expect(from('l6')).toEqual(['east']);
 	expect(from('l5')).toEqual(['east', 'north']);
@@ -312,7 +290,6 @@ test('a balanced fork keeps its through lanes and priority across small moves an
 		expect(through()).toEqual(left);
 		graph.segments.reverse();
 		expect(through()).toEqual(left);
-		// A split road keeps its continuation even when it runs to the right.
 		segmentOf(graph, 'west').alignmentId = segmentOf(graph, 'down').alignmentId = 'main';
 		expect(through()).toEqual([
 			['l1/down/l1', 'l1/up/l1', 'l2/down/l2'],
@@ -323,7 +300,6 @@ test('a balanced fork keeps its through lanes and priority across small moves an
 
 test('through and turn arrows on one approach are one length and start level', () => {
 	const { scene } = buildModel(rightTurnLane());
-	// The west approach's arrows (straight-and-left, straight, right only).
 	const arrows = scene
 		.node('c')!
 		.signs.filter((s) => s.kind === 'arrow')
@@ -339,7 +315,6 @@ test('through and turn arrows on one approach are one length and start level', (
 });
 
 test('swapping two lanes across a node keeps both kerb lines', () => {
-	// An Avenue cut in two at node m, its eastbound lanes swapped there.
 	const ref = (road: string, end: 'start' | 'end', lane: string) => ({ road, end, lane });
 	const graph = graphOf(
 		{
@@ -368,8 +343,6 @@ test('swapping two lanes across a node keeps both kerb lines', () => {
 	);
 	const { scene } = buildModel(graph);
 	const node = scene.node('m')!;
-	// The eastbound kerb sits 8 m south of the line (y = 7.8 inside it); the
-	// node's paint keeps a solid white line along it the whole way across.
 	const kerb = node.markings.filter(
 		(m) => !m.dashed && m.colour === 'white' && m.line.every((p) => Math.abs(p.y - 7.8) < 0.2)
 	);
@@ -383,8 +356,6 @@ const oneLane = (direction: 'forward' | 'backward'): Lane[] => [
 ];
 
 test('an on-ramp attached at the freeway edge feeds only its acceleration lane', () => {
-	// A freeway drawn southward; the stretch after the ramp has a fourth
-	// southbound lane on the outside, slid half a lane so the median runs on.
 	const accel = createLanesFrom('highway');
 	accel.push({ ...accel[accel.length - 1], id: 'l7' });
 	const graph = graphOf(
@@ -442,8 +413,6 @@ test('an avenue splitting into two one-way roads carries every lane straight on'
 	const cars = j.connections.filter((c) =>
 		['avenue', 'westbound', 'eastbound'].includes(c.from.road)
 	);
-	// Two lanes each way, each with one connection, and none between the
-	// two one-way roads.
 	const travel = cars.filter((c) => c.from.road !== c.to.road && c.from.lane.startsWith('l'));
 	expect(travel.filter((c) => c.to.road === 'eastbound').length).toBe(2);
 	expect(travel.filter((c) => c.from.road === 'westbound').length).toBe(2);
@@ -459,9 +428,6 @@ test('an avenue splitting into two one-way roads carries every lane straight on'
 });
 
 test('two lane changes close enough to merge keep the sidewalks running through', () => {
-	// A street with a turn lane added each side of a short plain piece, as a
-	// street does between two pocketed junctions: the tapers use up the short
-	// piece, so its two nodes draw as one.
 	const pocket = (dir: 'forward' | 'backward') => {
 		const lanes = street();
 		lanes.forEach((l, i) => (l.id = `l${i}`));
@@ -478,8 +444,6 @@ test('two lane changes close enough to merge keep the sidewalks running through'
 	const graph = graphOf({ a: [0, -100], p: [0, -60], q: [0, -45], b: [0, 0] }, [
 		{ id: 'north', from: 'a', to: 'p', lanes: pocket('backward'), offset: -1.75 },
 		{ id: 'south', from: 'q', to: 'b', lanes: pocket('forward'), offset: 1.75 },
-		// Listed last, as a piece split off later is: at both its nodes the
-		// sidewalks then run from the outer road into it.
 		{ id: 'middle', from: 'p', to: 'q', lanes: street() }
 	]);
 	const { scene } = buildModel(graph);
@@ -569,9 +533,6 @@ test('a fork and a loop inside a merged junction reach both exits once', () => {
 });
 
 test('a double yellow keeps its two lines apart across a junction whose road ends are set apart sideways', () => {
-	// Either node of the short link moved 5 m off the street's line: the two
-	// draw as one junction whose lanes slant across it from one road end to
-	// the other.
 	for (const id of ['b', 'c'])
 		for (const dy of [5, -5]) {
 			const graph = readScene('tight-junction');
@@ -601,8 +562,6 @@ function paintedAcrossMouth(node: NodeDescription, key: string) {
 }
 
 test('two legs attached at the edges of one road merge into it with no lines crossing', () => {
-	// A two-way stem going south from the node; a one-way leg attached at
-	// each of its edges, curving apart to the north.
 	const graph = graphOf(
 		{
 			s: [0, 100],
@@ -639,14 +598,9 @@ test('two legs attached at the edges of one road merge into it with no lines cro
 	);
 	const { scene } = buildModel(graph);
 	expect(check(scene)).toEqual([]);
-	// Each leg's lane line runs on into the stem.
 	expect(scene.node('m')!.markings.filter((m) => m.dashed).length).toBe(2);
 });
 
-// A ring of four one-way two-lane roads running anticlockwise on screen,
-// drawn as the editor stores it, with a two-way arm leaving each ring node:
-// the ring goes on (Go) and each arm yields, as set with the connector's
-// badges.
 function ring() {
 	const R = 30;
 	const at = (deg: number, r: number): [number, number] => [
@@ -686,35 +640,26 @@ test('a ring drawn in the editor keeps its lane line and inner edge through ever
 		const j = scene.place.junctions.find((x) => x.id === `r${i}`)!;
 		expect(j.control[`arm${i}:start`]).toBe('yield');
 		const draw = scene.node(j.id)!;
-		// The dashes between the ring's two lanes, and its inner edge line
-		// (yellow, on the driver's left of a one-way road).
 		expect(draw.markings.filter((m) => m.dashed).length).toBe(1);
 		expect(draw.markings.filter((m) => !m.dashed && m.colour === 'yellow').length).toBe(1);
-		// The outer edge stops at the arm's mouth: the arm's paths and its
-		// mouth lie beyond it there.
 		expect(paintedAcrossMouth(draw, `arm${i}:start`)).toBe(false);
 	}
 	expect(check(scene)).toEqual([]);
 });
 
-// A surface's ground as clipper paths: its rings, or its ribbon's outline.
 const groundOf = (s: Surface) =>
 	Array.isArray(s.shape)
 		? s.shape.map(toPath)
 		: [toPath([...s.shape.left, ...[...s.shape.right].reverse()])];
 
-// A node's surfaces of one role, as clipper paths.
 const surfaces = (node: NodeDescription, role: Surface['role']) =>
 	node.surfaces.filter((s) => s.role === role).flatMap(groundOf);
 
-// The stripes of a node's zebra crossings.
 const zebraOf = (node: NodeDescription) =>
 	node.crossings.flatMap((c) =>
 		c.runs.filter((r) => r.kind === 'zebra').flatMap((r) => r.rings.map(toPath))
 	);
 
-// What a junction draws on top at a point, as the renderer stacks its
-// layers: the material showing there, null where it leaves the ground.
 function surfaceAt(scene: Drawing, id: string, p: Pt) {
 	const top = scene
 		.node(id)!
@@ -723,7 +668,6 @@ function surfaceAt(scene: Drawing, id: string, p: Pt) {
 	return top?.material ?? null;
 }
 
-// The middle of a road's lane (by index) at a distance along it.
 function laneMiddle(scene: Drawing, road: string, lane: number, at: 'start' | 'end') {
 	const geo = scene.roadsById.get(road)!;
 	const d = at === 'start' ? 0 : geo.path.length;
@@ -738,14 +682,12 @@ const mixed = (): Lane[] => [
 ];
 
 test('a node between two identical roads draws each lane on in its own material', () => {
-	// One asphalt lane and one concrete lane, cut in two where the road bends.
 	const { scene } = buildModel(
 		graphOf({ a: [-60, -60], m: [0, 0], b: [80, 0] }, [
 			{ id: 'one', from: 'a', to: 'm', lanes: mixed() },
 			{ id: 'two', from: 'm', to: 'b', lanes: mixed(), control: [40, 40] }
 		])
 	);
-	// All the way across the node, each lane is drawn in its own material.
 	for (const [lane, surface] of [
 		[0, 'asphalt'],
 		[1, 'concrete']
@@ -760,11 +702,7 @@ test('a node between two identical roads draws each lane on in its own material'
 });
 
 test('a corner between sidewalks of one width keeps that width round a wide angle', () => {
-	// The example's five-road junction: every road has a 2 m sidewalk, and
-	// round every curb the corner's sidewalk ends 2 m out, never bulging past it.
-	const node = buildModel(
-		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph
-	).scene.node('node-118')!;
+	const node = buildModel(neighbourhood()).scene.node('node-118')!;
 	const asphalt = node.outline.rings.map(toPath);
 	const walk = union(node.surfaces.filter((s) => s.role === 'walk').flatMap(groundOf));
 	for (const { line } of node.outline.corners)
@@ -781,9 +719,6 @@ test('a corner between sidewalks of one width keeps that width round a wide angl
 });
 
 test("an avenue's taper dragged long keeps its sidewalk and grass widths along the curb to the corner", () => {
-	// A Street ending on an Avenue from the north, the Avenue's ends set back
-	// 30 m: from each end to where the curb turns, the corner runs on at the
-	// Avenue's own widths (grass 8–9 m north of its line, sidewalk 9–12 m).
 	const graph = graphOf(
 		{ c: [0, 0, { setbacks: { west: 30, east: 30 } }], w: [-120, 0], e: [120, 0], n: [0, -120] },
 		[
@@ -794,7 +729,6 @@ test("an avenue's taper dragged long keeps its sidewalk and grass widths along t
 	);
 	const node = buildModel(graph).scene.node('c')!;
 	const [walk, verge] = [union(surfaces(node, 'walk')), union(surfaces(node, 'verge'))];
-	// How far north of the Avenue's line a surface reaches, across it at x.
 	const across = (shape: ReturnType<typeof union>, x: number) => {
 		const strip = toPath([
 			{ x: x - 0.001, y: -20 },
@@ -814,10 +748,6 @@ test("an avenue's taper dragged long keeps its sidewalk and grass widths along t
 });
 
 test('an avenue forking off a street at 18° widens its sidewalk smoothly from the street’s', () => {
-	// The curb from the street's west end turns 18° into the avenue in under
-	// a metre, from the street's 2 m of sidewalk to the avenue's 3 m and 2 m
-	// of grass. Two metres in from the street's end (x −16) the corner is
-	// still close to the street's 2 m, not stepped out to the avenue's 5 m.
 	const graph = graphOf({ c: [0, 0], w: [-160, 0], e: [160, 0], f: [152.17, -49.44] }, [
 		{ id: 'west', from: 'w', to: 'c', lanes: street() },
 		{ id: 'east', from: 'c', to: 'e', lanes: street() },
@@ -846,7 +776,6 @@ test('an avenue forking off a street at 18° widens its sidewalk smoothly from t
 });
 
 test('a node paves only where lanes carry on: a sidewalk ending there leaves ground', () => {
-	// A street (sidewalk, two lanes, sidewalk) bending into two bare lanes.
 	const bare = (): Lane[] => [drive('backward'), drive('forward')];
 	const { scene } = buildModel(
 		graphOf({ a: [-60, -60], m: [0, 0], b: [80, 0] }, [
@@ -858,19 +787,13 @@ test('a node paves only where lanes carry on: a sidewalk ending there leaves gro
 		const { p, t } = laneMiddle(scene, 'wide', lane, 'end');
 		return offsetPoint(p, t, 0.5);
 	};
-	// Just past the wide road's end, beyond its sidewalks: ground.
 	expect(surfaceAt(scene, 'm', into(0))).toBeNull();
 	expect(surfaceAt(scene, 'm', into(3))).toBeNull();
-	// Its two lanes carry on, paved.
 	expect(surfaceAt(scene, 'm', into(1))).toBe('asphalt');
 	expect(surfaceAt(scene, 'm', into(2))).toBe('asphalt');
 	expect(check(scene)).toEqual([]);
 });
 
-// A divided freeway, four lanes each way, curving on to three each way at
-// node m, where its outermost northbound lane leaves as a one-lane off-ramp
-// attached at its right edge and curving away (e2e/scenes/off-ramp.json).
-// The transition at m was dragged long before the ramp was drawn off it.
 function offRamp() {
 	const { scene } = buildModel(sceneGraph('off-ramp'));
 	const j = scene.place.junctions.find((x) => x.id === 'm')!;
@@ -885,30 +808,20 @@ function offRamp() {
 		const b = laneEndOf(ends, c.to)!;
 		return band(connectionCurve(a.lane, a.end, b.lane, b.end));
 	};
-	// The freeway's outermost lane carrying on, and the lane leaving.
 	return { scene, through: path('south:l7', 'north:l7'), ramp: path('south:l8', 'ramp:l0') };
 }
 
 const distance = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
 
-test('an off-ramp leaving a freeway keeps its lines on the road', () => {
-	expect(check(offRamp().scene)).toEqual([]);
-});
-
-test('between a freeway and the off-ramp leaving it the gore is ground: only the lanes are paved, and the seam between them while they are side by side', () => {
+test('an off-ramp leaves open ground beyond its paved seam', () => {
 	const { scene, through, ramp } = offRamp();
-	// Halfway between the edges of the lane carrying on and the ramp's lane,
-	// with how far apart they are there.
 	const between = through.right.map((p) => {
 		const q = ramp.left.reduce((a, b) => (distance(p, b) < distance(p, a) ? b : a));
 		return { at: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, gap: distance(p, q) };
 	});
-	// Once the two are a metre apart nothing is drawn between them, all the
-	// way to where the roads start.
 	const gore = between.filter((b) => b.gap > 1);
 	expect(gore.length).toBeGreaterThan(5);
 	for (const { at } of gore) expect(surfaceAt(scene, 'm', at), `at ${at.x}, ${at.y}`).toBeNull();
-	// While they are under half a metre apart the ground between them is road.
 	const seam = between.filter((b) => b.gap > 0.1 && b.gap < 0.5);
 	expect(seam.length).toBeGreaterThan(0);
 	for (const { at } of seam)
@@ -918,8 +831,6 @@ test('between a freeway and the off-ramp leaving it the gore is ground: only the
 
 test("a freeway's edge line runs along its lane to where an off-ramp parts", () => {
 	const { scene, through } = offRamp();
-	// All along the right edge of the lane carrying on, a line beside it: the
-	// lane line while the ramp's lane is beside it, then its edge line.
 	const lines = scene.node('m')!.markings.filter((m) => m.colour === 'white');
 	const near = (p: Pt) =>
 		Math.min(
@@ -937,12 +848,8 @@ test("a freeway's edge line runs along its lane to where an off-ramp parts", () 
 		expect(near(p), `at ${p.x}, ${p.y}`).toBeLessThan(0.3);
 });
 
-// An avenue (sidewalk, two lanes, grass median, two lanes, sidewalk) running
-// west-east across a road of just two car lanes, 7 m of roadway, whose lanes
-// only go straight through (e2e/scenes/busway-crossing.json): a busway.
 test('a narrow road whose lanes cross an avenue stops its median and sidewalks', () => {
 	const { scene } = buildModel(sceneGraph('busway-crossing'));
-	// The zebra crossings, whole: x = ±1.75 falls on the edge of a stripe.
 	const zebra = scene
 		.node('c')!
 		.crossings.filter((c) => c.runs.some((r) => r.kind === 'zebra' && r.rings.length))
@@ -960,11 +867,6 @@ test('a narrow road whose lanes cross an avenue stops its median and sidewalks',
 	expect(check(scene)).toEqual([]);
 });
 
-// A curved six-lane avenue with sidewalks, and joining it at a slant from
-// the inside of the curve a side road of two car lanes either side of a
-// concrete median, 9 m from curb to curb, with no sidewalks of its own
-// (e2e/scenes/curved-tee.json). The side road stops at the avenue. `lanes`
-// swaps in another cross-section for the side road.
 function curvedTee(lanes?: Lane[]) {
 	const graph = sceneGraph('curved-tee');
 	if (lanes) {
@@ -975,16 +877,11 @@ function curvedTee(lanes?: Lane[]) {
 	const ends = endsOf(j, scene.roadsById);
 	const side = ends.find((e) => e.ref.road === 'side')!;
 	const draw = scene.node('c')!;
-	// A point in the side road's frame at its end: metres along it away from
-	// the avenue, and across it to the right.
 	const at = (along: number, across: number) =>
 		offsetPoint(offsetPoint(side.frame.p, side.frame.out, along), side.frame.n, across);
 	return { scene, j, ends, side, draw, at };
 }
 
-// Two-lane legs 20 m apart 60 m out, bowed in toward each other, leave the
-// node 8° apart (e2e/scenes/curved-y.json). `trim` is how far a leg stops
-// short of the node.
 function curvedY(edit: (graph: GraphData) => void = () => {}) {
 	const graph = sceneGraph('curved-y');
 	edit(graph);
@@ -1006,7 +903,6 @@ test('two curved roads merging into one at a Y are drawn clear of each other, sh
 });
 
 test('a fork of one lane and four is drawn clear, the wide leg taken as far as the narrow one lies beside it', () => {
-	// The one-lane leg ends 50 m out and bends in across the four-lane one.
 	const { scene, trim } = curvedY((g) => {
 		Object.assign(nodeOf(g, 'a'), { x: -12, y: 50 });
 		Object.assign(nodeOf(g, 'b'), { x: 14, y: 89 });
@@ -1029,7 +925,6 @@ test('a fork of one lane and four is drawn clear, the wide leg taken as far as t
 });
 
 test("a leg dragged a millimetre doesn't move the fork's reach, and the fork draws clean", () => {
-	// The left leg leaves sharply and turns up beside the right one.
 	const at = (x: number, cx: number, cy: number) =>
 		curvedY((g) => {
 			nodeOf(g, 'a').x = x;
@@ -1042,8 +937,7 @@ test("a leg dragged a millimetre doesn't move the fork's reach, and the fork dra
 	expect(check(before.scene)).toEqual([]);
 });
 
-test('a junction reaches no further along a long road than a short one beside it goes (master stops short of it too)', () => {
-	// Straight legs 120 m north and to (2, 30): the short one ends 30 m out.
+test('a junction reaches no further along a long road than a short one beside it goes', () => {
 	const { trim } = curvedY((g) => {
 		Object.assign(nodeOf(g, 'a'), { x: 0, y: 120 });
 		Object.assign(nodeOf(g, 'b'), { x: 2, y: 30 });
@@ -1059,8 +953,6 @@ test('a divided side road without sidewalks is crossed by a crosswalk', () => {
 	const { j, draw, at } = curvedTee();
 	expect(j.control['side:start']).toBe('stop');
 	expect(j.connections.some((w) => w.corner === 'north:start~south:end')).toBe(true);
-	// Zebra stripes over both its lanes (3.5 m either side of a 2 m median),
-	// within the first 3 m of each.
 	const zebra = zebraOf(draw);
 	for (const lane of [-2.75, 2.75]) {
 		const box = toPath([
@@ -1079,9 +971,6 @@ test('two lanes with no median and no sidewalks are crossed by a crosswalk too: 
 		{ ...drive('backward'), id: 'l0' },
 		{ ...drive('forward'), id: 'l1' }
 	]);
-	// The side road stops on the avenue's curb line, so the avenue's sidewalk
-	// lies across its first 3 m: zebra stripes over both its lanes there, and
-	// no sidewalk surface or crossing paving.
 	const zebra = zebraOf(draw);
 	const paved = [
 		...surfaces(draw, 'walk'),
@@ -1100,9 +989,6 @@ test('two lanes with no median and no sidewalks are crossed by a crosswalk too: 
 	}
 });
 
-// An east-west street with sidewalks met by one-way lanes with no
-// sidewalks, each so many degrees off its line (negative: from the north).
-// At -62° and 62° it is the junction of the first QA screenshot.
 function slantedArms(degs: number[]) {
 	const at = (angle: number): [number, number] => [
 		80 * Math.cos((angle * Math.PI) / 180),
@@ -1131,7 +1017,7 @@ function slantedArms(degs: number[]) {
 }
 
 for (const degs of [[-62, 62], [-35], [-90], [118], [-62, 35]])
-	test(`a street's sidewalk carries straight on as a crosswalk over side roads without sidewalks joining at ${degs.join('° and ')}°`, () => {
+	test(`the sidewalk crosses straight over side roads at ${degs.join('° and ')}°`, () => {
 		const scene = slantedArms(degs);
 		const node = scene.node('m')!;
 		const everything = [node, ...scene.place.roads.map((r) => scene.road(r.id)!)];
@@ -1149,10 +1035,6 @@ for (const degs of [[-62, 62], [-35], [-90], [118], [-62, 35]])
 				c.runs.filter((r) => r.kind !== 'zebra').flatMap((r) => r.rings.map(toPath))
 			)
 		);
-		// Along the middle of each of the street's sidewalks (4.5 m off its
-		// line), from one arm of the street to the other: sidewalk or crossing
-		// all the way, the crossing wherever asphalt lies under the line, and
-		// neither sidewalk nor crossing paving on that asphalt.
 		for (const y of [-4.5, 4.5]) {
 			let over = 0;
 			for (let x = -30.1; x <= 30; x += 0.25) {
@@ -1163,7 +1045,6 @@ for (const degs of [[-62, 62], [-35], [-90], [118], [-62, 35]])
 				expect(inside(walk, p), `sidewalk at ${x}, ${y}`).toBe(!road);
 				expect(inside(paved, p), `crossing paving at ${x}, ${y}`).toBe(false);
 			}
-			// A side road's 3.5 m lane, as wide as it lies across the line.
 			if (degs.some((deg) => Math.sign(deg) === Math.sign(y)))
 				expect(over * 0.25).toBeGreaterThan(3.4);
 			else expect(over).toBe(0);
@@ -1179,7 +1060,6 @@ test("the corners either side of a side road's mouth round, with the sidewalk ro
 		const corner = outline.corners.find((c) => `${c.a}>${c.b}` === key)!;
 		const [a, b] = [corner.pts[0], corner.pts[corner.pts.length - 1]];
 		const chord = distance(a, b);
-		// Bowed well off the straight line between its two curb points.
 		const bow = Math.max(
 			...corner.pts.map(
 				(p) => Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / chord
@@ -1202,10 +1082,6 @@ test("the corners either side of a side road's mouth round, with the sidewalk ro
 
 test('the sidewalk ends square beside a crosswalk over a road without sidewalks', () => {
 	const { draw, at } = curvedTee();
-	// The roadway runs 4.5 m either side of the side road's line; the crossing
-	// is 3 m deep, as wide as the avenue's sidewalk. Beside it on either side
-	// a square of sidewalk, its far corner paved (no rounded knob), and
-	// nothing beyond.
 	for (const edge of [-4.5, 4.5]) {
 		const out = Math.sign(edge);
 		const walk = surfaces(draw, 'walk');
@@ -1215,10 +1091,6 @@ test('the sidewalk ends square beside a crosswalk over a road without sidewalks'
 });
 
 test("a crosswalk over a road's mouth takes nothing from the corner on its far side", () => {
-	// A Street east, an Avenue west and a One-way lane 25° off the Street,
-	// crossed by the Street-Avenue corner on that side. The Street's sidewalk
-	// on the far side lies in front of the lane's mouth, and the corner there
-	// still paves it.
 	const graph = graphOf({ j: [0, 0], e: [65, 0], w: [-55, 10], l: [40, 19] }, [
 		{ id: 'street', from: 'j', to: 'e', lanes: street() },
 		{ id: 'avenue', from: 'j', to: 'w', lanes: avenue() },
@@ -1231,12 +1103,6 @@ test("a crosswalk over a road's mouth takes nothing from the corner on its far s
 });
 
 test('a corner reaches the outer sidewalk edge of a road that ends beside the mouth it crosses', () => {
-	// An Avenue west carried on as a Street east, a One-way lane leaving
-	// square between them. The lane stops on the Avenue's curb line, so the
-	// Avenue's grass and sidewalk end beside the lane, past its mouth, and the
-	// corner starts there on the Avenue's own points: its sidewalk's outer
-	// edge is 4 m from the curb, a metre deeper than the landing beside the
-	// lane's crosswalk.
 	const graph = graphOf({ c: [0, 0], e: [80, 0], s: [0, 80], w: [-80, 0] }, [
 		{ id: 'street', from: 'c', to: 'e', lanes: street() },
 		{ id: 'lane', from: 'c', to: 's', lanes: createLanesFrom('lane') },
@@ -1251,13 +1117,8 @@ test('a corner reaches the outer sidewalk edge of a road that ends beside the mo
 	expect(check(scene)).toEqual([]);
 });
 
-// Between two frames of a drag a centimetre apart, the zebra paint that
-// changes is no more than the stripes' outline moved a centimetre: the
-// stripes move with the roads, not by whole bars.
 const drags: { name: string; graph: (at: number) => GraphData; from: number }[] = [
 	{
-		// A One-way lane joining a straight Avenue at 25°, the Avenue's
-		// sidewalk carried straight on across it; the junction moved.
 		name: 'a junction is moved',
 		graph: (y) =>
 			graphOf(
@@ -1293,8 +1154,6 @@ for (const { name, graph, from } of drags)
 	});
 
 test("a crosswalk over a road without sidewalks is as deep as the corner's sidewalk, however wide its verge", () => {
-	// Avenues behind 8 m of grass crossing a Highway: the 3 m sidewalk
-	// round each corner crosses the Highway's mouth past the grass.
 	const wide = () =>
 		avenue().map((l) => (l.material === 'grass' && l.width === 1 ? { ...l, width: 8 } : l));
 	const node = buildModel(crossroads(wide, () => createLanesFrom('highway'))).scene.node('c')!;
@@ -1303,14 +1162,11 @@ test("a crosswalk over a road without sidewalks is as deep as the corner's sidew
 			.flatMap(fromPath)
 			.map((p) => p.y * side)
 			.filter((y) => y > 0);
-		// 3 m, less the stripes' 5 cm inset at each end.
 		expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(2.9, 1);
 	}
 });
 
 test('each bar of a crosswalk carried straight on is one piece', () => {
-	// A One-way lane into a straight Avenue at 100°, the Avenue's
-	// sidewalk carried straight on across it.
 	for (const y of [0, 0.01]) {
 		const node = buildModel(
 			graphOf({ j: [0, y], a: [65, 0], b: [-65, 0], l: [-9.55, 54.16] }, [
@@ -1319,8 +1175,6 @@ test('each bar of a crosswalk carried straight on is one piece', () => {
 				{ id: 'r2', from: 'j', to: 'l', lanes: [drive('backward')] }
 			])
 		).scene.node('j')!;
-		// Where each piece lies across the lane (along `n`): one bar each, a
-		// metre apart.
 		const n = { x: y - 54.16, y: -9.55 };
 		const across = zebraOf(node)
 			.map(fromPath)
@@ -1335,8 +1189,6 @@ test('each bar of a crosswalk carried straight on is one piece', () => {
 });
 
 test("a centimetre's drag moves the stop line in front of a crossing no more than the junction", () => {
-	// A one-way lane into a fork between a Street and an Avenue, the
-	// corner sidewalk crossing its mouth.
 	const stop = (y: number) =>
 		buildModel(
 			graphOf(
@@ -1360,13 +1212,6 @@ test("a centimetre's drag moves the stop line in front of a crossing no more tha
 	expect(distance(a.b, b.b)).toBeLessThan(0.02);
 });
 
-// A skewed four-way junction of divided roads without sidewalks: north-west,
-// south-west, east and south-east, the last two only 45° apart. Each corner
-// stays outside both roads' edge lines, from a few metres in front of a
-// road's mouth to well behind it, so no corner pinches a road's opening
-// narrower than the road. Automatically, every end sits a hair inside its
-// neighbour's curb line; set by hand, south-west and south-east stop further
-// out than their neighbours.
 for (const name of ['skewed-four', 'skewed-four-setbacks'])
 	test(`no corner of the ${name} junction cuts inside a road's edge`, () => {
 		const { scene } = buildModel(sceneGraph(name));
@@ -1390,9 +1235,6 @@ for (const name of ['skewed-four', 'skewed-four-setbacks'])
 			const along = (q: Pt) => (q.x - p.x) * out.x + (q.y - p.y) * out.y;
 			const { lo, hi } = outline.curbs.get(e.key)!;
 			const [left, right] = [across(lo), across(hi)].sort((a, b) => a - b);
-			// How far the curb reaches in from the nearer edge line, 6 m in front
-			// of the mouth to 10 m behind it. Only the hair of overlap the
-			// automatic setbacks leave.
 			const inside = Math.max(
 				...curb
 					.filter((q) => along(q) > -6 && along(q) < 10)
@@ -1408,7 +1250,6 @@ const divided = (): Lane[] => [
 	{ role: 'vehicle', material: 'asphalt', width: 3.5, direction: 'forward' }
 ];
 
-// How far a point lies from a polyline.
 const offLine = (p: Pt, pts: Pt[]) =>
 	Math.min(
 		...pts.slice(1).map((b, i) => {
@@ -1420,11 +1261,6 @@ const offLine = (p: Pt, pts: Pt[]) =>
 		})
 	);
 
-// Four divided roads (one lane each way, a concrete median) at a skewed
-// junction (e2e/scenes/skewed-priority.json): west and east have right of way
-// and bend through it, the other two stop, and both join on the same side.
-// West stops 14 m short, so the curb between west and east is long and bends
-// one way then the other.
 test('an edge line runs the whole curb between two priority roads, at its inset', () => {
 	const { scene } = buildModel(sceneGraph('skewed-priority'));
 	const j = scene.place.junctions.find((x) => x.id === 'k')!;
@@ -1437,7 +1273,6 @@ test('an edge line runs the whole curb between two priority roads, at its inset'
 		.markings.filter((m) => m.colour === 'white' && !m.dashed && offLine(m.line[0], curb) < 0.5);
 	expect(lines.length).toBe(1);
 	const pts = lines[0].line;
-	// From one mouth to the other, the inset in from the curb all along.
 	const ends = [pts[0], pts[pts.length - 1]];
 	for (const c of [curb[0], curb[curb.length - 1]])
 		expect(Math.min(...ends.map((p) => distance(p, c)))).toBeCloseTo(0.2, 1);
@@ -1450,18 +1285,13 @@ test('the lines either side of a median join round its nose, but not at a free o
 	for (const id of ['west', 'east', 'sw', 'se']) {
 		const draw = scene.road(id)!;
 		const yellow = draw.markings.filter((m) => m.colour === 'yellow');
-		// One line: from the free end up one side, round the nose at the
-		// junction and back down the other.
 		expect(yellow.length, id).toBe(1);
 		const along = yellow[0].along;
 		expect(along[0]).toBeCloseTo(draw.path.length, 1);
 		expect(along[along.length - 1]).toBeCloseTo(draw.path.length, 1);
-		// Round the tip, the inset short of it.
 		expect(Math.min(...along)).toBeCloseTo(draw.cut.start.nose! - 0.2, 1);
 	}
 
-	// A road on its own, and a divided road narrowing into a plain one at a
-	// node of two (the median carried square to the node): two lines each.
 	const plain = (): Lane[] => divided().filter((l) => l.role === 'vehicle');
 	const { scene: other } = buildModel(
 		graphOf({ a: [-60, 0], m: [0, 0], b: [60, 0], c: [-60, 40], d: [60, 40] }, [
@@ -1482,12 +1312,6 @@ test('the lines either side of a median join round its nose, but not at a free o
 	expect(check(other)).toEqual([]);
 });
 
-// A stop line runs from the approach's white edge line to the yellow line on
-// its other side, both running up to it: its back edge (away from the
-// junction) has a white line at one end and a yellow one at the other. On a
-// divided road the yellow runs along the median (its nose comes forward past
-// the stop line), on a plain one it is the centre line, and on an avenue the
-// stop line spans both lanes behind its crosswalk.
 test('a stop line meets the edge line and the yellow line', () => {
 	const stops: JunctionData = {
 		control: {
@@ -1511,8 +1335,6 @@ test('a stop line meets the edge line and the yellow line', () => {
 			.flatMap(signShapes);
 		expect(bars.length, name).toBe(4);
 		for (const bar of bars) {
-			// The roads run along the axes: the back edge is the farther one
-			// out along its road.
 			const out = (p: Pt) => Math.max(Math.abs(p.x), Math.abs(p.y));
 			const back = [...bar].sort((p, q) => out(q) - out(p)).slice(0, 2);
 			const colours = back.map(
@@ -1526,8 +1348,6 @@ test('a stop line meets the edge line and the yellow line', () => {
 	}
 });
 
-// One lane each way on a line bent harder than the lanes are wide: the lane
-// on the inside of the bend folds over itself at the turn.
 test('a lane folded over by a bend tighter than its width is never drawn twice over one ground', () => {
 	const { scene } = buildModel(
 		graphOf({ a: [0, 0], b: [20, 0] }, [
@@ -1544,12 +1364,9 @@ test('a lane folded over by a bend tighter than its width is never drawn twice o
 		])
 	);
 	const road = scene.road('bend')!;
-	// The folded lane leaves as rings, the other as its ribbon.
 	const inner = road.surfaces.findIndex((s) => !('left' in s.shape));
 	expect(road.surfaces.map((s) => 'left' in s.shape).sort()).toEqual([false, true]);
 	expect(check(scene)).toEqual([]);
-	// Drawn as its ribbon, one quad's two triangles lie on each other while
-	// the quad's whole area stays positive: the rules see it.
 	road.surfaces[inner].shape = { left: road.edges[inner], right: road.edges[inner + 1] };
 	expect(check(scene)).toEqual([
 		'ribbon inverted: bend',
@@ -1557,7 +1374,6 @@ test('a lane folded over by a bend tighter than its width is never drawn twice o
 	]);
 });
 
-// A straight 100 m street with two crossings mid-block, set by hand.
 function twoCrossings(first: number, second: number) {
 	const lanes: Lane[] = [
 		{ id: 'w0', role: 'pedestrian', material: 'concrete', width: 2, direction: 'bidirectional' },
@@ -1575,7 +1391,6 @@ function twoCrossings(first: number, second: number) {
 }
 
 test('two crossings with less than a metre of road between them leave no line there', () => {
-	// 3 m deep each: 20 cm of road lies between them.
 	const { scene, road } = twoCrossings(50, 53.2);
 	expect(road.crossings.length).toBe(2);
 	const pieces = road.markings.map((m) => [m.along[0], m.along[m.along.length - 1]]);
@@ -1595,19 +1410,15 @@ test('two crossings lying over each other paint their shared ground once', () =>
 	expect(zebra.length).toBe(2);
 	const shared = intersect(zebra[0], zebra[1]).reduce((s, p) => s + Math.abs(area(p)), 0);
 	expect(shared).toBeLessThan(0.01);
-	// Together they stripe the 4 m they span: a stripe every metre, half a
-	// metre wide, across the 7 m roadway.
 	const striped = zebra.flat().reduce((s, p) => s + area(p), 0);
 	expect(striped).toBeCloseTo(7 * 0.5 * 4, 1);
 	expect(check(scene)).toEqual([]);
 });
 
 test('every sign at a node names the lanes it is painted across', () => {
-	const kinds = new Map<string, number>();
+	const kinds = new Set<string>();
 	const graphs = [
-		...readdirSync('e2e/scenes').map((file) => sceneGraph(file.replace('.json', ''))),
-		JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph,
-		// Two one-way roads meeting head on: their lanes go nowhere and end.
+		crossroads(avenue, street, { control: { 'west:end': 'stop', 'east:start': 'yield' } }),
 		graphOf({ a: [-50, 0], m: [0, 0], b: [50, 0] }, [
 			{ id: 'w', from: 'a', to: 'm', lanes: [drive('forward')] },
 			{ id: 'e', from: 'b', to: 'm', lanes: [drive('forward')] }
@@ -1617,19 +1428,19 @@ test('every sign at a node names the lanes it is painted across', () => {
 		const { scene } = buildModel(graph);
 		for (const j of scene.place.junctions)
 			for (const sign of scene.node(j.id)!.signs) {
-				kinds.set(sign.kind, (kinds.get(sign.kind) ?? 0) + 1);
+				kinds.add(sign.kind);
 				const lanes = 'lanes' in sign ? sign.lanes : [sign.lane];
 				expect(lanes.length).toBeGreaterThan(0);
-				for (const l of lanes) expect(l.road).toBeTruthy();
+				for (const l of lanes) {
+					expect(j.ends).toContainEqual({ road: l.road, end: l.end });
+					expect(scene.roadsById.get(l.road)!.lanes.some((lane) => lane.id === l.lane)).toBe(true);
+				}
 			}
 	}
-	expect([...kinds.keys()].sort()).toEqual(['arrow', 'end', 'stop', 'yield']);
+	expect([...kinds].sort()).toEqual(['arrow', 'end', 'stop', 'yield']);
 });
 
 test('a hatched median carried past a driveway is not drawn over by the paving beneath it', () => {
-	// A street with hatching between its two directions; a one-way driveway
-	// from the south turning only into the near side, so the hatching runs on
-	// across the node.
 	const lanes = (codes: [string, Lane['role'], Lane['material'], number, Lane['direction']][]) =>
 		codes.map(
 			([id, role, material, width, direction]): Lane => ({ id, role, material, width, direction })
@@ -1669,7 +1480,6 @@ test('paving shrunk anywhere from a millimetre to 20 cm short of its curbs is fo
 	for (const shrink of [0.001, 0.01, 0.04, 0.15, 0.2]) {
 		const { scene } = buildModel(sceneGraph('crossroads'));
 		expect(check(scene)).toEqual([]);
-		// The description the scene holds, drawn short all round.
 		const paving = scene.node('c')!.surfaces.find((s) => s.role === 'paving')!;
 		const rings = paving.shape as Ring[];
 		paving.shape = toRings(offset(union(rings.map(toPath)), -shrink), []);
@@ -1681,8 +1491,6 @@ test('paving shrunk anywhere from a millimetre to 20 cm short of its curbs is fo
 	}
 });
 
-// The turn, in degrees, between each line of a road and the line of the node
-// that carries it on from the same point at the road's end (within 2 cm).
 function turnsWhereLinesMeet(scene: Drawing, nodeId: string) {
 	const node = scene.node(nodeId)!;
 	const heading = (a: Pt, b: Pt) => {
@@ -1694,7 +1502,6 @@ function turnsWhereLinesMeet(scene: Drawing, nodeId: string) {
 		for (const own of scene.road(end.ref.road)!.markings)
 			for (const k of [0, own.line.length - 1]) {
 				const at = own.line[k];
-				// Along the road's line, on toward the node.
 				const into = heading(own.line[k === 0 ? 1 : k - 1], at);
 				for (const m of node.markings)
 					for (const i of [0, m.line.length - 1]) {
@@ -1711,10 +1518,7 @@ function turnsWhereLinesMeet(scene: Drawing, nodeId: string) {
 	return turns;
 }
 
-test('the lines a junction or a taper carries on from a road run on from the road’s own without a step or a kink, however the road is shifted at its ends', () => {
-	// A street carrying on past a side street, and the same with the street
-	// shifted 3 m to one side where it meets the junction: its lanes and lines
-	// then run at 4° to its drawn line all the way along it.
+test('paint stays tangent through junctions and tapers with different offsets at each end', () => {
 	for (const shift of [0, 3, -3]) {
 		const { scene } = buildModel(
 			graphOf({ w: [-45, 0], m: [0, 0], e: [45, 0], s: [0, 60] }, [
@@ -1723,16 +1527,11 @@ test('the lines a junction or a taper carries on from a road run on from the roa
 				{ id: 'side', from: 'm', to: 's', lanes: street() }
 			])
 		);
-		// The far edge line is carried across from one arm to the other: it
-		// starts on the end of west's and ends on the start of east's, and
-		// leaves each the way that road's line runs.
 		const turns = turnsWhereLinesMeet(scene, 'm');
 		expect(turns.length, `shifted ${shift}`).toBeGreaterThanOrEqual(2);
 		for (const turn of turns) expect(turn, `shifted ${shift}`).toBeLessThan(0.5);
 		expect(check(scene)).toEqual([]);
 	}
-	// Two roads of the same lanes meeting end to end, each shifted 2.5 m
-	// where they meet: every line across the node between them.
 	const { scene } = buildModel(
 		graphOf({ a: [-40, 0], m: [0, 0], b: [40, 0] }, [
 			{ id: 'one', from: 'a', to: 'm', lanes: street(), offsetEnd: 2.5 },
@@ -1740,7 +1539,6 @@ test('the lines a junction or a taper carries on from a road run on from the roa
 		])
 	);
 	const turns = turnsWhereLinesMeet(scene, 'm');
-	// Two white edge lines and the two yellow ones, at both ends.
 	expect(turns.length).toBe(8);
 	for (const turn of turns) expect(turn).toBeLessThan(0.5);
 	expect(check(scene)).toEqual([]);

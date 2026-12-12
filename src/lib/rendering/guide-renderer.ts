@@ -3,11 +3,6 @@ import type { Pt as Point } from '../road-model/model';
 import { createEditorLineMaterial } from './editor-line';
 import { HANDLE_FILL, HANDLE_OUTLINE_COLOR, HANDLE_OUTLINE_PX } from './editor-palette';
 
-// Dashed guides for node handles and offset drags, drawn in the handle
-// fill over the handles' dark outline, each dash and gap a fixed size on
-// screen. A line keeps its length on the ground, so how many dashes it holds
-// changes with the zoom: the dashes are laid out again before any frame
-// drawn at a new zoom, not scaled.
 const DASH_PX = 7;
 const GAP_PX = 5;
 const WIDTH_PX = 2;
@@ -15,15 +10,11 @@ const Y = 0.29;
 // Beneath the handles (handle-renderer.ts), above everything else.
 const RENDER_ORDER = 6;
 
-// Hooks called with world units per pixel before each frame draws (the
-// scene manager's `beforeFrame`). A plain set: nothing reacts to it, the
-// render loop reads it each frame.
 export type FrameHooks = Set<(worldPerPixel: number) => void>;
 export function frameHooks(): FrameHooks {
 	return new Set();
 }
 
-// Quads for the dashes along each line, `grow` pixels bigger all round.
 function dashes(lines: Point[][], wpp: number, grow: number) {
 	const positions: number[] = [];
 	const half = (WIDTH_PX / 2 + grow) * wpp;
@@ -106,12 +97,10 @@ export class GuideRenderer {
 		}
 	}
 
-	// The lines shown now, for ?model scripts.
 	get shown() {
 		return this.lines;
 	}
 
-	// Laid out at the next frame's zoom.
 	show(lines: Point[][]) {
 		this.lines = lines;
 		this.wpp = 0;

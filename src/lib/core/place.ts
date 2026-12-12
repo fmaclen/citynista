@@ -106,7 +106,6 @@ function clearOf(groups: [Arm[], Arm[]], attached: NonNullable<JunctionData['sid
 				return hosts.some((host) => {
 					const at = host.end === 'start' ? host.curve.a : host.curve.b;
 					const off = { x: p.x - at.x, y: p.y - at.y };
-					// Its width as it lies along and across that road there.
 					const along = half * Math.abs(dot(heading, host.n));
 					const across = half * Math.abs(dot(heading, host.out));
 					const x = dot(off, host.n);
@@ -163,7 +162,6 @@ function linkGroups(arms: Arm[], sides: JunctionData['sides']): [Arm[], Arm[]] |
 	);
 	const b = arms.filter((x) => !a.includes(x));
 	if (!b.length) return null;
-	// The other side led by its own road where it has one.
 	b.sort((x, y) => Number(attached(x)) - Number(attached(y)));
 	return [a, b];
 }
@@ -220,9 +218,6 @@ export function crosswalkShown(geo: Road, span: Span, at: number, depth: number)
 	return { point, normal: f.n, left, right, depth, along: at };
 }
 
-// A crossing as the editor sees it: on or off, and where along its road it
-// landed (`place`, metres from the road's start)
-// when it is drawn.
 export interface NodeCrossing extends JunctionCrossing {
 	on: boolean;
 	place?: number;
@@ -236,20 +231,14 @@ interface Approaches {
 	crossings: Map<string, NodeCrossing[]>;
 }
 
-// Where a crosswalk point is drawn along its road, as the road lays its band.
 type Band = { node: string; road: string; at: number; depth: number; control?: Control };
 
-// Whether two stages' inputs are the same, item by item.
 const unchanged = (a: unknown[], b: unknown[]) =>
 	a.length === b.length && a.every((x, i) => x === b[i]);
 
 export class Network {
 	private junctionCache = new Map<string, { key: string; junction: Junction }>();
-	// One immutable section and one measured curve per road, shared by
-	// previews, untrimmed junction approaches, street surfaces and paths.
 	private sources = new WeakMap<Segment, Road>();
-	// Each junction's default crossings, kept while it and the links it ends
-	// stay the same.
 	private crossingCache = new Map<
 		string,
 		{
@@ -259,8 +248,6 @@ export class Network {
 		}
 	>();
 	private approachesByRoad = new WeakMap<Road, Partial<Record<End, string>>>();
-	// Whether a short road's two junctions touch (they merge), by road id,
-	// kept while both junctions stay the same.
 	private touching = new Map<string, { key: string; touching: boolean }>();
 	private measured = new Map<
 		string,
@@ -277,7 +264,6 @@ export class Network {
 		string,
 		{ key: string; junction: Junction; need: number; least: number; clear: number[] }
 	>();
-	// Each stage's last output, kept while what it read stays the same.
 	private lastApproaches: { inputs: unknown[]; built: Approaches } | null = null;
 	private lastCrossed: {
 		inputs: unknown[];
@@ -285,24 +271,15 @@ export class Network {
 		roadsById: Map<string, Road>;
 		junctions: DrawnJunction[];
 	} | null = null;
-	// How far each road may be set to stop short of a node (node id, then
-	// segment id), for the handles: at a node of two roads, its side of the
-	// taper; at a junction of more, its setback.
 	limits = new Map<string, Map<string, { min: number; max: number }>>();
-	// A node whose tapers hold still (its connections are being edited), each
-	// side's setback by segment id.
 	private held: { node: string; setbacks: Map<string, number> } | null = null;
 
-	// Keeps a node's tapers where they are until released.
 	hold(nodeId: string | null) {
 		this.held = nodeId ? { node: nodeId, setbacks: new Map(this.used.get(nodeId)) } : null;
 	}
-	// How far each side of each node of two sides stopped short of it in the
-	// last build, by the segment id of the side's leading road.
 	private used = new Map<string, Map<string, number>>();
 
-	// A node's stored junction data as JSON, read once per object: edits
-	// always replace the object.
+	// Junction edits replace the object, so its identity is a valid cache key.
 	private jsonMemo = new WeakMap<object, string>();
 	private json(data: object | undefined) {
 		if (!data) return 'null';
@@ -469,11 +446,8 @@ export class Network {
 		if (this.lastApproaches && unchanged(this.lastApproaches.inputs, inputs))
 			return this.lastApproaches.built;
 		work.stages++;
-		// Setbacks per segment end.
 		const trims = new Map<string, number>();
 		const armsAt = new Map<string, Arm[]>();
-		// Nodes where lanes find their way across from one side to the other:
-		// two roads, or roads attached at an edge with the ones they join.
 		const links = new Map<string, [Arm[], Arm[]]>();
 
 		const measured: typeof this.measured = new Map();
@@ -584,7 +558,6 @@ export class Network {
 				const min = Math.min(link.least / 2, max);
 				limits.set(id, { min, max });
 				const set = node.junction?.setbacks?.[id];
-				// Never short of where the roads attached on this side get clear.
 				const far = (value: number) => Math.min(max, Math.max(value, link.clear[k]));
 				if (set !== undefined) return { value: far(Math.max(min, set)), room: rooms[k] };
 				const held = this.held?.node === nodeId ? this.held.setbacks.get(id) : undefined;
@@ -607,7 +580,6 @@ export class Network {
 		this.used = allUsed;
 
 		const roadsById = new Map<string, Road>();
-		// Where each road starts along its segment, and how long it is.
 		const spans = new Map<string, Span>();
 		for (const segment of segments) {
 			const source = whole.get(segment.id);
@@ -636,7 +608,6 @@ export class Network {
 			const stored = graph.nodes.get(nodeId)!.junction;
 			const key = `${arms.map((a) => roadsById.get(a.segment.id)!.key).join()}|${this.json(stored)}`;
 			junctionKeys.set(nodeId, key);
-			// A node of two sides was read before the trims.
 			let junction = linked.get(nodeId);
 			if (!junction) {
 				const cached = this.junctionCache.get(nodeId);
@@ -649,8 +620,6 @@ export class Network {
 		for (const id of [...this.junctionCache.keys()])
 			if (!armsAt.has(id) || links.has(id)) this.junctionCache.delete(id);
 		for (const id of [...this.linkCache.keys()]) if (!links.has(id)) this.linkCache.delete(id);
-		// Crossings: each junction's defaults, as stored edits move or switch
-		// them, and those added by hand, placed on their roads.
 		const shortLink = (road: string) => {
 			const s = graph.segments.get(road)!;
 			return (

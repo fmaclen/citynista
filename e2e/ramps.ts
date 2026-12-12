@@ -1,8 +1,6 @@
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import type { GraphData } from '../src/lib/core/types';
 
-// The north arm of a roundabout: a two-way approach from the north splitting
-// at split-n into two one-way ramps attached side by side at its edges.
 export const RAMPS: GraphData = {
 	nodes: [
 		{ id: 'far-n', x: 0, y: -110 },

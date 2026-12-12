@@ -9,11 +9,9 @@ test.describe('Preset Hotbar', () => {
 		const avenue = page.getByRole('button', { name: 'Avenue' });
 		const highway = page.getByRole('button', { name: 'Highway' });
 
-		// Select is the default tool; no preset is active yet.
 		await expectSelectMode(page);
 		await expect(street).toHaveAttribute('aria-pressed', 'false');
 
-		// Clicking a preset activates it and switches to draw mode.
 		await avenue.click();
 		await expect(avenue).toHaveAttribute('aria-pressed', 'true');
 
@@ -21,14 +19,12 @@ test.describe('Preset Hotbar', () => {
 		await expect(highway).toHaveAttribute('aria-pressed', 'true');
 		await expect(avenue).toHaveAttribute('aria-pressed', 'false');
 
-		// Draw a segment with the highway preset active.
 		await page.locator('canvas').click({ position: { x: 450, y: 300 } });
 		await page.locator('canvas').click({ position: { x: 760, y: 420 } });
 
 		const { segments } = await liveGraph(page);
 
 		expect(segments).toHaveLength(1);
-		// Highway: 3 asphalt lanes, raised concrete median, 3 asphalt lanes.
 		expect(segments[0].lanes).toHaveLength(7);
 		expect(segments[0].lanes.map((lane) => lane.material)).toEqual([
 			'asphalt',
@@ -39,10 +35,8 @@ test.describe('Preset Hotbar', () => {
 			'asphalt',
 			'asphalt'
 		]);
-		// A concrete buffer lane is what renders as a raised median.
 		expect(segments[0].lanes[3].role).toBe('buffer');
 
-		// Escape once cancels the pending segment, twice leaves draw mode.
 		await page.locator('body').press('Escape');
 		await expect(highway).toHaveAttribute('aria-pressed', 'true');
 		await page.locator('body').press('Escape');
@@ -59,7 +53,6 @@ test.describe('Preset Hotbar', () => {
 		await expect(nav.getByRole('button', { name: 'Empty slot 4' })).toBeVisible();
 		await expectSelectMode(page);
 
-		// Draw a street, select it, and drop its lanes into an empty slot.
 		await nav.getByRole('button', { name: 'Street' }).click();
 		await page.locator('canvas').click({ position: { x: 450, y: 360 } });
 		await page.locator('canvas').click({ position: { x: 760, y: 360 } });
@@ -85,7 +78,6 @@ test.describe('Preset Hotbar', () => {
 
 		await slot.click();
 		await expect(slot).toHaveAttribute('aria-pressed', 'true');
-		// The same panel as any other, with no rows above its Add lane button.
 		await expect(panel.getByText('Lane editor', { exact: true })).toBeVisible();
 		const addLane = panel.getByRole('button', { name: 'Add lane' });
 		await expect(addLane).toBeVisible();
@@ -93,7 +85,6 @@ test.describe('Preset Hotbar', () => {
 		await expect(panel.locator('input[type="number"]')).toHaveCount(0);
 		await page.screenshot({ path: 'test-results/preset-panel-empty.png' });
 
-		// Armed but empty: clicks on the map draw nothing.
 		await canvas.click({ position: { x: 450, y: 360 } });
 		await canvas.click({ position: { x: 760, y: 360 } });
 		expect((await liveGraph(page)).segments).toEqual([]);
@@ -113,7 +104,6 @@ test.describe('Preset Hotbar', () => {
 		expect(segments).toHaveLength(1);
 		expect(segments[0].lanes.map((l) => l.width)).toEqual([5, 3.5]);
 
-		// The preset itself survives a reload, the unsaved road discarded.
 		page.once('dialog', (dialog) => dialog.accept());
 		await page.reload();
 		await nav.getByRole('button', { name: 'Custom road' }).click();
@@ -126,14 +116,12 @@ test.describe('Preset Hotbar', () => {
 		const panel = page.locator('aside');
 		const canvas = page.locator('canvas');
 
-		// Opened empty by an empty slot.
 		await nav.getByRole('button', { name: 'Empty slot 6' }).click();
 		await expect(panel.getByText('Lane editor', { exact: true })).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(panel).toHaveCount(0);
 		await expectSelectMode(page);
 
-		// From a width field, Escape first hands the keys back to the page.
 		await nav.getByRole('button', { name: 'Empty slot 6' }).click();
 		await panel.getByRole('button', { name: 'Add lane' }).click();
 		const width = panel.locator('input[type="number"]');
@@ -144,7 +132,6 @@ test.describe('Preset Hotbar', () => {
 		await page.keyboard.press('Escape');
 		await expect(panel).toHaveCount(0);
 
-		// A road being drawn is dropped first, the panel staying open.
 		await nav.getByRole('button', { name: 'Street' }).click();
 		await canvas.click({ position: { x: 300, y: 400 }, force: true });
 		await page.keyboard.press('Escape');
@@ -152,7 +139,6 @@ test.describe('Preset Hotbar', () => {
 		await page.keyboard.press('Escape');
 		await expect(panel).toHaveCount(0);
 
-		// Opened by a selected road.
 		await nav.getByRole('button', { name: 'Street' }).click();
 		await canvas.click({ position: { x: 300, y: 400 }, force: true });
 		await canvas.click({ position: { x: 500, y: 400 }, force: true });
@@ -191,7 +177,6 @@ test.describe('Preset Hotbar', () => {
 		await expect(page.locator('aside').locator('input[type="number"]')).toHaveCount(7);
 		await page.screenshot({ path: 'test-results/eyedropper.png' });
 
-		// Drawing straight away uses the copied lanes.
 		await canvas.click({ position: { x: 450, y: 520 } });
 		await canvas.click({ position: { x: 760, y: 520 } });
 		const { segments } = await liveGraph(page);

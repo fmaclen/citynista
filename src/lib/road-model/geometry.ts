@@ -1,6 +1,4 @@
 import { laneSpans } from '../core/lane-types';
-// Road geometry: the drawn line, and the cross-section at any distance along
-// it.
 
 import { toPath, toRings, union, type Paths } from './clip';
 import type { Ribbon, Ring } from './description';
@@ -9,7 +7,6 @@ import type { End, Lane, Pt, Road } from './model';
 import { frameAt, travel } from '../geometry/alignment';
 export { frameAt, project, type RoadPath } from '../geometry/alignment';
 
-// The point at t on the cubic from a to b with handles c1 and c2.
 export function cubic(a: Pt, c1: Pt, c2: Pt, b: Pt, t: number): Pt {
 	const u = 1 - t;
 	return {
@@ -17,8 +14,6 @@ export function cubic(a: Pt, c1: Pt, c2: Pt, b: Pt, t: number): Pt {
 		y: u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y
 	};
 }
-
-// ---- Cross-sections.
 
 export interface LaneSpan {
 	lane: Lane;
@@ -32,18 +27,11 @@ export function crossSection(road: Road, distance: number): LaneSpan[] {
 	return laneSpans(road.lanes, -total / 2 + road.offset + (road.lean ?? 0) * distance);
 }
 
-// ---- Road ends.
-
 export interface EndFrame {
 	p: Pt;
-	// Unit direction leaving the junction along the road's drawn line; the
-	// road's end lies square to it.
+	// Outward tangent of the alignment, perpendicular to the cut.
 	out: Pt;
-	// Unit direction leaving the junction the way the road's lanes and lines
-	// run there: `out` turned by the road's lean (a road shifted differently
-	// at its two ends runs at a slant to its drawn line). Whatever carries a
-	// lane edge, a curb or a line on across the junction leaves along this,
-	// so it runs on from the road's own without a kink.
+	// Outward tangent of the lanes, including the change in lateral offset.
 	run: Pt;
 	// Right normal of the drawing direction (lane offsets grow along it).
 	n: Pt;
@@ -66,23 +54,13 @@ export function endFrame(road: Road, end: End): EndFrame {
 
 export const offsetPoint = (p: Pt, n: Pt, d: number) => ({ x: p.x + n.x * d, y: p.y + n.y * d });
 
-// What shapes the node between two roads, a taper where their lanes differ
-// or a bend where they turn, to tune by eye. Its length is worked out with
-// how far the roads are trimmed back (core/setbacks.ts); each lane edge then eases across it on
-// curveBetween's even S (below), and each lane's line follows its path,
-// whose width eases by EASE (connectionCurve in ends.ts).
+// Taper lengths are measured along the road per metre of lateral travel.
 export const TAPER = {
-	// Metres along for each metre the lane that moves furthest shifts
-	// sideways: higher draws a longer, gentler taper.
 	ALONG_PER_SHIFT: 6,
 	// Metres along per metre of shift: a taper set by hand is never steeper.
 	LEAST_ALONG_PER_SHIFT: 4,
-	// The same two where only sidewalks ease sideways (no car lane runs on
-	// across the node), which they do more steeply, as steep as 1:1.
 	WALK_ALONG_PER_SHIFT: 3,
 	LEAST_WALK_ALONG_PER_SHIFT: 1,
-	// Metres each road stops short of a node where it carries straight on,
-	// so the node has a little length to draw.
 	THROUGH_GAP: 0.6,
 	// A bend's radius, in half widths of the wider road: higher pulls both
 	// roads back further and rounds the bend wider.
@@ -93,34 +71,18 @@ export const TAPER = {
 	// Cosine: two roads whose headings differ by less than about 5.7° (this
 	// and closer to 1) run straight on, with no bend.
 	STRAIGHT: 0.995,
-	// Fraction of the way across at which one road's lane gives way to the
-	// other's in surface (a median running into hatching, asphalt into
-	// concrete).
 	SPLIT: 0.5,
-	// Steps every lane edge, band, car path and line across the node is
-	// sampled in, one count for all so they follow one curve: fewer shows
-	// facets on a tight bend.
+	// All layers share the same samples so their edges coincide.
 	STEPS: 32,
-	// How a lane's width changes along the way across (0 to 1 in, 0 to 1
-	// out): a smoothstep, so a lane keeping one edge where it was while it
-	// narrows or widens keeps that edge straight.
 	EASE: (t: number) => t * t * (3 - 2 * t)
 };
 
-// How many steps a car path across a junction is sampled in, by its chord:
-// a point every STEP metres, never fewer than 6 steps nor more than 48.
 const STEP = 1.2;
 export const stepsAcross = (chord: number) => Math.max(6, Math.min(48, Math.ceil(chord / STEP)));
 
-// A cubic from one lane end to another; `inDir` heads into the node, `outDir`
-// leaves it.
 export function curveBetween(p0: Pt, inDir: Pt, p3: Pt, outDir: Pt, samples: number) {
 	const chord = Math.hypot(p3.x - p0.x, p3.y - p0.y);
-	// Handles of a circular arc turning through the angle between the two
-	// directions, so a lane path through a bend follows the bend's curvature.
-	// As the turn shrinks they lengthen smoothly to a third of the chord, so
-	// ends nearly in line (a lane easing sideways) get an even S, never a
-	// straight run with sharp ends.
+	// Arc handles approach a third of the chord as the turn vanishes, giving offset lanes a smooth S.
 	const turn = Math.acos(Math.max(-1, Math.min(1, inDir.x * outDir.x + inDir.y * outDir.y)));
 	const k = turn < 1e-3 ? chord / 3 : (chord * (2 / 3) * Math.tan(turn / 4)) / Math.sin(turn / 2);
 	const p1 = { x: p0.x + inDir.x * k, y: p0.y + inDir.y * k };
@@ -130,7 +92,6 @@ export function curveBetween(p0: Pt, inDir: Pt, p3: Pt, outDir: Pt, samples: num
 	return points;
 }
 
-// Signed area, positive anticlockwise.
 export const signedArea = (ring: Pt[]) =>
 	ring.reduce((s, p, i) => {
 		const q = ring[(i + 1) % ring.length];
@@ -138,12 +99,9 @@ export const signedArea = (ring: Pt[]) =>
 	}, 0);
 
 export function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt, near = 1e-6) {
-	// How far r lies to the left of the line through p and q.
 	const side = (p: Pt, q: Pt, r: Pt) =>
 		((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)) /
 		(Math.hypot(q.x - p.x, q.y - p.y) || 1);
-	// Apart in either axis: no crossing (and no float noise between two
-	// pieces of one straight line).
 	if (Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.max(c.x, d.x) < Math.min(a.x, b.x))
 		return false;
 	if (Math.max(a.y, b.y) < Math.min(c.y, d.y) || Math.max(c.y, d.y) < Math.min(a.y, b.y))
@@ -156,7 +114,6 @@ export function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt, near = 1e-6) {
 	return s[0] * s[1] < 0 && s[2] * s[3] < 0;
 }
 
-// Whether a corner of one segment lies on the other.
 function segmentsTouch(a: Pt, b: Pt, c: Pt, d: Pt) {
 	const on = (p: Pt, q: Pt, r: Pt) => {
 		const [dx, dy] = [q.x - p.x, q.y - p.y];
@@ -166,11 +123,6 @@ function segmentsTouch(a: Pt, b: Pt, c: Pt, d: Pt) {
 	return on(c, d, a) || on(c, d, b) || on(a, b, c) || on(a, b, d);
 }
 
-// A closed line crosses itself where two edges that don't share a corner
-// cross, by more than clipper's millimetre grid can put a point off a line;
-// with `touching`, also where they only meet (a corner of one on the other:
-// two lobes pinched together at a point). Edges are taken in order along the
-// axis the line is longer in, each against those starting before it ends.
 export function crossesItself(ring: Pt[], touching = false) {
 	const n = ring.length;
 	const span = (key: 'x' | 'y') =>
@@ -194,11 +146,7 @@ export function crossesItself(ring: Pt[], touching = false) {
 	return false;
 }
 
-// Whether a strip is folded, read off what is drawn of it: each quad
-// between two samples is two triangles sharing the diagonal from its first
-// left corner to its second right one (strip in rendering/road-meshes.ts),
-// and one turned over lies on the other even where the quad's whole area
-// stays positive; or two edges of the strip's outline cross.
+// Test the renderer’s two triangles independently. A positive quad area can hide an inverted half.
 export function folded({ left, right }: Ribbon) {
 	for (let i = 1; i < left.length; i++) {
 		const [a, b, c, d] = [left[i - 1], left[i], right[i], right[i - 1]];
@@ -207,13 +155,6 @@ export function folded({ left, right }: Ribbon) {
 	return crossesItself([...left, ...[...right].reverse()]);
 }
 
-// A strip between two lines of equal point count, as a ribbon. Folded (where
-// a bend is tighter than the strip's offset) it becomes rings instead: the
-// strip's outline filled by winding, so ground the fold covers both ways
-// round is left out, grown a centimetre. Grown only once its holes are
-// sliced away: clipper's offset can take a hole that touches the outline's
-// lowest point for the outline, and shrink the whole strip away. `faults` is
-// toRings's.
 export function ribbonOf(left: Pt[], right: Pt[], faults: Pt[]): Ribbon | Ring[] {
 	const ribbon = { left, right };
 	if (!folded(ribbon)) return ribbon;
@@ -221,8 +162,6 @@ export function ribbonOf(left: Pt[], right: Pt[], faults: Pt[]): Ribbon | Ring[]
 	return toRings(toRings(outline, faults).map(toPath), faults, 0.01);
 }
 
-// Whether a point lies inside rings, holes wound the other way (as clipper
-// gives them): the rings' winding round it is not zero.
 export function within(rings: Pt[][], p: Pt) {
 	return windingAt(rings.flatMap(edgesOf), p) !== 0;
 }
@@ -242,10 +181,7 @@ function windingAt(edges: Edge[], p: Pt) {
 	return winding;
 }
 
-// Rings' edges sorted into horizontal strips, about two edges a strip, each
-// edge in every strip its height spans: a point or a segment is tested only
-// against the edges in the strips it lies in, which for the outlines a node
-// has (no edge spanning much of the whole) is a handful.
+// Bucket edges by height so each line segment tests only nearby edges.
 function stripsOf(rings: Pt[][]) {
 	const edges = rings.flatMap(edgesOf);
 	const ys = edges.map(([c]) => c.y);
@@ -257,7 +193,6 @@ function stripsOf(rings: Pt[][]) {
 	for (const e of edges)
 		for (let i = row(Math.min(e[0].y, e[1].y)); i <= row(Math.max(e[0].y, e[1].y)); i++)
 			strips[i].push(e);
-	// The edges in the strips from one height to another, each once.
 	const level = (ya: number, yb: number) => {
 		const [i0, i1] = [row(Math.min(ya, yb)), row(Math.max(ya, yb))];
 		if (i0 === i1) return strips[i0];
@@ -266,10 +201,7 @@ function stripsOf(rings: Pt[][]) {
 	return { level };
 }
 
-// The pieces of a polyline inside rings (holes as in `within`): each segment
-// is cut where it crosses a ring's edge, at the exact crossing, and each
-// stretch between cuts kept or not as its middle lies. Each piece comes with
-// how far along the whole line each of its points is.
+// Keep distances along the original line so dash phase survives clipping.
 export function cutLine(line: Pt[], rings: Pt[][]) {
 	const { level } = stripsOf(rings);
 	const at = (a: Pt, b: Pt, t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
@@ -311,7 +243,6 @@ export function cutLine(line: Pt[], rings: Pt[][]) {
 	return pieces;
 }
 
-// The point a fraction f of the way from p to q.
 export const mix = (p: Pt, q: Pt, f: number) => ({
 	x: p.x + (q.x - p.x) * f,
 	y: p.y + (q.y - p.y) * f
@@ -321,14 +252,10 @@ export const dot = (a: Pt, b: Pt) => a.x * b.x + a.y * b.y;
 export const neg = (a: Pt) => ({ x: -a.x, y: -a.y });
 export const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 
-// Whether two segments cross, a touch not counting.
 export const crosses = (a: Pt, b: Pt, c: Pt, d: Pt) => segmentsCross(a, b, c, d, 0);
 
-// A polyline less any point within a centimetre of the one before.
 export const dedupe = (pts: Pt[]) => pts.filter((q, i) => i === 0 || dist(q, pts[i - 1]) > 0.01);
 
-// Bars half a metre wide across a polyline, one every metre from half a metre
-// in, each reaching 0.3 m past `width / 2` either side of it.
 export function bars(points: Pt[], width: number): Paths {
 	const out: Paths = [];
 	let run = 0;
@@ -358,7 +285,6 @@ export function bars(points: Pt[], width: number): Paths {
 	return out;
 }
 
-// The rectangle along a to b, `w` either side of it.
 export function quad(a: Pt, b: Pt, w: number): Pt[] {
 	const l = dist(a, b) || 1;
 	const n = { x: (-(b.y - a.y) / l) * w, y: ((b.x - a.x) / l) * w };

@@ -4,10 +4,6 @@ import { pickAt } from './picking';
 import { createMarquee } from './marquee';
 import { DANGER_COLOR } from '../rendering/editor-palette';
 
-// Bulldoze: click demolishes a node (with its segments), a crosswalk or a segment;
-// dragging from open ground draws a red marquee that demolishes everything
-// contained. Deletion goes through the selection so orphan cleanup, saving,
-// and undo all behave exactly like Delete in select mode.
 export function setupBulldozeMode(editor: Editor): ModeHandlers {
 	const marquee = createMarquee(editor, DANGER_COLOR, 0.4);
 

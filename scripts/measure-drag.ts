@@ -1,15 +1,5 @@
-// Times a drag frame on the neighbourhood example for the cases of issue #58,
-// a hover, and three groups of nodes selected and dragged together, against a
-// preview server on PREVIEW_PORT: build with `bunx vite build --minify false`
-// (names in the profile), serve with `bunx vite preview --port
-// $PREVIEW_PORT`, then `bun scripts/measure-drag.ts`. A frame is the
-// mousemove (for the lane edit, change) handlers plus the costliest animation
-// frame after them, the one that rebuilds; the cheapest is a plain render.
-// Per case: the median of RUNS runs, each the median of STEPS frames, then
-// inclusive ms per frame by function from a profile that leaves out the
-// render loop but for the rebuild it runs. SAVE=<prefix> keeps each
-// .cpuprofile. Each case also prints the work its second step's frame does
-// (road-model/work.ts).
+// Run bun scripts/measure-drag.ts against the preview slot. Build with --minify false for names.
+// Frame cost includes input and the slowest subsequent animation frame. SAVE=<prefix> keeps profiles.
 import { chromium, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
@@ -22,13 +12,7 @@ const CASES = [
 	{ name: 'crosswalk slid (node-29)', at: [0, 69.84], step: [0, 0.5] },
 	{ name: 'lane width (segment-202)', at: [200, -340], step: [0, 0], lane: true },
 	{ name: 'hover (by node-29)', at: [10, 69.84], step: [0.5, 0], hover: true },
-	// Groups boxed on empty ground and dragged together: the four by four grid
-	// of small streets with node-118 at a corner (its junctions, crosswalks
-	// and footpath nodes), dragged by node-16; then a block (node-16, -19,
-	// -112, -118 and -122) and ten junctions, dragged by node-118. The browser
-	// drops the fraction of a pixel from a mouse event's place, so the grid's
-	// zoom makes its half-metre step one whole pixel: at another its first
-	// step could move nothing.
+	// Choose a zoom where each half-metre step moves a whole pixel. Browsers truncate pointer positions.
 	{
 		name: 'street grid',
 		at: [100, -180],

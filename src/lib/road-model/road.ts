@@ -1,7 +1,3 @@
-// A road's own surface: one ribbon per lane between the lane edges along the
-// line, and the paint along it, as a description (description.ts).
-// Everything comes from the lanes' kinds, directions and surfaces.
-
 import {
 	area as areaOf,
 	close,
@@ -51,7 +47,6 @@ import {
 } from './model';
 import { LINE, MIN_PIECE } from './paint';
 
-// A painted line's centreline at a node (lines.ts, carry.ts).
 export interface Mark {
 	colour: 'white' | 'yellow';
 	dashed: boolean;
@@ -79,8 +74,6 @@ export function roadRows(road: Road, from = 0, to = road.path.length): Row[] {
 	});
 }
 
-// Each lane's strip as a polygon, by lane id; a lane too narrow to see is
-// left out.
 export function laneStrips(rows: Row[], keep: (lane: Lane) => boolean) {
 	const out = new Map<string, Pt[]>();
 	if (rows.length < 2) return out;
@@ -93,7 +86,6 @@ export function laneStrips(rows: Row[], keep: (lane: Lane) => boolean) {
 	return out;
 }
 
-// How far along a polyline each of its points is.
 export function alongOf(pts: Pt[]) {
 	let s = 0;
 	return pts.map((p, i) => (s += i ? Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0));
@@ -101,9 +93,6 @@ export function alongOf(pts: Pt[]) {
 
 const MIN_PAINTED = 4;
 
-// A road's painted line while it is laid: `ends` are where in the
-// cross-section its first and last points sit (offsets at the road's start;
-// the whole cross-section moves by `lean` per metre).
 interface Draft {
 	colour: 'white' | 'yellow';
 	dashed: boolean;
@@ -115,11 +104,6 @@ interface Draft {
 
 const follows = (m: Draft, k: number, o: number) => Math.abs(m.ends[k === 0 ? 0 : 1] - o) < 0.1;
 
-// Where a median stops short in its rounded nose, the solid lines along
-// either side of it join round the nose at the same inset, one line. They
-// are cut where the median's sides still run straight (`at`, metres along
-// the road) and joined by the median's outline grown by the inset beyond
-// there. Lines that don't both reach that far along both sides are left be.
 function wrapNose(
 	path: RoadPath,
 	lines: Draft[],
@@ -131,10 +115,8 @@ function wrapNose(
 ) {
 	if (at <= 0 || at >= path.length || median.right - median.left < 0.2) return;
 	const f = frameAt(path, at);
-	// Toward the road's end from `at`.
 	const ahead = end === 'end' ? 1 : -1;
 	const beyond = (d: number) => (d - at) * ahead > 0;
-	// The lines along the median's sides, by their place in the cross-section.
 	const sides = [median.left - INSET, median.right + INSET];
 	// A median's nose comes forward past a stop line, past where paint
 	// stops: a line along either side that ends short of `at` runs on
@@ -164,8 +146,6 @@ function wrapNose(
 			}
 		}
 	}
-	// Each line end on the nose's side of `at`, and where its line crosses
-	// `at`.
 	const ends: { m: Draft; k: number; cut: number; p: Pt }[] = [];
 	for (const m of lines) {
 		if (m.dashed) continue;
@@ -183,7 +163,6 @@ function wrapNose(
 	const lo = ends.find((e) => follows(e.m, e.k, sides[0]));
 	const hi = ends.find((e) => follows(e.m, e.k, sides[1]));
 	if (!lo || !hi || lo.m.colour !== hi.m.colour || (lo.m === hi.m && lo.k === hi.k)) return;
-	// The grown outline beyond `at`, in the few metres of the nose.
 	const along = (q: Pt) => (q.x - f.p.x) * f.t.x + (q.y - f.p.y) * f.t.y;
 	const across = (q: Pt) => (q.x - f.p.x) * f.n.x + (q.y - f.p.y) * f.n.y;
 	const [left, right] = [sides[0] + lean * at, sides[1] + lean * at];
@@ -207,7 +186,6 @@ function wrapNose(
 	const d = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
 	if (d(arc[0], lo.p) > d(arc[0], hi.p)) arc.reverse();
 	const alongArc = arc.map((q) => at + along(q));
-	// Each line up to where it's cut, running toward the nose.
 	const lead = (e: (typeof ends)[number]) => {
 		const pts = e.k === 0 ? e.m.pts.slice(e.cut + 1).reverse() : e.m.pts.slice(0, e.cut);
 		const s = e.k === 0 ? e.m.along.slice(e.cut + 1).reverse() : e.m.along.slice(0, e.cut);
@@ -226,7 +204,6 @@ function wrapNose(
 	}
 	const a = lead(lo);
 	const b = lead(hi);
-	// Each line's far end, which the joined line now ends at.
 	const far = (e: (typeof ends)[number]) => e.m.ends[e.k === 0 ? 1 : 0];
 	lo.m.ends = [far(lo), far(hi)];
 	lines.splice(lines.indexOf(hi.m), 1);
@@ -234,13 +211,6 @@ function wrapNose(
 	lo.m.along = [...a.s, ...alongArc, ...[...b.s].reverse()];
 }
 
-// The pieces of a line clear of the given stretches of road (distances along
-// it: crossings), cut where its own distance meets them. Each cut is held back
-// by how far the stroke's square end reaches along the road there (half the
-// stroke, turned by the angle between line and road), so no corner of the
-// stroke enters. A dashed piece keeps the whole line's dashes (paintLine). A
-// piece left shorter than MIN_PIECE (less the stroke held back at both its
-// cuts) is dropped.
 function cutAlong(path: RoadPath, m: Draft, gaps: [number, number][]): Draft[] {
 	const [lo, hi] = [Math.min(...m.along), Math.max(...m.along)];
 	if (!gaps.some(([g0, g1]) => g1 + LINE > lo && g0 - LINE < hi)) return [m];
@@ -277,8 +247,6 @@ function cutAlong(path: RoadPath, m: Draft, gaps: [number, number][]): Draft[] {
 	return out.filter((p) => alongOf(p.pts)[p.pts.length - 1] >= MIN_PIECE - LINE);
 }
 
-// Stretches of road taken together where they overlap or leave less than
-// MIN_PIECE between them.
 function merged(spans: [number, number][]) {
 	const out: [number, number][] = [];
 	for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
@@ -291,8 +259,6 @@ function merged(spans: [number, number][]) {
 
 type Span = { lane: Lane; left: number; right: number };
 
-// What lane k of a cross-section is: a raised lane with roadway on both
-// sides of it is a median.
 export function roleOf(lanes: Span[], k: number): Role {
 	const lane = lanes[k].lane;
 	const carries = (list: Span[]) => list.some((s) => isRoadway(s.lane) && s.right - s.left > 0.05);
@@ -300,8 +266,6 @@ export function roleOf(lanes: Span[], k: number): Role {
 	return isRoadway(lane) ? 'lane' : isWalk(lane) ? 'walk' : 'verge';
 }
 
-// The colour of lane k's hatch bars: yellow where the nearest car lanes
-// either side of it run opposite ways.
 export function barColour(lanes: Span[], k: number): 'white' | 'yellow' {
 	const travel = (list: Span[]) => list.find((s) => isTravel(s.lane) && s.right - s.left > 0.02);
 	const l = travel(lanes.slice(0, k).reverse());
@@ -309,10 +273,6 @@ export function barColour(lanes: Span[], k: number): 'white' | 'yellow' {
 	return l && r && l.lane.direction !== r.lane.direction ? 'yellow' : 'white';
 }
 
-// One hatch bar of a lane `left` to `right` across the road at its start
-// (the cross-section moving by `lean` per metre): from 0.5 m outside its
-// left edge `d` along the road to 0.5 m outside its right edge 0.8 of its
-// width further on, 0.5 m wide. Before the road's start it runs on straight.
 export function hatchBar(path: RoadPath, d: number, left: number, right: number, lean: number) {
 	const at = Math.max(0, d);
 	const here = frameAt(path, at);
@@ -333,7 +293,6 @@ export function describeRoad(
 	const rows = roadRows(road);
 	const lanes = crossSection(road, 0);
 	const lean = road.lean ?? 0;
-	// Lane k lies between edges k and k + 1.
 	const offsets = rows.map((r) => [
 		...r.spans.map((s) => s.left),
 		...r.spans.slice(-1).map((s) => s.right)
@@ -342,11 +301,9 @@ export function describeRoad(
 		rows.map((r, i) => offsetPoint(r.p, r.n, offsets[i][k]))
 	);
 	const along = rows.map((r) => r.d);
-	// The road between edges k0 and k1, from one distance along it to another.
 	const band = (k0: number, k1: number, from = 0, to = length): Paths => {
 		[from, to] = [Math.max(0, from), Math.min(length, to)];
 		if (to - from < 1e-6) return [];
-		// A line's points between the two, its ends where it reaches them.
 		const slice = (line: Pt[]) => {
 			const at = (d: number) => {
 				const k = Math.max(0, along.findIndex((s) => s >= d) - 1);
@@ -385,9 +342,6 @@ export function describeRoad(
 		}
 	}
 	const hatched = new Map<number, Ground>();
-	// What a crossing reads: all roadway, the medians, and the other lanes in
-	// any other material than asphalt (a verge it is paved through; never a
-	// car lane, whatever it is made of).
 	const roadway: Paths = [];
 	const medians: Paths = [];
 	const others = new Map<number, Paths>();
@@ -396,8 +350,6 @@ export function describeRoad(
 		const lane = span.lane;
 		if (span.right - span.left < 0.02) return;
 		const material = lane.material;
-		// A median stops short of a junction end in a rounded nose, and the
-		// road is paved up to the end.
 		const role = roleOf(lanes, k);
 		const median = role === 'median';
 		const ref = { road: road.id, lane: lane.id };
@@ -420,8 +372,6 @@ export function describeRoad(
 		const to = length - (cut.end.nose ?? 0);
 		const kept = to - from > 0.5 ? band(k, k + 1, from, to) : [];
 		const r = Math.min(1.2, Math.max(lane.width, 0.2) * 0.45);
-		// Rounded where it stops short; square at a free end or where it meets
-		// the outline.
 		const square: Paths = [];
 		if (!cut.start.nose) square.push(...band(k, k + 1, 0, 2 * r + 0.5));
 		if (!cut.end.nose) square.push(...band(k, k + 1, length - 2 * r - 0.5));
@@ -461,13 +411,7 @@ export function describeRoad(
 		}
 	}
 
-	// Crosswalks: straight across between their two sidewalks, square to the
-	// road at their middle, zebra over the roadway, a refuge where they cross a median, paving through any other
-	// lane not of asphalt that is no roadway. A crosswalk point's (`whole`)
-	// runs from the road's outer edge to the other, over the sidewalks too
-	// but painting nothing on them, its control's stop lines short of it
-	// (crosswalkSigns in approach.ts). Where two overlap, the ground they
-	// share is drawn once, as the earlier one's.
+	// Clip later crossings against earlier ones so coincident stripes have one owner.
 	const crossings: Crossing[] = [];
 	const signs: Sign[] = [];
 	const depths: [number, number][] = [];
@@ -482,30 +426,20 @@ export function describeRoad(
 		const [p, q] = [Math.min(...sides), Math.max(...sides)];
 		const f = frameAt(path, d);
 		const [k0, k1] = c.whole ? [p, q + 1] : [p + 1, q];
-		// Edge k of the cross-section there.
 		const edge = (k: number) =>
 			offsetPoint(f.p, f.n, k < spans.length ? spans[k].left : spans[k - 1].right);
 		const centre = [edge(k0), edge(k1)];
-		// Square to the road at its middle, so where it is outlined, picked
-		// and joined (a crosswalk point's ends, `line`) is where its stripes
-		// are, round a bend too.
 		const square = [...centre, ...[...centre].reverse()].map((e, i) =>
 			offsetPoint(e, f.t, i < 2 ? half : -half)
 		);
 		const body = [toPath(square)];
-		// Its stripes run curb to curb along its middle, clipped to its
-		// outline, so they lie within it round a bend too.
 		const outline = crosswalkCorners(road, d, depth, c.whole ? undefined : c.lanes)!;
 		const curbs = [mix(outline[0], outline[3], 0.5), mix(outline[1], outline[2], 0.5)];
 		const fresh = subtract(body, laid);
 		laid.push(...body);
-		// Not the sidewalks it joins or runs over.
 		const between = [...others].flatMap(([k, s]) =>
 			k >= k0 && k < k1 && !isWalk(lanes[k].lane) ? s : []
 		);
-		// The lines stop short of it at the stop line's back edge on each side
-		// it stops traffic approaching: lanes forward arrive at its start
-		// side, lanes backward at its end side.
 		const own = c.control ? crosswalkSigns(road, d, c.control, depth) : [];
 		const room = (end: 'start' | 'end') =>
 			own.some((s) => 'lanes' in s && s.lanes[0].end === end) ? STOP_ROOM : 0;
@@ -530,7 +464,6 @@ export function describeRoad(
 						rings: toRings(
 							intersect(
 								bars(curbs, depth),
-								// A junction's body is its outline already.
 								c.whole
 									? intersect(intersect(fresh, roadway), [toPath(outline)])
 									: intersect(fresh, roadway)
@@ -546,9 +479,6 @@ export function describeRoad(
 	const bodies = union(crossings.flatMap((c) => c.body.map(toPath)));
 	const gaps = merged(depths);
 
-	// Paint, between the cuts at either end. A road with only a few metres
-	// left between them gets no lines: they would be crumbs. Each line keeps
-	// its place in the cross-section the whole way.
 	const from = cut.start.paint;
 	const to = length - cut.end.paint;
 	const painted = to - from < MIN_PAINTED ? [] : roadRows(road, from, to);
@@ -571,8 +501,6 @@ export function describeRoad(
 			wrapNose(path, lines, nose.span, lean, nose.shape, 'end', nose.to - nose.r - 0.25);
 	}
 
-	// Hatched buffers: diagonal bars every 4 m, clipped to the buffer and the
-	// painted length, yellow where the buffer separates opposing traffic.
 	for (const [k, surface] of hatched) {
 		const area = band(k, k + 1, from, to);
 		const { left, right } = lanes[k];
@@ -600,7 +528,6 @@ export function describeRoad(
 		edges,
 		along,
 		surfaces,
-		// Lines stop at crossings.
 		markings: lines
 			.flatMap((m) => cutAlong(path, m, gaps))
 			.map(
@@ -619,12 +546,6 @@ export function describeRoad(
 	};
 }
 
-// Round a crosswalk's stripes from curb to curb, square to the road
-// (`road`, its path `path`) at its middle `at` metres along it, `depth`
-// deep: four corners in order round it, or null where its sidewalks are gone. A curb is the inner edge
-// of the sidewalk it ends on: a junction's crossing runs between the two it
-// names (`lanes`), a crosswalk point's between the road's outermost ones,
-// or to the road's edge on a side with none.
 export function crosswalkCorners(road: Road, at: number, depth: number, lanes?: string[]) {
 	const { path } = road;
 	const spans = crossSection(road, at);

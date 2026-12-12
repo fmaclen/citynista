@@ -1,7 +1,3 @@
-// Geometry rules every built place must satisfy, read off its descriptions
-// (description.ts). Used by the unit tests and the jitter test
-// (unit/jitter.ts).
-
 import { layerOf, paintOf } from '../rendering/road-meshes';
 import {
 	area,
@@ -23,9 +19,6 @@ import type { Drawing } from './drawing';
 
 const sum = (paths: Paths) => paths.reduce((s, p) => s + area(p), 0);
 const TOL = 0.05;
-// A crossing's paving (a refuge) is drawn a centimetre wider all round (LAP
-// in corners.ts), allowed for in each margin below, so the rules measure
-// what was drawn.
 const GROWN = 0.01;
 
 export function check(scene: Drawing): string[] {
@@ -42,13 +35,11 @@ export function check(scene: Drawing): string[] {
 			: s.shape.map(toPath);
 	const pick = (keep: (s: Surface) => boolean) =>
 		union(all.flatMap(({ d }) => d.surfaces.filter(keep).flatMap(shapeOf)));
-	// Where paint may go: lanes and the paving between them.
 	const surface = pick((s) => s.role === 'lane' || s.role === 'paving');
 	const raised = pick(
 		(s) => (s.role === 'verge' || s.role === 'median') && s.material !== 'asphalt'
 	);
 	const pavement = pick((s) => s.role === 'walk');
-	// Sidewalk laid across a road or a mouth: paint mustn't sit on it either.
 	const paving = union(
 		all.flatMap(({ d }) =>
 			d.crossings.flatMap((c) =>
@@ -82,8 +73,6 @@ export function check(scene: Drawing): string[] {
 		intersect(lines, offset(union([...pavement, ...paving]), -0.02 - GROWN))
 	);
 
-	// Hatching stays off a node's car paths: each path's band, as wide as its
-	// widths, shrunk so a bar ending on its edge doesn't count.
 	for (const { id, d } of nodes) {
 		const bars = d.surfaces.flatMap((s) => (s.bars?.rings ?? []).map(toPath));
 		if (!bars.length) continue;
@@ -92,19 +81,12 @@ export function check(scene: Drawing): string[] {
 		if (on > TOL) out.push(`hatch bars on a car path: ${id} ${on.toFixed(2)} m²`);
 	}
 
-	// Sidewalk never lies over car lanes or a node's paving: neither a
-	// sidewalk's own surface nor the paving of a crossing (a refuge). Over
-	// car lanes a walkway is a crossing, drawn as zebra stripes.
 	const walkOver = sum(
 		intersect(offset(union([...pavement, ...paving]), -0.02 - 2 * GROWN), surface)
 	);
 	if (walkOver > TOL) out.push(`sidewalk over asphalt: ${walkOver.toFixed(2)} m²`);
 
-	// Wherever car lanes cross the line of a sidewalk that carries on across
-	// a node, a crossing covers them: no point of a walking path there lies
-	// on a car path outside every crossing. Read every quarter metre along
-	// the path, against each car path's ground shrunk so a path only touching
-	// its edge doesn't count.
+	// Inset vehicle paths slightly so a shared edge does not count as a missing crossing.
 	const bodies = union(all.flatMap(({ d }) => d.crossings.flatMap((c) => c.body.map(toPath))));
 	for (const { id, d } of nodes) {
 		const walks = d.paths.filter((p) => p.kind === 'walk');
@@ -131,7 +113,6 @@ export function check(scene: Drawing): string[] {
 			);
 	}
 
-	// Lines never cross each other.
 	const marks = all.flatMap(({ id, d }) => d.markings.map((m) => ({ m, who: id })));
 	// Lines whose boxes are apart can't cross; on a whole city that skips
 	// nearly every pair.
@@ -157,9 +138,6 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	// No hole between a road and its node: just inside the node and just
-	// inside the road, all across the roadway, there is surface (a sidewalk
-	// between two carriageways is surface too).
 	const covered = union([...surface, ...raised, ...pavement]);
 	for (const { id, d } of nodes) {
 		for (const m of d.outline.mouths) {
@@ -182,11 +160,6 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	// No seam between a road and its node: each of the road's lane edges that
-	// ends on the node's mouth, on the edge of the node's ground, ends on one
-	// of the node's own points (of its paving or a band), the same numbers,
-	// so nothing can open between them. (Where two road ends lap, a corner of
-	// one can lie past the other's mouth, off the node's ground: no seam.)
 	for (const { id, d } of nodes) {
 		const own = new Set(
 			d.surfaces
@@ -210,10 +183,6 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	// The same of the sidewalks a junction's walkways round its corners from
-	// (model.ts), and of the grass between each and its curb: each of their
-	// edges on the road's end is one of the junction's own points of that
-	// kind.
 	for (const j of scene.place.junctions) {
 		const d = scene.node(j.id)!;
 		const own = (role: string) =>
@@ -285,14 +254,6 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	// No crack inside a node's curb outline, however wide: all of it is
-	// covered by the node's surfaces and crossings and its roads' (a road's
-	// end and the paving lap; bands and paving share their edges). Ground
-	// meant to show (a gore beyond the curbs, between a road and one
-	// attached at its edge) lies outside the outline. A piece left bare counts once it is
-	// half a metre long and 3 mm wide on average: narrower is the tip of a
-	// wedge of paving that SLIVER's opening (node.ts) trims off, and a
-	// gap that narrow at a road's end is the seam rule's.
 	for (const { id, d } of nodes) {
 		if (!d.outline.rings.length) continue;
 		const roads = d.ends.flatMap((e) => scene.road(e.ref.road) ?? []);
@@ -305,8 +266,6 @@ export function check(scene: Drawing): string[] {
 		const bare = subtract(d.outline.rings.map(toPath), ground);
 		for (const ring of bare) {
 			if (area(ring) <= 0) continue;
-			// Less the holes in it: a hairline all round a piece that is covered
-			// comes as that piece's outline with the piece as a hole.
 			const a = bare
 				.filter((hole) => area(hole) < 0 && inside([ring], fromPath(hole)[0]))
 				.reduce((left, hole) => left + area(hole), area(ring));
@@ -320,15 +279,7 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	// No spikes in the sidewalk: no outer corner sharper than SPIKE, measured
-	// over a short stretch either side so curve facets don't count.
-	// Slivers and slits under 8 cm wide, where two pieces of sidewalk meet
-	// edge to edge, are closed and opened away first: too thin to see at any
-	// working zoom, they aren't spikes.
-	// Only what shows: asphalt is drawn over the sidewalk. A sidewalk that
-	// carries on as a crossing ends on the edge of the lane cutting through
-	// it, at whatever slant the lane does: its corner on the crossing's edge
-	// is no spike.
+	// Measure visible corners after filtering sub-8 cm seams. Ignore cuts made by crossing edges.
 	const walks = subtract(union([...pavement, ...paving]), surface);
 	const beside = offset(bodies, 0.1);
 	for (const ring of offset(offset(offset(walks, 0.04), -0.08), 0.04)) {
@@ -338,7 +289,6 @@ export function check(scene: Drawing): string[] {
 		if (tip) out.push(`sidewalk spike at (${tip.x.toFixed(1)}, ${tip.y.toFixed(1)})`);
 	}
 
-	// A crossing across a road is one piece with no holes.
 	for (const { id, d } of roads) {
 		d.crossings.forEach((c, k) => {
 			const rings = union(c.body.map(toPath));
@@ -353,14 +303,10 @@ export function check(scene: Drawing): string[] {
 		});
 	}
 
-	// Lane lines end where paint stops at a road end (a stop line, a crossing
-	// or the outline), never out in the middle of the asphalt.
 	for (const { id, d } of roads) {
 		const length = d.path.length;
 		const near = (s: number) =>
 			s <= d.cut.start.paint + LINE_END || s >= length - d.cut.end.paint - LINE_END;
-		// Or at a crossing's edge (its body's reach along the road), or at the
-		// stop line or teeth a crosswalk point's control lays before it.
 		const crossed = (s: number) =>
 			d.crossings.some((c) => {
 				const along = c.body.flat().map((q) => project(d.path, q).s);
@@ -385,9 +331,6 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	// Every ring is simple (it neither crosses nor touches itself) and wound
-	// positively (toRings sees to it), and no ribbon is folded (ribbonOf sees
-	// to it).
 	for (const { id, d } of all) {
 		const rings = [
 			...d.surfaces.flatMap((s) => [
@@ -409,7 +352,6 @@ export function check(scene: Drawing): string[] {
 	// clipping tolerance between pieces, but none inside a single mesh.
 	const kindOf = (s: Surface) => `${s.role}|${s.material}`;
 	const named = (a: string, b: string) => (a === b ? a : [a, b].sort().join(' and '));
-	// The area a set of rings covers more than once.
 	const twice = (rings: Pt[][]) => {
 		const paths = rings.map(toPath);
 		return sum(paths) - sum(union(paths));
@@ -425,7 +367,6 @@ export function check(scene: Drawing): string[] {
 				out.push(`double cover: ${id} ${kindOf(s)} within one surface`);
 		if (twice(d.crossings.flatMap((c) => c.runs.flatMap((r) => r.rings))) > TOL)
 			out.push(`double cover: ${id} crossings`);
-		// By layer, then by kind: each surface shrunk.
 		const layers = new Map(
 			[...Map.groupBy(d.surfaces, layerOf)].map(([layer, same]) => [
 				layer,
@@ -443,7 +384,6 @@ export function check(scene: Drawing): string[] {
 		return {
 			id,
 			node: 'outline' in d,
-			// The roads a node ends.
 			roads: 'outline' in d ? new Set(d.ends.map((e) => e.ref.road)) : null,
 			layers,
 			x0: Math.min(...pts.map((p) => p.x)),
@@ -484,7 +424,6 @@ const SPIKE = (30 * Math.PI) / 180;
 const LINE_END = 0.75;
 const CRACK = 0.05;
 
-// The length round a ring.
 function perimeter(ring: Path) {
 	const pts = fromPath(ring);
 	return pts.reduce((s, p, i) => {
@@ -493,7 +432,6 @@ function perimeter(ring: Path) {
 	}, 0);
 }
 
-// The ground a path sweeps: its line moved half its width to either side.
 function bandOf({ line, widths }: LanePath): Path {
 	const side = (sign: number) =>
 		line.map((p, i) => {
@@ -505,7 +443,6 @@ function bandOf({ line, widths }: LanePath): Path {
 	return toPath([...side(1), ...side(-1).reverse()]);
 }
 
-// How far a point lies from a polyline.
 function offLine(p: Pt, line: Pt[]) {
 	let best = Infinity;
 	for (let i = 1; i < line.length; i++) {
@@ -520,9 +457,6 @@ function offLine(p: Pt, line: Pt[]) {
 	return best;
 }
 
-// The sharpest outer corner of a ring, if one is a spike: the angle between
-// the points 0.3 m back and 0.3 m on along the edge, at a corner that turns
-// outward (a notch turning in isn't a spike), of those `counts` keeps.
 function spike(ring: Path, counts: (p: Pt) => boolean) {
 	const pts = fromPath(ring);
 	const n = pts.length;

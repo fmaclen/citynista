@@ -1,10 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { GraphData } from '../src/lib/core/types';
-import { editorLook, openScene, liveGraph, screenAt } from './app';
+import { editorLook, openScene, liveGraph, screenAt, ghostGraph } from './app';
 
-// bend-and-road: a road north to the bend node (0, 0), another on south-east
-// from it, and a loose west-east road at y = 80, x -60 to 60. Opened at 2×
-// zoom, centred on the bend.
 const toScreen = screenAt(2);
 
 const roadsAt = (graph: GraphData, nodeId: string) =>
@@ -31,7 +28,6 @@ test.describe('Roads that cross where they show', () => {
 		expect(await liveGraph(page)).toEqual(before);
 		expect((await editorLook(page)).refused).toEqual([]);
 		await expect(page.getByTitle('Undo (⌘Z)')).toBeDisabled();
-		// The press selected the road; the selection goes back to none.
 		expect((await editorLook(page)).selection).toEqual([]);
 	});
 
@@ -43,7 +39,6 @@ test.describe('Roads that cross where they show', () => {
 		await page.mouse.down();
 		await page.mouse.move(b.x, b.y, { steps: 8 });
 		await expect.poll(async () => (await editorLook(page)).refused).toEqual(['loose']);
-		// The first preset's key arms draw mode.
 		await page.keyboard.press('1');
 		await page.mouse.up();
 
@@ -57,9 +52,7 @@ test.describe('Roads that cross where they show', () => {
 		await canvas.click({ position: toScreen(-80, 0), force: true });
 		const position = toScreen(80, 0);
 		await canvas.hover({ position, force: true });
-		const preview = await page.evaluate(() =>
-			(window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph()
-		);
+		const preview = await ghostGraph(page);
 		expect(roadsAt(preview, 'bend')).toBe(4);
 		expect(roadsAt(await liveGraph(page), 'bend')).toBe(2);
 		await canvas.click({ position, force: true });

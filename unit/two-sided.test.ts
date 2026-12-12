@@ -9,9 +9,6 @@ import type { Drawing } from '../src/lib/road-model/drawing';
 import { dist } from '../src/lib/road-model/geometry';
 import { buildModel } from './model';
 
-// A node where two roads meet one to one (a bend, a road carrying on): what
-// its bands, lines, hatching and paving look like, read off the road model.
-
 const lane = (role: Lane['role'], material: Lane['material'], width: number, dir = 'forward') =>
 	({ role, material, width, direction: dir }) as Lane;
 const drive = (dir: 'forward' | 'backward') => lane('vehicle', 'asphalt', 3.5, dir);
@@ -19,7 +16,6 @@ const walk = () => lane('pedestrian', 'concrete', 2, 'bidirectional');
 
 const oneWay = () => [drive('forward'), drive('forward')];
 const street = () => [walk(), drive('backward'), drive('forward'), walk()];
-// An avenue whose two carriageways are kept apart by a hatched median.
 const hatched = () => [
 	walk(),
 	lane('buffer', 'grass', 2, 'bidirectional'),
@@ -32,8 +28,6 @@ const hatched = () => [
 	walk()
 ];
 
-// Road a from (-100, 0) to node m at the origin, and road z on from m 100 m
-// away, turned `angle` degrees from straight on.
 function bend(angle: number, lanes: () => Lane[], junction?: JunctionData): GraphData {
 	const t = (angle * Math.PI) / 180;
 	const ids = (l: Lane[]) => l.map((x, i) => ({ ...x, id: `l${i}` }));
@@ -61,7 +55,6 @@ const shapesOf = (d: Description) =>
 			? [toPath([...s.shape.left, ...[...s.shape.right].reverse()])]
 			: s.shape.map(toPath)
 	);
-// Whether anything of the node, or of the roads either side, is drawn at p.
 const drawnAt = (scene: Drawing, p: Pt) =>
 	inside(
 		union([
@@ -78,14 +71,11 @@ test('a bend of one-way or two-way roads passes every drawing rule from straight
 			expect(check(buildModel(bend(angle, lanes)).scene), `${lanes.name} at ${angle}°`).toEqual([]);
 });
 
-// Every hatch bar of the node and the roads either side, as one: a bar cut
-// where a road meets the node is whole again.
 const allBars = (scene: Drawing) =>
 	union(
 		[scene.road('a')!, scene.node('m')!, scene.road('z')!].flatMap((d) => barsOf(d).map(toPath))
 	).map((path) => centroid(fromPath(path)));
 
-// Each bar about 4 m on from the one before.
 function evenly(bars: Pt[]) {
 	expect(bars.length).toBeGreaterThan(10);
 	for (let i = 1; i < bars.length; i++) {
@@ -107,8 +97,6 @@ test('a hatched median keeps its bars every 4 m straight through a node', () => 
 test('a hatched median keeps its bars every 4 m round a right-angle bend', () => {
 	const { scene } = buildModel(bend(90, hatched));
 	expect(barsOf(scene.node('m')!).length).toBeGreaterThan(5);
-	// Road a runs east into the bend, which turns south round a point
-	// about 20 m south-west of m: the bars in order round it.
 	const round = (p: Pt) => Math.atan2(p.y - 20, p.x + 20);
 	evenly(
 		allBars(scene)
@@ -118,22 +106,13 @@ test('a hatched median keeps its bars every 4 m round a right-angle bend', () =>
 	expect(check(scene)).toEqual([]);
 });
 
-// How far an interval between neighbouring bars may stray from 4 m. Across
-// a node the bars fit a whole number of intervals into the distance between
-// the two roads' bars, which strays furthest at 16/3 m: one interval of
-// 5.33 m or two of 2.67 m, 4/3 m off either way. A little more covers
-// reading each bar at the middle of its shape, slanted across a curve.
 const TOLERANCE = 1.4;
 
 test('a hatched median keeps an even rhythm from one road through a bend into the other', () => {
-	// Two opposing lanes either side of a 3 m hatched median, no verges: the
-	// node's bars meet each road's own bars at both seams. 0° is a road
-	// carrying straight on.
 	const median = () => [drive('backward'), lane('buffer', 'asphalt', 3), drive('forward')];
 	for (let angle = 0; angle <= 120; angle += 5) {
 		const { scene } = buildModel(bend(angle, median));
 		const node = scene.node('m')!;
-		// The median's line from road a's start, across the node, to road z's end.
 		const pts = [
 			...pathEnds(scene.road('a')!.path),
 			...node.paths.find((p) => p.kind === 'buffer')!.line,
@@ -168,7 +147,6 @@ test('a hatched median keeps an even rhythm from one road through a bend into th
 		const gaps = along.slice(1).map((d, i) => d - along[i]);
 		expect(gaps.length, `${angle}°`).toBeGreaterThan(40);
 		for (const gap of gaps) {
-			// Never closer than half the 4 m spacing.
 			expect(gap, `${angle}°`).toBeGreaterThan(2);
 			expect(Math.abs(gap - 4), `${angle}°`).toBeLessThan(TOLERANCE);
 		}
@@ -176,8 +154,6 @@ test('a hatched median keeps an even rhythm from one road through a bend into th
 });
 
 test('hatching between two lanes stays off the car paths crossing it, one-way or two-way', () => {
-	// Two lanes and a 3 m hatched buffer between them, the lanes swapping
-	// sides over 20 m.
 	for (const dir of ['forward', 'bidirectional']) {
 		const car = () => lane('vehicle', 'asphalt', 3.5, dir);
 		const buffer = () => [car(), lane('buffer', 'asphalt', 3), car()];
@@ -207,21 +183,18 @@ test('a node with every connection removed leaves ground between the two road en
 	const gap = pathEnds(a.path)[1].x;
 	const far = pathEnds(z.path)[0].x;
 	expect(far - gap).toBeGreaterThan(1);
-	// Across both lanes, halfway between the two ends: nothing drawn.
 	for (const y of [-3, -1, 1, 3]) expect(drawnAt(scene, { x: (gap + far) / 2, y })).toBe(false);
 	expect(scene.node('m')!.surfaces).toEqual([]);
 	expect(check(scene)).toEqual([]);
 });
 
 test('a lane connected to nothing ends at its node: only the lanes carrying on are paved across', () => {
-	// The street's eastbound lane (l2) connects to nothing; westbound still does.
 	const ref = (road: string, end: 'start' | 'end', lane: string) => ({ road, end, lane });
 	const { scene } = buildModel(
 		bend(0, street, { removed: [{ from: ref('a', 'end', 'l2'), to: ref('z', 'start', 'l2') }] })
 	);
 	const [gap, far] = [pathEnds(scene.road('a')!.path)[1].x, pathEnds(scene.road('z')!.path)[0].x];
 	const mid = (gap + far) / 2;
-	// l1 lies at y -3.5..0 and l2 at 0..3.5 (y grows to the road's right).
 	expect(drawnAt(scene, { x: mid, y: -1.75 })).toBe(true);
 	expect(drawnAt(scene, { x: mid, y: 1.75 })).toBe(false);
 	expect(check(scene)).toEqual([]);

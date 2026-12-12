@@ -17,8 +17,6 @@ import { dragCrosswalk, dragWidth, grabCrosswalk, grabWidth, widthHandleAt } fro
 import { watchCrossings } from '../core/crossings';
 import { CORNER_PX, measureRoads } from '../core/measure';
 
-// Snap radii are sized in screen pixels and converted to world units at
-// the current zoom; hit areas live in modes/picking.
 const STRAIGHT_SNAP_PX = 14;
 const MARQUEE_COLOR = HOVER_COLOR;
 
@@ -35,18 +33,13 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let dragTarget: DragTarget = null;
 	let dragStartX = 0;
 	let dragStartZ = 0;
-	// Shift+click on a selected node means "deselect" only if no drag
-	// follows — a shift+drag instead smooths the node's tangent live.
+	// Defer deselection until release so Shift-drag can still smooth a selected node.
 	let pendingShiftToggle: string | null = null;
-	// Dragging a setback handle of the selected node sets that road's setback.
 	let taperDrag: SetbackHandle | null = null;
-	// Dragging the selected road's lateral offset handle.
 	let offsetDrag: OffsetDrag | null = null;
 	let dragDistance = 0;
-	// The footpath node a lone one is dragged onto, if any.
 	let onto: Node | null = null;
 	let destinations: ReturnType<typeof drawIndex> | undefined;
-	// A refused drop restores the selection and graph from the press.
 	let found = { nodes: [] as string[], segments: [] as string[], crosswalk: null as string | null };
 	let check: ReturnType<typeof watchCrossings> | null = null;
 	const watch = (roads: Iterable<string>) => {
@@ -67,17 +60,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	// so curves scale and rotate proportionally with their moving endpoints.
 	const controlFrames = new Map<string, { u: number; v: number }>();
 
-	// A selected node moves with a drag. A footpath node dragged on its own
-	// lands where a drawn end would: on the footpath node under the pointer,
-	// becoming it on release (`weld`), else joined to the car road there
-	// (footJoinAt in picking.ts), else, over open ground, a joined one holds
-	// on (`holdOn`) and any other is free at the pointer. With ⌘/Ctrl held,
-	// the key that frees draw mode's cursor from snapping, a joined one comes
-	// free there too. A joined one moved with anything more stays on what it
-	// is joined to.
 	const lone = () => editor.selectedNodes.size === 1;
-	// A joined end over open ground: on its crosswalk's end where it is, or
-	// on its sidewalk at the place along its road nearest the pointer.
 	const holdOn = (node: Node, x: number, z: number) => {
 		const join = node.joined;
 		const road = join && 'road' in join && editor.graph.segments.get(join.road);
@@ -128,7 +111,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			if (!ends) continue;
 			const handle = controlHandle(segment, ends.a, ends.b);
 
-			// The square is drawn on screen, axis-aligned to the world.
 			if (hitsHandle(CURVE_HANDLE, handle, { x: 1, y: 0 }, worldX, worldZ, worldPerPixel())) {
 				return segment;
 			}
@@ -136,7 +118,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		return null;
 	};
 
-	// The handle a press here would grab, in the order onMouseDown tries them.
 	const handleAt = (worldX: number, worldZ: number): HandleRef | null => {
 		const taper = editor.selectedNodes.size === 1 && setbackHandleAt(editor, worldX, worldZ);
 		if (taper) return { kind: 'taper', index: taper.index };
@@ -151,7 +132,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const segment = editor.graph.segments.get(segmentId);
 		if (!segment) return;
 
-		// A straight road's handle starts half way between its ends as drawn.
 		const ends = segmentEnds(editor.graph, segment);
 		if (!ends) return;
 
@@ -160,9 +140,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		setControlPoint(segment, cx + dx * factor, cy + dz * factor);
 	};
 
-	// Every direction a smooth continuation of a neighboring road would
-	// enter this segment with at the given node — one candidate per
-	// neighbor, so the handle can snap to any of them.
 	const approachDirectionsAt = (segment: Segment, node: Node) => {
 		const directions: { x: number; y: number }[] = [];
 
@@ -170,19 +147,12 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			if (segmentId === segment.id) continue;
 			const adjacent = editor.graph.segments.get(segmentId);
 			const out = adjacent && directionFrom(editor, adjacent, node.id);
-			// Inward along the neighbor's continuation, into this segment.
 			if (out) directions.push({ x: -out.x, y: -out.y });
 		}
 
 		return directions;
 	};
 
-	// Shift while dragging the control point snaps to the nearest "perfect
-	// curve": straight when near the chord, otherwise the candidate closest
-	// to the cursor among every combination of neighbor tangents — ray
-	// intersections (tangent-continuous at both ends) and single rays
-	// (tangent-continuous at one end, cursor sliding along the ray). Keep
-	// dragging the other way and the next neighbor's tangent catches.
 	const snapControlPoint = (segmentId: string, worldX: number, worldZ: number) => {
 		const segment = editor.graph.segments.get(segmentId);
 		if (!segment) return;
@@ -191,7 +161,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const endNode = editor.graph.nodes.get(segment.endNodeId);
 		const ends = segmentEnds(editor.graph, segment);
 		if (!startNode || !endNode || !ends) return;
-		// The curve is spanned between the ends as drawn.
 		const start = ends.a;
 		const end = ends.b;
 
@@ -200,7 +169,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const chordLength = Math.hypot(chordX, chordY);
 		if (chordLength < 0.0001) return;
 
-		// Straight snap: cursor close to the line between the endpoints.
 		const t = Math.max(
 			0,
 			Math.min(
@@ -261,7 +229,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
-		// No neighbors at all: symmetric curve via the perpendicular bisector.
 		const perpX = -chordY / chordLength;
 		const perpY = chordX / chordLength;
 		const midX = (start.x + end.x) / 2;
@@ -270,11 +237,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		setControlPoint(segment, midX + perpX * offset, midY + perpY * offset);
 	};
 
-	// Shift-dragging near the line between two of the node's far endpoints
-	// snaps the node onto it and straightens that pair — one perfectly
-	// straight continuous road. Every pair of segments through the node is
-	// a candidate, so it works at junctions and merge nodes too: the other
-	// arms simply follow the node.
 	const snapNodeStraight = (node: Node): boolean => {
 		const ends: { segment: Segment; far: Node }[] = [];
 		for (const segmentId of node.connectedSegments) {
@@ -321,9 +283,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		return true;
 	};
 
-	// Shift-dragging a dangling end node near the extension of a road at
-	// its far end snaps it onto that line and straightens the segment — a
-	// perfectly straight continuation.
 	const snapEndNodeToContinuation = (node: Node): boolean => {
 		if (node.connectedSegments.length !== 1) return false;
 		const segment = editor.graph.segments.get(node.connectedSegments[0]);
@@ -354,9 +313,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		return true;
 	};
 
-	// A node with exactly two segments becomes a perfect tangent point: the
-	// shared tangent is the line between the two far endpoints, and each
-	// segment's control sits on it at a third of its chord.
 	const smoothTangentThrough = (node: Node) => {
 		if (node.connectedSegments.length !== 2) return;
 
@@ -397,7 +353,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		editor.readout = reshaped();
 	};
 
-	// Offset distance, or the dimensions of the roads being reshaped.
 	const reshaped = () => {
 		if (offsetDrag && editor.currentOffsetHandle) {
 			const value = Math.abs(offsetDrag.by);
@@ -416,10 +371,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		);
 	};
 
-	// A drag mutates node positions cheaply on every mousemove but the rebuild
-	// is heavy, so coalesce rebuilds to one per animation frame — high-frequency
-	// mousemoves otherwise saturate the main thread and tank the frame rate. It
-	// runs at the start of the frame, before the frame draws.
+	// Coalesce pointer moves into one rebuild per frame.
 	const scene = editor.sceneManager;
 	const scheduleApply = () => {
 		scene.nextFrame = applyChanges;
@@ -443,14 +395,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			crosswalk: editor.selectedCrosswalk
 		};
 
-		// The hover highlight would go stale while dragging; selection visuals
-		// take over from here. A handle pressed is in hand.
 		editor.setHoveredSegment(null);
 		editor.lightHandle(handleAt(worldPos.x, worldPos.z), 'active');
 
-		// Dragging a setback handle of the selected node (Shift moves every
-		// road's together). The handles sit out where each road stops short,
-		// so node dragging still works at the centre.
 		if (editor.selectedNodes.size === 1) {
 			const handle = setbackHandleAt(editor, worldPos.x, worldPos.z);
 			if (handle) {
@@ -463,7 +410,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (offset) {
 			const drag = beginOffsetDrag(editor, offset, worldPos.x, worldPos.z);
 			offsetDrag = drag;
-			// The road, and every road at an end that moves with it.
 			if (drag)
 				watch([
 					drag.segmentId,
@@ -492,12 +438,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 		const { node, crosswalk, segment: pickedSegment } = pickAt(editor, worldPos.x, worldPos.z);
 		if (node) {
-			// A crosswalk's ring (one its road is too short to draw) is selected
-			// on its own, as a crosswalk is.
 			if (event.shiftKey && !node.crosswalk) {
 				if (editor.selectedNodes.has(node.id)) {
-					// Deselect only if this turns out to be a click, not a
-					// shift+drag (which smooths the node's tangent instead).
 					pendingShiftToggle = node.id;
 				} else {
 					editor.selectNode(node.id);
@@ -588,7 +530,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			const { x, z } = worldPos;
 			for (const nodeId of editor.selectedNodes) {
 				const node = editor.graph.nodes.get(nodeId);
-				// A crosswalk point its road is too short to draw holds its place.
 				if (node?.crosswalk) continue;
 				const lanes = node && lone() ? nodeLanes(editor, node) : [];
 				if (node && laneLayout(lanes).primary === 'pedestrian') {
@@ -612,10 +553,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				}
 			}
 			restoreControlFrames();
-			// Shift while dragging a single node: near the collinear line it
-			// snaps onto it and straightens; otherwise a two-segment node
-			// keeps the road perfectly tangent through it, both controls
-			// re-solving every frame.
 			if (event.shiftKey && editor.selectedNodes.size === 1) {
 				const nodeId = [...editor.selectedNodes][0];
 				const node = editor.graph.nodes.get(nodeId);
@@ -624,7 +561,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				}
 			}
 			scheduleApply();
-			// Taper handles ride along with a moving node.
 			editor.refreshTaperHandles();
 		} else if (dragTarget.type === 'crosswalk') {
 			dragCrosswalk(editor, dragTarget, worldPos.x, worldPos.z);
@@ -640,8 +576,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			}
 			scheduleApply();
 		} else if (dragTarget.type === 'segments') {
-			// Dragging a path moves the selected segments rigidly; curvature only
-			// changes via the control-point handle. Shared endpoints move once.
 			const movedNodes = new Set<string>();
 			for (const segmentId of dragTarget.segmentIds) {
 				const segment = editor.graph.segments.get(segmentId);
@@ -651,7 +585,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 					if (movedNodes.has(nodeId)) continue;
 					movedNodes.add(nodeId);
 
-					// A joined end stays on what it is joined to.
 					const node = editor.graph.nodes.get(nodeId);
 					if (node && !node.joined) {
 						node.x += dx;
@@ -696,8 +629,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
-		// A shift+click on a selected node that never turned into a drag is
-		// the deselect gesture.
 		if (pendingShiftToggle !== null) {
 			editor.deselectNode(pendingShiftToggle);
 			pendingShiftToggle = null;
@@ -707,7 +638,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		letGo();
 	};
 
-	// Nothing is in hand any more.
 	const letGo = () => {
 		isDragging = false;
 		dragTarget = null;
@@ -722,10 +652,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		controlFrames.clear();
 	};
 
-	// Escape with a move in hand (roads, nodes, a crosswalk or a handle) ends
-	// it there and puts it back as a refused one goes back, with no undo
-	// step, but for the selection, which stays as it is; the button still
-	// down moves nothing more.
 	const cancel = () => {
 		if (!isDragging && !taperDrag && !offsetDrag) return false;
 		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
@@ -741,7 +667,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		return true;
 	};
 
-	// A move ends kept, as one undo step, or refused and put back.
 	const settle = (to: Node | null = null) => {
 		if (refusedAtEnd()) {
 			editor.putBack(found);
@@ -752,8 +677,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		return true;
 	};
 
-	// The lone footpath node dragged onto another becomes it: its paths end
-	// there, and one between the two goes, drawn so at once.
 	const weld = (to: Node) => {
 		const from = [...editor.selectedNodes][0];
 		for (const id of [...(editor.graph.nodes.get(from)?.connectedSegments ?? [])]) {
@@ -767,11 +690,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		editor.rebuildRoads();
 	};
 
-	// The roads a drag reshapes: every road at a node it moves, or the one
-	// whose curve is dragged.
 	const movedRoads = (target: NonNullable<DragTarget>) => {
-		// A crosswalk point slid (its key its node's id) takes the footpaths
-		// joined to it along; a junction's crossing holds none.
 		if (target.type === 'crosswalk' || target.type === 'width')
 			return editor.graph.anchors.on(target.key).flatMap((end) => end.connectedSegments);
 		if (target.type === 'controlPoint') return [target.segmentId];
@@ -785,8 +704,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		return new Set(nodes.flatMap((id) => editor.graph.nodes.get(id)?.connectedSegments ?? []));
 	};
 
-	// Out of hand, a handle still under the pointer goes back to hover, and
-	// so does the crosswalk under it.
 	const onMouseUp = (event: MouseEvent) => {
 		release(event);
 		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
@@ -794,9 +711,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		editor.setHoveredCrosswalk(pickAt(editor, worldPos.x, worldPos.z).crosswalk?.key ?? null);
 	};
 
-	// Double-clicking a node (≥2 arms, junctions and transitions) opens the lane
-	// connector for it; a crosswalk opens its node's: a crosswalk point's on
-	// its control's badge, a junction's crossing on its junction.
 	const onDoubleClick = (event: MouseEvent) => {
 		if (event.button !== 0) return;
 		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
@@ -805,7 +719,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		else if (node && (node.crosswalk || node.connectedSegments.length >= 2)) {
 			openConnector(editor, node.id);
 		} else if (node && node.connectedSegments.length === 1) {
-			// A dangling endpoint: continue its road onward with the same lanes.
 			editor.continueFromNode(node.id);
 		}
 	};
@@ -828,13 +741,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			// Held down, it does no more than its first press did.
 			if (!cancel()) editor.clearSelection();
 		}
-		// A drag whose node or road the key took away has nothing left to read.
 		if (editor.readout.length) editor.readout = reshaped();
 	};
 
-	// A handle in hand, or a drag under way: what Shift does to it. Else,
-	// with something selected, how to select more; and at rest, until the
-	// camera was first dragged, how to.
 	const hints = () => {
 		if (editor.moveWarning) return [{ keys: [], warning: true, label: editor.moveWarning }];
 		const shift = (label: string) => [{ keys: ['Shift'], label }];
@@ -843,8 +752,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (dragTarget && dragDistance > 0) {
 			if (dragTarget.type === 'controlPoint')
 				return editor.graph.segments.has(dragTarget.segmentId) ? shift('Snap the curve') : [];
-			// One node alone snaps, straight or smooth, along the roads it
-			// holds; a dead end only into line with a road at its far end.
 			const [id] = editor.selectedNodes;
 			const node = dragTarget.type === 'nodes' && lone() ? editor.graph.nodes.get(id) : null;
 			const [road, more] = (node?.connectedSegments ?? []).map((s) => editor.graph.segments.get(s));
@@ -852,7 +759,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				road && editor.graph.nodes.get(road.startNodeId === id ? road.endNodeId : road.startNodeId);
 			return more || (far && approachDirectionsAt(road, far).length) ? shift('Snap into line') : [];
 		}
-		// A crosswalk's ring is selected on its own: nothing adds to it.
 		const ring = (id: string) => editor.graph.nodes.get(id)?.crosswalk;
 		if (editor.selectedSegments.size || [...editor.selectedNodes].some((id) => !ring(id)))
 			return [{ keys: ['Shift-click'], label: 'Add to the selection' }];
@@ -862,7 +768,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	const cleanup = () => {
-		// A refused move held as the mode changes goes back.
 		if (refusedAtEnd()) editor.putBack(found);
 		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
 		letGo();

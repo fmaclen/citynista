@@ -5,16 +5,7 @@ import { check } from '../src/lib/road-model/checks';
 import type { Drawing } from '../src/lib/road-model/drawing';
 import { editorDrawing, liveShape, pieces } from './model';
 
-// The drawing while things move (bun run test:jitter; the file name keeps it
-// out of `bun test ./unit`). Every test graph and the neighbourhood example
-// is rebuilt through one Network and one Drawing as the editor rebuilds on
-// every drag frame, and each frame has to pass the drawing rules in
-// road-model/checks.ts and draw exactly what a Network and Drawing built from
-// scratch draw, so a cache that misses a change fails. Three parts: every
-// node nudged one at a time and put back, nodes dragged by seeded random
-// amounts, and a node walked into its neighbour until their junctions merge
-// and back until they split. A failure names the graph and the move: rerun
-// it to reproduce.
+// Compare each cached drag frame against a fresh build. The seed and move identify the failing frame.
 
 const GRAPHS: [string, GraphData][] = [
 	...readdirSync('e2e/scenes')
@@ -129,12 +120,7 @@ function holdHome(graph: Live, ids: string[]) {
 	};
 }
 
-// A whole city takes seconds to check and most of a second to build fresh,
-// so its nodes are not nudged one at a time: a sample spread across the map
-// (each node, in id order, kept if it is SPREAD m from every one kept
-// before) moves together, far enough apart that no road or junction feels
-// two of them. Only the large moves east and west are checked against the
-// rules there; every move is put back and compared with the drawing before.
+// Move widely separated nodes together to amortize the cost of comparing against a fresh city.
 const CITY_NODES = 100;
 const SPREAD = 80;
 
@@ -243,19 +229,10 @@ for (const [name, data] of GRAPHS) {
 	}, 120_000);
 }
 
-// Graphs walked: a node of two or more roads moved toward the nearest node
-// it shares a road with, which also has two or more (2 m steps, 0.5 m in the
-// last 15 m), until the road between them is gone and their junctions draw as
-// one, two steps on, then back home, where they are two again and draw just
-// as before the walk. Where they first draw as one, the walk steps back and
-// crosses that last step again in FINE steps; walking home crosses it the
-// same way. Each lists the rules it breaks on the current drawing, left out
-// of its walk.
+// Walk adjacent junctions together and apart. Replay the merge boundary in finer steps.
+// Each exception applies only to the named scene during this walk.
 const WALKS: Record<string, string[]> = {
-	// Nearing the merge, sidewalk runs over asphalt, j2's squeezed corners
-	// stop short of mid's sidewalks (and, a step past the merge, j1+j2's of
-	// w1j1's and j1e1's), and in the last 1.5 m before the two junctions draw
-	// as one their corner sidewalks lie over each other (one backlog line).
+	// The squeezed sidewalks overlap in the last 1.5 m before j1 and j2 merge.
 	offset: [
 		'sidewalk over asphalt',
 		'walk seam open: j2 mid:end',

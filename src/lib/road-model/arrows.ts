@@ -1,22 +1,5 @@
-// Lane-use arrows painted on an approach, one closed outline per set of
-// moves a lane may make.
-//
-// Shapes are from FHWA "Standard Highway Signs" (2004, metric), Pavement
-// Markings chapter: page 10-10 (straight arrow, 3.0 m; turn arrow, 2.5 m,
-// R 0.7 m inside the bend) and page 10-8 (straight-and-turn arrow, 4.0 m).
-// Those drawings sit on a 100 mm grid that matches their dimensions, so the
-// points below are read straight off them. The English edition (12.75 ft,
-// 9.5 ft, 8.0 ft) is the same drawing in feet; MUTCD 11th Edition Figure
-// 3B-21 shows the same arrows and refers to the book for sizes.
-//
-// The book's arrows differ in length. Here the straight tail of the
-// straight and turn arrows is lengthened on purpose so every arrow is as
-// long as the straight-and-turn one: arrows side by side on an approach
-// start and end level. Heads, the 0.3 m stem and the bends are the
-// book's.
-//
-// Local frame, metres: x across the lane (right of travel positive), y
-// along it, the tail's end at y = 0 and the arrow pointing to +y.
+// FHWA Standard Highway Signs (2004, metric), pp. 10-8 and 10-10.
+// Extend the tails to 4 m so adjacent arrows line up. Local +y follows traffic.
 
 import { union, toPath, fromPath, area } from './clip';
 import { cubic } from './geometry';
@@ -48,7 +31,6 @@ function trace(steps: Step[]): Pt[] {
 	return out;
 }
 
-// Raise everything above the tail's end, lengthening the straight stem.
 const lengthen = (pts: Pt[], by: number) => pts.map((p) => (p.y > 0 ? { x: p.x, y: p.y + by } : p));
 const mirror = (pts: Pt[]) => pts.map((p) => ({ x: -p.x, y: p.y })).reverse();
 
@@ -105,10 +87,7 @@ const THROUGH_LEFT = trace([
 	[-1.05, 1.3]
 ]);
 
-// U-turn arrow. MUTCD Figure 3B-21 (D) shows one, but the book has no
-// dimensioned drawing of it yet, so it is put together from the book's
-// parts: the 0.3 m stem bent through a half circle (0.7 m inside, 1.0 m
-// outside, as the turn arrow) and the straight arrow's head turned back.
+// MUTCD Figure 3B-21 (D) gives no dimensions. Use the turn radius and the straight arrowhead.
 function uTurn(): Pt[] {
 	const c = { x: -0.85, y: ARROW_LENGTH - 1 };
 	const arc = (r: number, from: number, to: number) =>
@@ -134,10 +113,7 @@ const RIGHT = mirror(LEFT);
 const THROUGH_RIGHT = mirror(THROUGH_LEFT);
 const U = uTurn();
 
-// Sets of moves the book has no single drawing for are the union of its
-// arrows on one stem: left and right is both turn arrows, all three both
-// straight-and-turn arrows. The outer ring is kept, so an outline never
-// has a hole.
+// Combine unsupported movements on one stem and discard interior holes.
 function merged(parts: Pt[][]): Pt[] {
 	if (parts.length === 1) return parts[0];
 	const rings = union(parts.map(toPath));
@@ -159,8 +135,6 @@ function outlineOf(moves: ReadonlySet<Move>): Pt[] {
 
 const cache = new Map<string, Pt[]>();
 
-// The outline for a lane's moves, centred across the lane (its widest
-// points equally far either side of x = 0).
 export function arrowOutline(moves: ReadonlySet<Move>): Pt[] {
 	const key = (['through', 'left', 'right', 'u'] as const).filter((m) => moves.has(m)).join('+');
 	let pts = cache.get(key);

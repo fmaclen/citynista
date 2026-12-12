@@ -16,7 +16,6 @@ test.describe('Drags that end off the canvas', () => {
 		await page.mouse.click(mid.x, mid.y);
 		await expect(page.locator('aside')).toBeVisible();
 
-		// Drag the handle down and let go over the toolbar.
 		const toolbar = await page.locator('nav').boundingBox();
 		await page.mouse.move(mid.x, mid.y);
 		await page.mouse.down();

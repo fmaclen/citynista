@@ -1,3 +1,4 @@
+import type { Pt } from '../road-model/model';
 import * as THREE from 'three';
 import {
 	DANGER_COLOR,
@@ -10,50 +11,20 @@ import {
 	type HandleState
 } from './editor-palette';
 
-// The shapes of the editor's handles, and the hit test that matches them.
-//
-// Shape says what a handle does; colour says its state (editor-palette.ts).
-// Every handle is built from a few shared parts: one arrowhead (a triangle
-// with a HEAD_TIP_DEG tip), one solid stem STEM_PX thick, a bar and a dot.
-// Every corner is rounded by CORNER_PX, and every handle rests in the same
-// fill over the same dark outline.
-//
-// - An arrow (head on a stem) points along a road: the way a taper handle
-//   pulls, the way traffic runs round a pending circle.
-// - A double arrow (a head each end of a stem) slides across a road: offset.
-// - A square is a point to put anywhere: the curvature control.
-// - A bar across a road is a crossing: striped while on, a hollow frame off.
-//
-// A handle is modelled in screen pixels in its own frame: x runs along the
-// handle's axis (`dir`, a unit vector on the ground), y across it. It is drawn
-// as convex pieces in its fill over the same pieces grown by the outline
-// width, so its edge reads on any ground. The scene manager scales every
-// handle registered in its `screenSized` map to world units per pixel before
-// each frame (never above the map's value), which keeps handles the same size
-// on screen at any zoom.
-
 export type ScreenSized = Map<THREE.Object3D, number>;
 
-// A plain map: nothing reacts to it, the render loop reads it each frame.
-export function screenSizedMap() {
-	return new Map<THREE.Object3D, number>();
+// The render loop reads this every frame, outside Svelte reactivity.
+export function screenSizedMap(): ScreenSized {
+	return new Map();
 }
 
-interface Pt {
-	x: number;
-	y: number;
-}
 type Piece = Pt[];
 
 export interface HandleShape {
-	// Half extents of its box, for the hit test.
 	along: number;
 	across: number;
 	fill: Piece[];
-	// Drawn over the fill in the outline colour (a crossing's stripes).
 	detail?: Piece[];
-	// Drawn over the detail in order, each in its own colour (a road sign's
-	// face and symbol).
 	paint?: { color: number; pieces: Piece[] }[];
 }
 
@@ -62,7 +33,6 @@ const HEAD_TIP_DEG = 60;
 const HEAD_LENGTH_PX = 10;
 const STEM_PX = 4;
 const HEAD_HALF_WIDTH = HEAD_LENGTH_PX * Math.tan(((HEAD_TIP_DEG / 2) * Math.PI) / 180);
-// How far a stem runs on into its head, so the two read as one piece.
 const STEM_INTO_HEAD = HEAD_LENGTH_PX * 0.4;
 const CORNER_STEPS = 4;
 
@@ -117,8 +87,6 @@ const rect = (x0: number, y0: number, x1: number, y1: number): Piece =>
 		{ x: x0, y: y1 }
 	]);
 
-// The arrowhead: its base across x = `base`, its tip `HEAD_LENGTH_PX` on
-// along `sign` (+1 or -1).
 function head(base: number, sign = 1): Piece {
 	const tip = base + sign * HEAD_LENGTH_PX;
 	return rounded([
@@ -128,10 +96,8 @@ function head(base: number, sign = 1): Piece {
 	]);
 }
 
-// The stem from x0 to x1, centred on the axis.
 const stem = (x0: number, x1: number) => rect(x0, -STEM_PX / 2, x1, STEM_PX / 2);
 
-// An arrow of total length 2 × `half`, centred on its point, pointing +x.
 function arrow(half: number): HandleShape {
 	const base = half - HEAD_LENGTH_PX;
 	return {
@@ -141,7 +107,6 @@ function arrow(half: number): HandleShape {
 	};
 }
 
-// A head at each end of a stem, `half` from the centre to either tip.
 function doubleArrow(half: number): HandleShape {
 	const base = half - HEAD_LENGTH_PX;
 	return {
@@ -159,8 +124,6 @@ const ZEBRA_STRIPES = 4;
 const FRAME_PX = 2.5;
 const STRIPE_INSET_PX = 1.5;
 
-// A bar along the handle's axis: striped across while its crossing is on,
-// only its frame while it is off.
 function crossingBar(along: number, across: number, on: boolean): HandleShape {
 	const bar = rect(-along, -across, along, across);
 	if (!on) {
@@ -185,7 +148,6 @@ function crossingBar(along: number, across: number, on: boolean): HandleShape {
 	return { along, across, fill: [bar], detail };
 }
 
-// A square with corners rounded by `r`, `half` from its centre to each side.
 function roundedSquare(half: number, r: number) {
 	const corners = [
 		{ x: -half, y: -half },
@@ -198,9 +160,6 @@ function roundedSquare(half: number, r: number) {
 
 const SIGN_BORDER_PX = 1.5;
 
-// A loose end's badge: the European dead-end road sign, a white stem under
-// a red bar on a blue face, inside a thin white border (the fill). Upright
-// when screen up is local -y.
 function deadEndBadge(half: number): HandleShape {
 	const face = half - SIGN_BORDER_PX;
 	return {
@@ -215,23 +174,16 @@ function deadEndBadge(half: number): HandleShape {
 	};
 }
 
-// A road's curvature control.
 export const CURVE_HANDLE = square(7);
-// A road's sideways offset, across the road.
 export const OFFSET_HANDLE = doubleArrow(15);
-// Where a two-road node's taper ends, pointing along the road away from it.
 export const TAPER_HANDLE = arrow(10);
-// The way traffic runs round a pending circle.
 export const DIRECTION_HANDLE = arrow(10);
-// A crossing in the lane connector, across its road.
 export const CROSSING_HANDLE = crossingBar(14, 6, true);
 export const CROSSING_OFF_HANDLE = crossingBar(14, 6, false);
-// An end that connects to nothing.
 export const DEAD_END_BADGE = deadEndBadge(11);
 
 const DOT_SEGMENTS = 20;
 
-// A lane connector dot: a disc, or a ring (`inner` > 0).
 export function dotShape(radius: number, inner = 0): HandleShape {
 	const at = (r: number, k: number) => {
 		const angle = (k / DOT_SEGMENTS) * Math.PI * 2;
@@ -249,7 +201,6 @@ export function dotShape(radius: number, inner = 0): HandleShape {
 	return { along: radius, across: radius, fill };
 }
 
-// Handle materials draw over everything, in render order rather than depth.
 function handleMaterial(color: number) {
 	return new THREE.MeshBasicMaterial({
 		color,
@@ -260,9 +211,6 @@ function handleMaterial(color: number) {
 	});
 }
 
-// One set of materials shared by every handle: the outline (also a
-// crossing's stripes) and the fill in each state. They live as long as the
-// page does.
 let materials: { outline: THREE.Material; fill: Record<HandleState, THREE.Material> } | null = null;
 function shared() {
 	materials ??= {
@@ -278,8 +226,6 @@ function shared() {
 	return materials;
 }
 
-// A material for each colour painted (HandleShape.paint), kept as long as
-// the page is.
 const paints = new Map<number, THREE.Material>();
 function painted(color: number) {
 	const material = paints.get(color) ?? handleMaterial(color);
@@ -287,8 +233,6 @@ function painted(color: number) {
 	return material;
 }
 
-// A convex piece grown by `by` on every side (each vertex moved out along
-// its corner's mitre).
 function grow(piece: Piece, by: number): Piece {
 	const n = piece.length;
 	let area = 0;
@@ -310,7 +254,6 @@ function grow(piece: Piece, by: number): Piece {
 	});
 }
 
-// Convex pieces as triangle fans on the ground plane (local x, 0, y).
 function piecesGeometry(pieces: Piece[]) {
 	const positions: number[] = [];
 	for (const piece of pieces) {
@@ -323,8 +266,6 @@ function piecesGeometry(pieces: Piece[]) {
 	return geometry;
 }
 
-// A handle placed at `at` (ground x, y), its axis turned to `dir`, drawn at
-// height y from render order `order` up (outline, fill, detail, paint).
 export function handleObject(
 	shape: HandleShape,
 	at: Pt,
@@ -354,12 +295,10 @@ export function handleObject(
 		group.add(paint);
 	}
 	group.position.set(at.x, y, at.y);
-	// Local +x onto dir (rotation about +Y takes x to (cos, -sin)).
 	group.rotation.y = Math.atan2(-dir.y, dir.x);
 	return group;
 }
 
-// Tints a handle made by handleObject for its state.
 export function setHandleState(object: THREE.Object3D, state: HandleState) {
 	const body = object.children[1];
 	if (body instanceof THREE.Mesh) body.material = shared().fill[state];
@@ -371,8 +310,6 @@ export function disposeHandleObject(object: THREE.Object3D) {
 	});
 }
 
-// Whether a ground point picks a handle of this shape at `at`, turned to
-// `dir`, at `scale` world units per pixel: inside its box plus the slack.
 export function hitsHandle(
 	shape: HandleShape,
 	at: Pt,

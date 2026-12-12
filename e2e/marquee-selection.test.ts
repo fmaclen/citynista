@@ -28,7 +28,6 @@ test.describe('Marquee Selection', () => {
 	test('dragging a rectangle selects the contained nodes and segments', async ({ page }) => {
 		await openGraph(page, GRAPH_DATA);
 
-		// Drag a rectangle around only the street and its endpoints.
 		const start = toScreen(-250, -60);
 		const end = toScreen(50, 60);
 		await page.mouse.move(start.x, start.y);
@@ -36,12 +35,10 @@ test.describe('Marquee Selection', () => {
 		await page.mouse.move(end.x, end.y);
 		await page.mouse.up();
 
-		// One segment selected: the panel shows the street's four lanes.
 		const panel = page.locator('aside');
 		await expect(panel).toBeVisible();
 		await expect(panel.locator('input[type="number"]')).toHaveCount(4);
 
-		// Marquee around everything selects both segments (mixed configs).
 		await page.locator('body').press('Escape');
 		await expect(panel).not.toBeVisible();
 
@@ -54,7 +51,6 @@ test.describe('Marquee Selection', () => {
 
 		await expect(panel.getByText('different lanes')).toBeVisible();
 
-		// Delete removes the whole marquee selection.
 		await page.locator('body').press('Delete');
 		const saved = await liveGraph(page);
 		expect(saved.nodes).toHaveLength(0);

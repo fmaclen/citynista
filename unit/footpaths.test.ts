@@ -29,7 +29,6 @@ test('a path junction connects every branch through the same paved surface', () 
 });
 
 test('ends nearly in line are joined by an even S, not a straight run', () => {
-	// 14 m along, 4.5 m across, the far end turned 1° off the near one.
 	const tilt = Math.PI / 180;
 	const pts = curveBetween(
 		{ x: 0, y: 0 },
@@ -38,7 +37,6 @@ test('ends nearly in line are joined by an even S, not a straight run', () => {
 		{ x: Math.cos(tilt), y: Math.sin(tilt) },
 		40
 	);
-	// Its handles are a third of the chord, so it moves along evenly.
 	expect(pts[10].x).toBeGreaterThan(14 / 4 - 0.5);
 	expect(pts[10].x).toBeLessThan(14 / 4 + 0.5);
 });
@@ -46,12 +44,8 @@ test('ends nearly in line are joined by an even S, not a straight run', () => {
 test('an end is loose where one road ends and nothing is joined to it', () => {
 	const graph = scene();
 	const isLoose = (id: string) => loose(graph, graph.nodes.get(id)!);
-	// A street's dead end, a path's end on open ground or lying unjoined on a
-	// street's end; not where two streets or two paths meet.
 	expect(['crosss', 'crossw', 'node-2'].map(isLoose)).toEqual([true, true, true]);
 	expect(['cross', 'node-0'].map(isLoose)).toEqual([false, false]);
-	// A path end joined to a street's side connects while that side has a
-	// sidewalk, whatever the other side has.
 	const street = graph.segments.get('leave-street')!;
 	const lanes = street.lanes;
 	graph.anchors.set(graph.nodes.get('node-2')!, {
@@ -62,8 +56,6 @@ test('an end is loose where one road ends and nothing is joined to it', () => {
 	expect(street.lanes.some((l) => l.role === 'pedestrian')).toBe(true);
 	expect(isLoose('node-2')).toBe(true);
 	graph.editSections([street], lanes);
-	// Joined to a crosswalk's end it connects; the crosswalk point, holding
-	// no road, is never loose.
 	const cw = graph.createNode(220, 0);
 	graph.anchors.set(cw, { crosswalk: { road: street.id, t: 0.5 } });
 	graph.anchors.set(graph.nodes.get('node-2')!, { joined: { crosswalk: cw.id, side: 'left' } });

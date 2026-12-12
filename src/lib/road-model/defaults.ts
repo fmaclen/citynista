@@ -12,8 +12,6 @@ import { perimeter, type EndInfo, endsOf, linkSides } from './ends';
 import { crosses, dot, offsetPoint } from './geometry';
 import { type Connection, laneKey, endKey, type Control, type Junction, isWalk } from './model';
 
-// Whether one road end carries on into the other with the same lanes: the
-// other's lanes mirrored, with in and out swapped.
 export function sameLanes(a: EndInfo, b: EndInfo) {
 	if (a.lanes.length !== b.lanes.length) return false;
 	const reverse = a.ref.end === b.ref.end;
@@ -28,8 +26,6 @@ export function sameLanes(a: EndInfo, b: EndInfo) {
 	});
 }
 
-// Solve right of way from the actual movements, including edits. Signals,
-// crossings and through markings all consume the same pairs.
 export function priorityPairs(ends: EndInfo[], connections: Connection[]): Junction['priority'] {
 	const incoming = new Set(ends.flatMap((e) => e.incoming.map((l) => laneKey(l.ref))));
 	const linked = new Set(
@@ -112,16 +108,10 @@ export const SHORT_LINK = 20;
 
 interface DefaultCrossing {
 	end: EndInfo;
-	// The outermost sidewalks either side of the roadway, by lane id.
 	lanes: [string, string];
 	on: boolean;
 }
 
-// The default crossings at a junction of three or more roads: one across
-// every road end with sidewalks on both sides of its roadway. It is on where
-// that end's traffic is controlled (stop, yield or signal) and across every
-// road that isn't the through road; off across a through road nobody stops
-// on, and across a short link between two junctions (`shortLink`).
 export function defaultCrossings(
 	junction: Junction,
 	ends: EndInfo[],
@@ -251,5 +241,4 @@ export function solveJunction(
 	};
 }
 
-// Maximum curb-to-curb span for a side road that can stop at a through road.
 export const NARROW = 8;

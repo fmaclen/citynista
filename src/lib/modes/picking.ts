@@ -12,7 +12,6 @@ export { clearDrawIndex, drawIndex } from './draw-index';
 
 const SEGMENT_HIT_PX = 14;
 
-// Only nodes `takes` keeps are hit, when given.
 export function nodeHitAt(
 	editor: Editor,
 	worldX: number,
@@ -42,8 +41,6 @@ export function nodeLanes(editor: Editor, node: Node) {
 	return node.connectedSegments.flatMap((id) => editor.graph.segments.get(id)?.lanes ?? []);
 }
 
-// Only roads `takes` keeps are hit, when given. `near` is the pointer's
-// nearest place on the road hit (closestOnRoad in road-line.ts).
 export function segmentHitAt(
 	editor: Editor,
 	worldX: number,
@@ -58,7 +55,6 @@ export function segmentHitAt(
 	let near = { t: 0, distance: Infinity, x: 0, y: 0 };
 	for (const segment of index?.segments(worldX, worldZ, floor) ?? editor.graph.segments.values()) {
 		if (takes && !takes(segment)) continue;
-		// Where the road is drawn: its line moved by its offset.
 		const at = closestOnRoad(editor.graph, segment, worldX, worldZ);
 		const score = at.distance / Math.max(segment.totalWidth / 2, floor);
 		if (score < bestScore) {
@@ -70,7 +66,6 @@ export function segmentHitAt(
 	return { segment: best, score: bestScore, near };
 }
 
-// The crosswalk drawn under the pointer, of either kind.
 export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number) =>
 	editor.crosswalks().find((cw) => pointInQuad(worldX, worldZ, cw.corners)) ?? null;
 
@@ -84,9 +79,6 @@ export function pickAt(editor: Editor, worldX: number, worldZ: number) {
 	return { ...none, segment: segmentHitAt(editor, worldX, worldZ, undefined, index).segment };
 }
 
-// Convex-quad containment: a point is inside when it sits on the same side of
-// every edge. A degenerate (zero-area) quad has no consistent side and selects
-// nothing, which is the right answer for a click that never dragged.
 function pointInQuad(px: number, py: number, quad: { x: number; y: number }[]) {
 	let sign = 0;
 	for (let i = 0; i < 4; i++) {

@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import type { GraphData } from '../src/lib/core/types';
-import { openGraph, liveGraph, toScreen, screenAt } from './app';
+import { openGraph, liveGraph, toScreen, screenAt, ghostGraph } from './app';
 
 const GRAPH_DATA = {
 	nodes: [
@@ -36,14 +35,11 @@ test.describe('Paste placement', () => {
 	}) => {
 		await copySegment(page);
 
-		// Drop so the clone's start endpoint lands on node-1 (its centroid (-50,0)
-		// goes to the cursor at (50,0), shifting the clone by +100 in x).
 		await page.keyboard.press('Meta+v');
 		const drop = toScreen(50, 0);
 		await page.mouse.move(drop.x, drop.y);
 		await page.mouse.click(drop.x, drop.y);
 
-		// node-1 was reused, so only one new node (the far end) appears: 3, not 4.
 		await expect.poll(async () => (await liveGraph(page)).nodes.length).toBe(3);
 
 		const graph = await liveGraph(page);
@@ -53,8 +49,6 @@ test.describe('Paste placement', () => {
 	});
 
 	test('pasting onto the just-copied segment makes a floating copy', async ({ page }) => {
-		// Copy segment-0 and leave it selected, then paste without deselecting:
-		// this should place a floating copy, not do a no-op lane paste onto itself.
 		await page.locator('canvas').click({ position: toScreen(-50, 0) });
 		await expect(page.locator('aside')).toBeVisible();
 		await page.keyboard.press('Meta+c');
@@ -105,9 +99,7 @@ test('a pasted road previews and joins the shifted ring without moving off its v
 	await page.keyboard.press('ControlOrMeta+v');
 	const position = at(50, 24);
 	await canvas.hover({ position });
-	const preview = await page.evaluate(() =>
-		(window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph()
-	);
+	const preview = await ghostGraph(page);
 	const clone = preview.segments.find((s) => s.startNodeId === 'node-1');
 	expect(clone?.startOrigin).toEqual({ x: 0, y: 24 });
 	expect(preview.segments.some((s) => s.id === 'source')).toBe(false);

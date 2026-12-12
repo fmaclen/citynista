@@ -1,10 +1,7 @@
 import { chromium } from '@playwright/test';
 
-// Precise headless screenshot. Loads an example and frames it top-down at an
-// exact target/zoom via the ?cam=x,z,zoom deep-link (no localStorage hacks, no
-// camera written back). Usage:
-//   bun scripts/shot-cam.ts <example> <worldX> <worldY> <zoom> <out.png>
-// worldX/worldY are graph coords (graph y -> camera z); zoom>1 zooms in.
+// bun scripts/shot-cam.ts <example> <worldX> <worldY> <zoom> <out.png>
+// Graph y corresponds to camera z.
 const [example, xs, ys, zoomStr, out] = process.argv.slice(2);
 const port = process.env.PORT ?? '5173';
 const query = new URLSearchParams({

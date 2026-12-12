@@ -2,8 +2,6 @@ import { beforeEach, expect, test } from 'bun:test';
 import { CityStore } from '../src/lib/core/city-store';
 import type { CityRecord, GraphData } from '../src/lib/core/types';
 
-// localStorage as a map whose setItem throws, as a full quota does, for the
-// keys in `refused`, and records every key it does write.
 class FakeStorage {
 	data = new Map<string, string>();
 	refused = new Set<string>();

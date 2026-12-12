@@ -1,6 +1,5 @@
 import type { Lane, LaneMaterial } from './types';
 
-// Each lane material's swatch colour in the lane panel and the preset buttons.
 export const MATERIAL_COLOR: Record<LaneMaterial, string> = {
 	asphalt: '#3D3D3D',
 	concrete: '#9A9A94',
@@ -19,7 +18,6 @@ export function flowAt(lane: Lane, end: 'start' | 'end') {
 	return (lane.direction === 'forward') === (end === 'end') ? 'in' : 'out';
 }
 
-// The same lane boundaries feed the toolbar, editor, paint and road meshes.
 export function laneSpans<T extends Lane>(lanes: readonly T[], left = 0) {
 	return lanes.map((lane) => ({ lane, left, right: (left += lane.width) }));
 }

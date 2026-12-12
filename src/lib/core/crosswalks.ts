@@ -39,13 +39,8 @@ export function crosswalkNear(
 	});
 }
 
-// Which of a junction's crossings: across its road `road`, by that road's
-// `end`, between sidewalks `lanes`.
 type CrossingId = Pick<JunctionCrossing, 'road' | 'end' | 'lanes'>;
 
-// What picking and outlining read of a crosswalk: `key`, telling it from
-// every other, the node whose connector it opens (`node`), and `corners`
-// round its stripes.
 export interface PickedCrosswalk {
 	key: string;
 	node: string;
@@ -60,12 +55,8 @@ export interface DrawnCrosswalk extends PickedCrosswalk {
 }
 
 const drawnBy = new WeakMap<Derived, DrawnCrosswalk[]>();
-// Each road's, by its sampled path (kept while its shape is) and kept while
-// its key (core/place.ts) holds, so a drag frame works out only the roads
-// it changed.
 const drawnOn = new WeakMap<object, { key?: string; list: DrawnCrosswalk[] }>();
 
-// Every crosswalk the build `derived` drew.
 export function drawnCrosswalks(derived: Derived | null) {
 	if (!derived) return [];
 	const known = drawnBy.get(derived);
@@ -90,8 +81,6 @@ export function drawnCrosswalks(derived: Derived | null) {
 	return list;
 }
 
-// How narrow a crosswalk may be: as wide as the widest sidewalk or footpath
-// it meets (`widths`, metWidths), or CROSSING_DEPTH where it meets none.
 export const leastDepth = (widths: number[]) => Math.max(0, ...widths) || CROSSING_DEPTH;
 
 export function crosswalkDepth(least: number, depth?: number, length = Infinity) {
@@ -130,15 +119,11 @@ function reach(derived: Derived, cw: DrawnCrosswalk) {
 	return [Math.min(lo, cw.along - cw.depth / 2), Math.max(hi, cw.along + cw.depth / 2)];
 }
 
-// Where crosswalk `cw`, slid toward `s` metres along its road, stops.
 export function slideTo(derived: Derived, cw: DrawnCrosswalk, s: number) {
 	const [lo, hi] = reach(derived, cw);
 	return Math.max(lo + cw.depth / 2, Math.min(hi - cw.depth / 2, s));
 }
 
-// How deep a width handle makes a crosswalk at most: a crossing, not a
-// plaza. Square to its road at its middle, one much deeper would stray off
-// a bend.
 const MAX_DEPTH = 12;
 
 export function sizeTo(
@@ -158,9 +143,6 @@ export function sizeTo(
 	return { along: far + (side * depth) / 2, depth };
 }
 
-// Stores crosswalk `cw` as lying `along` metres along its road as built,
-// `depth` deep when given: a crosswalk point's place on its road, a
-// junction's crossing's distance from the junction.
 export function placeCrosswalk(
 	graph: Graph,
 	derived: Derived,
@@ -184,8 +166,6 @@ export function placeCrosswalk(
 		});
 }
 
-// Takes crosswalk `cw` away: a crosswalk point goes, a junction's crossing
-// is switched off.
 export function removeCrosswalk(graph: Graph, cw: DrawnCrosswalk) {
 	const node = graph.nodes.get(cw.node);
 	if (cw.crossing) {
@@ -244,7 +224,6 @@ export function storeCrossing(node: Node, c: CrossingId, patch: Partial<Junction
 	node.junction = { ...node.junction, crossings: next };
 }
 
-// Switches a junction's crossing off, or back on, keeping where it lies.
 export function switchCrossing(node: Node, c: NodeCrossing) {
 	storeCrossing(node, c, { on: !c.on });
 }

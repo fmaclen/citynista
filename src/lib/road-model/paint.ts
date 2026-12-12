@@ -1,7 +1,3 @@
-// How paint is stroked: the line's width and dash rhythm, and the sizes of
-// stop and yield lines. Roads and nodes keep their markings clear by these;
-// rendering/road-meshes.ts strokes a description's markings with `paintLine`.
-
 import { mix, quad } from './geometry';
 import type { Pt } from './model';
 
@@ -13,7 +9,6 @@ const PERIOD = 9;
 // that leave less than this of the road between them leave no line there.
 export const MIN_PIECE = 1;
 
-// Quads along a polyline, dashed by distances along `along`.
 export function paintLine(
 	pts: Pt[],
 	along: number[],
@@ -21,12 +16,7 @@ export function paintLine(
 	out: Pt[][],
 	rhythm: [number, number] = [along[0], along[along.length - 1]]
 ) {
-	// Whole dashes, the period stretched to fit the line exactly with half a
-	// gap at each end: pieces of one line meeting end to end (a road, its
-	// taper, the next road) then keep one even rhythm, never a stub against
-	// a full dash nor a double gap. A piece cut from a longer line is dashed
-	// as that line was (`rhythm`); a dash its cut leaves shorter than
-	// MIN_PIECE is left out.
+	// Half a gap at each end keeps the rhythm across seams. Clipped pieces inherit the original phase.
 	const [a0, a1] = rhythm;
 	const [lo, hi] = [along[0], along[along.length - 1]];
 	const dashes: [number, number][] = [];
@@ -58,10 +48,6 @@ export function paintLine(
 	}
 }
 
-// Stop line and yield line sizes, MUTCD 11th Edition Section 3B.19: a stop
-// line 12 to 24 in wide; yield teeth 12 to 24 in across the base, 1.5 times
-// that high, 3 to 12 in apart. Each takes the top of its range (600 mm in
-// the metric edition).
 export const STOP_LINE = 0.6;
 export const YIELD_BASE = 0.6;
 export const YIELD_HEIGHT = 0.9;

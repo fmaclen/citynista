@@ -13,10 +13,7 @@ import type { Description } from '../src/lib/road-model/description';
 import { laneLines, linesAcross, type Slot } from '../src/lib/road-model/lines';
 import type { Lane } from '../src/lib/road-model/model';
 
-// The lane-line rule (road-model/lines.ts), case by case. A cross-section is written
-// lane by lane from offset 0: B and F are car lanes backward and forward, T a
-// two-way one, W a sidewalk, H hatching, M a median, each with its width. The
-// lines come back in order across: w or y, s(olid) or d(ashed), the offset.
+// Cases encode each lane as kind and width. Expected marks encode colour, style and offset.
 
 const KINDS: Record<string, Pick<Lane, 'role' | 'direction' | 'material'>> = {
 	B: { role: 'vehicle', direction: 'backward', material: 'asphalt' },
@@ -138,7 +135,6 @@ test('reversing a copied road mirrors its paint and leaves the original independ
 	expect(serializeLanes(reverseLanes(copy))).toBe(serializeLanes(copy));
 });
 
-// Car paths across a node at one station: they overlap or stand apart.
 const path = (lo: number, way: 1 | -1): Slot => ({ lo, hi: lo + 3.5, kind: 'travel', way });
 const NODES: [string, Slot[], string][] = [
 	['paths sharing road have nothing between', [path(0, 1), path(3, 1)], 'ys0.2 ws6.3'],
@@ -159,8 +155,6 @@ test('across a node: nothing is painted beside paths that swap sides', () => {
 	expect(show(linesAcross(slots, (p, q) => p !== q))).toBe('ys0.2 ws9.8');
 });
 
-// A straight road through m of the given lanes (car lanes forward, F, or
-// sidewalks, W): the lines on the road and on across the node.
 function straightOn(section: string) {
 	const lanes: EditorLane[] = section.split(' ').map((code, i) => ({
 		id: `l${i}`,

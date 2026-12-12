@@ -6,7 +6,6 @@ import type { Path, Paths, PolyNode } from 'clipper-lib';
 import type { Pt } from './model';
 import { work } from './work';
 
-// Signed area of a ring in square metres, positive wound positively.
 const signedArea = (ring: Pt[]) =>
 	ring.reduce((s, p, i) => {
 		const q = ring[(i + 1) % ring.length];
@@ -104,7 +103,6 @@ export const close = (paths: Paths, r: number) => offset(offset(paths, r), -r);
 // Erode then dilate: removes parts thinner than 2r and rounds corners.
 export const open = (paths: Paths, r: number) => offset(offset(paths, -r), r);
 
-// Signed area in square metres (sign follows ring orientation).
 export const area = (path: Path) => ClipperLib.Clipper.Area(path) / (SCALE * SCALE);
 
 const contains = (path: Path, p: Pt) =>
@@ -113,7 +111,6 @@ const contains = (path: Path, p: Pt) =>
 		path
 	) !== 0;
 
-// Whether a point is inside a set of rings, holes respected (nonzero).
 export function inside(paths: Paths, p: Pt) {
 	let winding = 0;
 	for (const path of paths) {
@@ -128,10 +125,6 @@ interface Polygon {
 	holes: Pt[][];
 }
 
-// Pieces of a set of rings ready to triangulate, grown by `grow` metres
-// first (negative shrinks). THREE.ShapeGeometry's earcut intermittently
-// mis-triangulates polygons with holes, so every holed polygon is cut into
-// simply connected pieces: sliced across at each hole.
 function toPolygons(paths: Paths, grow: number, slices = 4, strict = false): Polygon[] {
 	if (paths.length === 0) return [];
 	const grown = grow ? offset(paths, grow) : paths;
@@ -144,15 +137,8 @@ function toPolygons(paths: Paths, grow: number, slices = 4, strict = false): Pol
 // A spike thinner than this has no width: a tenth of clipper's grid.
 const NO_WIDTH = 1e-4;
 
-// A ring less its spikes of no width: each corner where it turns straight
-// back along the edge it came by. Clipper leaves one where two edges meant to
-// coincide round a hair apart (a median's side and its strip's), running out
-// along the edge and back, and a ring with one touches itself. So does a
-// sliver whose two sides toRings puts back on one exact point; and a point
-// put back on the one after it goes too.
 function unspiked(ring: Pt[]) {
 	const pts = [...ring];
-	// Round the ring until every corner has been passed with none removed.
 	for (let i = 0, sound = 0; sound < pts.length && pts.length > 3; i = (i + 1) % pts.length) {
 		const n = pts.length;
 		const [a, b, c] = [pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]];
@@ -160,7 +146,6 @@ function unspiked(ring: Pt[]) {
 			{ x: a.x - b.x, y: a.y - b.y },
 			{ x: c.x - b.x, y: c.y - b.y }
 		];
-		// How far the shorter edge's end lies off the longer edge.
 		const long = Math.max(Math.hypot(u.x, u.y), Math.hypot(v.x, v.y)) || 1;
 		const width = Math.abs(u.x * v.y - u.y * v.x) / long;
 		if ((u.x * v.x + u.y * v.y > 0 && width < NO_WIDTH) || (v.x === 0 && v.y === 0)) {
@@ -173,17 +158,8 @@ function unspiked(ring: Pt[]) {
 	return pts;
 }
 
-// The only way a clipper result becomes a description's rings (description.ts):
-// each strictly simple (not even touching itself), wound positively, with no
-// holes, sliced away as toPolygons does but until none is left. A hole it
-// could not slice away is dropped, its ring left covering it, and a point of
-// that ring added to `faults`: the caller's list, which it hands on with its
-// description (`faults` there) for checks.ts to report.
-//
-// Points of `exact` (where something else's exact edges end) that the grid
-// put a hair off are put back exactly: in place of a ring's point within
-// NEAR of one, or into the edge one lies on, where clipper dropped it as
-// collinear.
+// Split holes into simple, positive rings and report unsplittable ones in faults.
+// Restore exact seam vertices lost to integer rounding or collinear simplification.
 export function toRings(paths: Paths, faults: Pt[], grow = 0, exact: Pt[] = []): Pt[][] {
 	const rings = toPolygons(paths, grow, 12, true).map((polygon) => {
 		if (polygon.holes.length) faults.push(polygon.outer[0]);
@@ -217,7 +193,6 @@ export function toRings(paths: Paths, faults: Pt[], grow = 0, exact: Pt[] = []):
 // Half of clipper's grid, and a little.
 const NEAR = 0.0015;
 
-// Outer rings with their holes (islands inside holes come out on their own).
 function polygonsOf(paths: Paths, strict: boolean): Polygon[] {
 	work.cuts++;
 	const clipper = new ClipperLib.Clipper();
