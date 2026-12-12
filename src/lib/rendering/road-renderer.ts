@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import type { Graph } from '../core/graph';
-import { PlaceBuilder, type Derived } from '../core/place';
+import { Network, type Derived } from '../core/place';
 import type { Description } from '../road-model/description';
 import { Drawing } from '../road-model/drawing';
 import { work } from '../road-model/work';
@@ -25,7 +25,7 @@ const TINT = 0.7;
 const ROAD_Y = 0.07;
 
 export class RoadRenderer {
-	private builder = new PlaceBuilder();
+	private builder = new Network();
 	scene: Drawing | null = null;
 	derived: Derived | null = null;
 	private root = new THREE.Group();
@@ -48,7 +48,7 @@ export class RoadRenderer {
 
 	// With `only`, draws just those roads and the junctions at those nodes.
 	update(graph: Graph, only?: { roads: Set<string>; nodes: Set<string> }) {
-		const derived = this.builder.build(graph);
+		const derived = this.builder.update(graph);
 		this.derived = derived;
 		const scene = (this.scene ??= new Drawing(derived.place, derived.roadsById));
 		scene.place = derived.place;
@@ -67,12 +67,6 @@ export class RoadRenderer {
 			if (!description || (only && !j.members.some((id) => only.nodes.has(id)))) continue;
 			live.add(`junction:${j.id}`);
 			this.place(`junction:${j.id}`, description);
-		}
-		for (const joint of derived.place.joints) {
-			const description = scene.joint(joint.id);
-			if (!description || (only && !only.nodes.has(joint.id))) continue;
-			live.add(`joint:${joint.id}`);
-			this.place(`joint:${joint.id}`, description);
 		}
 		for (const [id, piece] of this.pieces) {
 			if (live.has(id)) continue;
@@ -256,7 +250,7 @@ export class RoadRenderer {
 		for (const child of [...this.overlay.children]) this.dispose(child);
 		this.overlayKey = '';
 		this.scene = null;
-		this.builder = new PlaceBuilder();
+		this.builder = new Network();
 	}
 
 	destroy() {

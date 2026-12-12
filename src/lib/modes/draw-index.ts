@@ -14,11 +14,13 @@ interface Box {
 	y1: number;
 }
 
-function nearby<T>(items: Iterable<T>, bounds: (item: T) => Box | null) {
+function nearby<T extends { id: string }>(items: Iterable<T>, bounds: (item: T) => Box | null) {
 	const entries = [];
+	const order = new Map<string, number>();
 	for (const item of items) {
 		const box = bounds(item);
-		if (box) entries.push({ ...box, item, order: entries.length });
+		order.set(item.id, order.size);
+		if (box) entries.push({ ...box, item, order: order.size });
 	}
 	type Entry = (typeof entries)[number];
 	type Search = (overlaps: (b: Box) => boolean, hits: Entry[]) => void;
@@ -47,7 +49,7 @@ function nearby<T>(items: Iterable<T>, bounds: (item: T) => Box | null) {
 		};
 	};
 	const search = branch(entries);
-	return (x: number, y: number, radius: number, height = radius) => {
+	const query = (x: number, y: number, radius: number, height = radius) => {
 		const hits: Entry[] = [];
 		search(
 			(b) => b.x0 <= x + radius && b.x1 >= x - radius && b.y0 <= y + height && b.y1 >= y - height,
@@ -55,6 +57,8 @@ function nearby<T>(items: Iterable<T>, bounds: (item: T) => Box | null) {
 		);
 		return hits.sort((a, b) => a.order - b.order).map((e) => e.item);
 	};
+	query.ordered = (ids: Set<string>) => [...ids].sort((a, b) => order.get(a)! - order.get(b)!);
+	return query;
 }
 
 function box(a: Pt, b = a, c = a, grow = 0) {

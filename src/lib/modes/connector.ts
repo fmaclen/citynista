@@ -22,24 +22,6 @@ import { CONNECTION_Y } from '../rendering/connection-renderer';
 import { pickAt } from './picking';
 import { nodePoint } from '../core/road-line';
 
-// The lane connector: a transient mode scoped to one node (entered by
-// double-clicking it). Each lane shows a dot at its mouth: a filled disc where
-// traffic enters the node, a hollow ring where it leaves, and a filled disc on
-// lanes that connect either way (medians, grass, sidewalks). Drag from a disc
-// to a dot of the same kind on another road to add that connection, or to
-// remove it if it is there; a click on a connection's line removes it too.
-// The drawing follows the connections. Every crossing at the node shows as a
-// line straight across its road with a handle: click it to switch the
-// crossing off (a hollow handle) or on again. A crossing moves in Select, as
-// every crosswalk does. Dragging between the two sidewalk dots of one road
-// adds a crossing there. A badge on each approach steps its control through
-// none, stop, yield and signal, as one on a crosswalk point steps the
-// crosswalk's.
-//
-// The mode is modal: while it's open nothing else hovers or selects. Clicking a
-// road or node is ignored (so you can't accidentally grab the road next door);
-// leave with Escape or a click on empty ground.
-
 // A new crosswalk lands this far beyond the end of its road's taper.
 const NEW_CROSSING_BEYOND = 3;
 // Lane dots of two road ends that nearly meet sit at least this far apart.
@@ -61,10 +43,6 @@ export interface ConnectorEndpoint {
 
 type Toggle = { from: ModelLaneRef; to: ModelLaneRef };
 
-// Opens the connector on a junction (a footpath node is none), or on a
-// crosswalk point, where it shows just its control's badge. The node's
-// taper, and with it every lane dot, holds still while its connections are
-// edited; the editor lets it go when the connector closes (`closeConnector`).
 export function openConnector(editor: Editor, nodeId: string) {
 	const node = editor.graph.nodes.get(nodeId);
 	if (!node || !(node.crosswalk || editor.roadRenderer.derived?.junctions.has(nodeId))) return;
@@ -81,6 +59,15 @@ const connectorJunction = (editor: Editor) =>
 	editor.connectorNodeId
 		? editor.roadRenderer.derived?.junctions.get(editor.connectorNodeId)
 		: undefined;
+
+// A lane reversal can suspend an added turn. It remains selectable for removal.
+function editableConnections(editor: Editor) {
+	const active = connectorJunction(editor)?.connections ?? [];
+	const keys = new Set(active.map(connectionKey));
+	const suspended =
+		connectorNode(editor)?.junction?.added?.filter((c) => !keys.has(connectionKey(c))) ?? [];
+	return [...active, ...suspended];
+}
 
 // The road ends at the connector's node, as the drawing reads them.
 function connectorEnds(editor: Editor): EndInfo[] {
@@ -116,6 +103,7 @@ function refreshConnectors(editor: Editor) {
 		return;
 	}
 	const link = ends.length === 2;
+	const branch = ends.some((e) => !e.roadway);
 	// Where two road ends nearly meet, their dots spread apart along the
 	// roads so every lane's dot can be told apart and aimed at.
 	const gap = link
@@ -128,8 +116,15 @@ function refreshConnectors(editor: Editor) {
 		if (!segment) continue;
 		for (const l of end.lanes) {
 			const travel = isTravel(l.lane);
-			if (!travel && !link) continue;
+			if (!travel && !link && !(branch && l.lane.role === 'pedestrian')) continue;
 			if (!travel && l.lane.role !== 'pedestrian' && l.lane.role !== 'buffer') continue;
+			const inset =
+				branch && !link
+					? Math.max(
+							0,
+							CONNECTOR_SPREAD / 2 - Math.hypot(l.point.x - crosswalk!.x, l.point.y - crosswalk!.y)
+						)
+					: spread;
 			const laneIndex = segment.lanes.findIndex((x) => x.id === l.ref.lane);
 			if (laneIndex < 0) continue;
 			endpoints.push({
@@ -137,8 +132,8 @@ function refreshConnectors(editor: Editor) {
 				lane: l.ref,
 				kind: kindOf(l.lane),
 				point: {
-					x: l.point.x + end.frame.out.x * spread,
-					y: l.point.y + end.frame.out.y * spread
+					x: l.point.x + end.frame.out.x * inset,
+					y: l.point.y + end.frame.out.y * inset
 				},
 				dir: { x: -end.frame.out.x, y: -end.frame.out.y },
 				flow: !travel ? 'both' : l.flow === 'in' ? 'in' : 'out'
@@ -148,12 +143,13 @@ function refreshConnectors(editor: Editor) {
 	const find = (r: ModelLaneRef) =>
 		endpoints.find((e) => endKey(e.lane) === endKey(r) && e.lane.lane === r.lane);
 	const connections: LaneConnection[] = [];
-	for (const c of junction.connections) {
+	for (const c of editableConnections(editor)) {
 		const from = find(c.from);
 		const to = find(c.to);
 		if (!from || !to) continue;
 		connections.push({
 			connection: c,
+			inactive: !junction.connections.includes(c),
 			from: from.ref,
 			to: to.ref,
 			fromPoint: from.point,
@@ -246,9 +242,7 @@ function toggleConnection(editor: Editor, from: ConnectorEndpoint, to: Connector
 function toggleAllConnections(editor: Editor, endpoint: ConnectorEndpoint) {
 	const hit = (r: ModelLaneRef) =>
 		endKey(r) === endKey(endpoint.lane) && r.lane === endpoint.lane.lane;
-	const mine = (connectorJunction(editor)?.connections ?? []).filter(
-		(c) => hit(c.from) || hit(c.to)
-	);
+	const mine = editableConnections(editor).filter((c) => hit(c.from) || hit(c.to));
 	if (mine.length) editConnections(editor, mine);
 }
 
@@ -261,12 +255,10 @@ function editConnections(editor: Editor, toggles: Toggle[]) {
 	let removed = (node.junction?.removed ?? []).map(copy);
 	for (const t of toggles) {
 		const key = connectionKey(t);
-		const present = junction.connections.some((c) => connectionKey(c) === key);
-		if (present) {
-			if (added.some((c) => connectionKey(c) === key))
-				added = added.filter((c) => connectionKey(c) !== key);
-			else removed.push(copy(t));
-		} else if (removed.some((c) => connectionKey(c) === key))
+		if (added.some((c) => connectionKey(c) === key))
+			added = added.filter((c) => connectionKey(c) !== key);
+		else if (junction.connections.some((c) => connectionKey(c) === key)) removed.push(copy(t));
+		else if (removed.some((c) => connectionKey(c) === key))
 			removed = removed.filter((c) => connectionKey(c) !== key);
 		else added.push(copy(t));
 	}
@@ -446,10 +438,6 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 		const crossing = crossingHandleAt(editor, world.x, world.z);
 		editor.lightHandle(crossing ? { kind: 'crossing', index: crossing.shown } : null);
 
-		// Hovering ANY dot (incoming or outgoing) highlights it and every movement
-		// that starts or ends there; only incoming dots are grabbable for a drag.
-		// Off the handles and dots, the line under the cursor lights, as the
-		// one a click removes.
 		const near = endpointNear(editor, world.x, world.z);
 		const movement = crossing || near ? null : movementNear(editor, event.clientX, event.clientY);
 		editor.connectionRenderer.setHovered(near ? near.ref : null, movement);

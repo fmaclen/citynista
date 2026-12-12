@@ -2,6 +2,7 @@ import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
 import { setControlPoint, type Graph, type Segment } from '../core/graph';
 import {
+	laneLayout,
 	cloneLanes,
 	getTotalWidth,
 	oneWay,
@@ -15,7 +16,7 @@ import { circleIntersections, curveOf } from '../geometry/alignment';
 import { drawIndex } from './draw-index';
 import { commitEdit, originAt, type RoadEdit } from './placement';
 import { nodeHitAt } from './picking';
-import { carries } from '../core/lane-types';
+import type { Mode } from '../core/lane-types';
 import { metres } from '../core/measure';
 import { ghostCursor, roadGhost } from './ghost';
 
@@ -84,11 +85,11 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 	// Only same-kind roads become ring nodes. A path crossing a street
 	// gets a crosswalk during placement, just as a straight path does.
-	const crossingsOf = (c: Pt, r: number, car: boolean) => {
+	const crossingsOf = (c: Pt, r: number, mode: Mode | null) => {
 		const found: Crossing[] = [];
 		const { graph } = editor;
 		for (const segment of drawIndex(editor).segments(c.x, c.y, r)) {
-			if (carries(segment.lanes) !== car) continue;
+			if (laneLayout(segment.lanes).primary !== mode) continue;
 			const ends = segmentEnds(graph, segment);
 			if (!ends) continue;
 			const curve = curveOf(segment, ends.a, ends.b);
@@ -204,7 +205,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		if (r < Math.max(getTotalWidth(lanes), ENDPOINT_EXCLUSION * 1.5)) return null;
 		const angle = Math.atan2(y - centre.y, x - centre.x);
 		const c = centre;
-		const crossings = crossingsOf(c, r, carries(lanes));
+		const crossings = crossingsOf(c, r, laneLayout(lanes).primary);
 		const ring = ringPoints(crossings, angle);
 		const points = ring.map((p) => onRing(c, r, p.angle));
 		const edit: RoadEdit = {

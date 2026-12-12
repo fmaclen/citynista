@@ -13,7 +13,8 @@ import { check } from '../src/lib/road-model/checks';
 import type { Description } from '../src/lib/road-model/description';
 import { MIN_PIECE } from '../src/lib/road-model/paint';
 import { paintOf } from '../src/lib/rendering/road-meshes';
-import { buildModel } from './model';
+import { buildModel, liveShape } from './model';
+import { resolveCrossings } from '../src/lib/core/crossings';
 
 // A dashed line cut short (by a crossing on a road, by a walkway at a node)
 // keeps the dashes it had: each piece is painted in the whole line's rhythm,
@@ -64,22 +65,31 @@ test('a dashed line cut by a walkway across a node keeps its dashes either side'
 			{ id: 'm', x: 0, y: 0, junction: { setbacks: { west: 20, east: 20 } } },
 			{ id: 'e', x: 100, y: 0 },
 			{ id: 'n', x: 0, y: -60 },
-			{ id: 's', x: 0, y: 60 },
-			{ id: 'mp', x: 0, y: 0 }
+			{ id: 's', x: 0, y: 60 }
 		],
 		segments: [
 			{ id: 'west', startNodeId: 'w', endNodeId: 'm', lanes: STREET },
 			{ id: 'east', startNodeId: 'm', endNodeId: 'e', lanes: STREET },
-			...['north', 'south'].map((id, i) => ({
-				id,
-				startNodeId: i ? 'mp' : 'n',
-				endNodeId: i ? 's' : 'mp',
+			{
+				id: 'path',
+				startNodeId: 'n',
+				endNodeId: 's',
 				lanes: [lane('f0', 'pedestrian', width, 'bidirectional')]
-			}))
+			}
 		]
 	});
-	const [wide, narrow] = [3, 1].map((w) => buildModel(across(w)).scene);
+	const [wide, narrow] = [3, 1].map((width) => {
+		const graph = liveShape(across(width));
+		resolveCrossings(graph, null, [graph.segments.get('path')!]);
+		expect(graph.nodes.get('m')!.connectedSegments).toHaveLength(4);
+		return buildModel(graph.toJSON()).scene;
+	});
 	const [a, b] = [wide, narrow].map((s) => dashes(s.node('m')!));
+	for (const scene of [wide, narrow]) {
+		const zebra = scene.node('m')!.crossings.find((c) => c.runs.some((r) => r.kind === 'zebra'))!;
+		expect(zebra).toBeDefined();
+		expect(areaOf(intersect(dashes(scene.node('m')!), zebra.body.map(toPath)))).toBeLessThan(0.01);
+	}
 	// Two dashed lines of four 3 m dashes each.
 	expect(areaOf(a)).toBeGreaterThan(2 * 4 * 3 * 0.15 - 0.01);
 	expect(moved(a, b, 3)).toBeLessThan(0.01);

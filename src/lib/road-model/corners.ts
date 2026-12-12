@@ -363,13 +363,13 @@ export function cornersOf(
 	const rings: Paths = [];
 	const landings: Paths = [];
 	const vergeRings: Paths = [];
-	for (const w of junction.walkways) {
-		const ea = laneEndOf(ends, w.a);
-		const eb = laneEndOf(ends, w.b);
+	for (const w of junction.connections) {
+		if (!w.corner) continue;
+		const ea = laneEndOf(ends, w.from);
+		const eb = laneEndOf(ends, w.to);
 		if (!ea || !eb) continue;
 		const ca = outline.curbs.get(ea.end.key);
 		const cb = outline.curbs.get(eb.end.key);
-		// Every end of a junction is a car road's, with a curb on the outline.
 		if (!ca || !cb) continue;
 		// Along the curb outline, outside it, as wide as the gap from curb
 		// to the sidewalk's outer edge.
@@ -536,7 +536,7 @@ export function cornersOf(
 		// Where it lies on a carried median it rests there, a refuge.
 		const refuge = intersect(band, refuges);
 		if (over.length === 0) continue;
-		crossings.push(crossingOver(w.id, run, over, stripes, faults, refuge));
+		crossings.push(crossingOver(w.corner, run, over, stripes, faults, refuge));
 		across.push(...over, ...refuge);
 	}
 	// Each road it ends, which no corner covers: each corner stops at a

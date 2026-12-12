@@ -18,7 +18,7 @@ import {
 } from './clip';
 import type { Description, LanePath, Ribbon, Surface } from './description';
 import { crossesItself, folded, offsetPoint, project, segmentsCross, signedArea } from './geometry';
-import { type Pt, isDrive, isRoadway } from './model';
+import { type Pt, isRoadway } from './model';
 import type { Drawing } from './drawing';
 
 const sum = (paths: Paths) => paths.reduce((s, p) => s + area(p), 0);
@@ -31,21 +31,9 @@ const GROWN = 0.01;
 export function check(scene: Drawing): string[] {
 	scene.build();
 	const out: string[] = [];
-	// Footpaths (roads with no car lane, and their nodes' joints) are a
-	// network apart: they always lie under the car roads' ground (footLayer
-	// in rendering/road-meshes.ts), so the rules between surfaces read the
-	// car pieces alone. Footpaths are held to their own: no crack at a joint,
-	// simple rings, one owner per ground among themselves, and paint (they
-	// have none) only on car asphalt.
-	const roads = scene.place.roads.map((r) => ({
-		id: r.id,
-		d: scene.road(r.id)!,
-		foot: !r.lanes.some(isDrive)
-	}));
-	const nodes = scene.place.junctions.map((j) => ({ id: j.id, d: scene.node(j.id)!, foot: false }));
-	const joints = scene.place.joints.map((j) => ({ id: j.id, d: scene.joint(j.id)!, foot: true }));
-	const all: { id: string; d: Description; foot: boolean }[] = [...roads, ...nodes, ...joints];
-	const pieces = all.filter((p) => !p.foot);
+	const roads = scene.place.roads.map((r) => ({ id: r.id, d: scene.road(r.id)! }));
+	const nodes = scene.place.junctions.map((j) => ({ id: j.id, d: scene.node(j.id)! }));
+	const all: { id: string; d: Description }[] = [...roads, ...nodes];
 
 	// A ribbon's outline covers what its quads do: none is turned over.
 	const shapeOf = (s: Surface): Paths =>
@@ -53,7 +41,7 @@ export function check(scene: Drawing): string[] {
 			? [toPath([...s.shape.left, ...[...s.shape.right].reverse()])]
 			: s.shape.map(toPath);
 	const pick = (keep: (s: Surface) => boolean) =>
-		union(pieces.flatMap(({ d }) => d.surfaces.filter(keep).flatMap(shapeOf)));
+		union(all.flatMap(({ d }) => d.surfaces.filter(keep).flatMap(shapeOf)));
 	// Where paint may go: lanes and the paving between them.
 	const surface = pick((s) => s.role === 'lane' || s.role === 'paving');
 	const raised = pick(
@@ -62,7 +50,7 @@ export function check(scene: Drawing): string[] {
 	const pavement = pick((s) => s.role === 'walk');
 	// Sidewalk laid across a road or a mouth: paint mustn't sit on it either.
 	const paving = union(
-		pieces.flatMap(({ d }) =>
+		all.flatMap(({ d }) =>
 			d.crossings.flatMap((c) =>
 				c.runs.filter((r) => r.kind !== 'zebra').flatMap((r) => r.rings.map(toPath))
 			)
@@ -117,7 +105,7 @@ export function check(scene: Drawing): string[] {
 	// on a car path outside every crossing. Read every quarter metre along
 	// the path, against each car path's ground shrunk so a path only touching
 	// its edge doesn't count.
-	const bodies = union(pieces.flatMap(({ d }) => d.crossings.flatMap((c) => c.body.map(toPath))));
+	const bodies = union(all.flatMap(({ d }) => d.crossings.flatMap((c) => c.body.map(toPath))));
 	for (const { id, d } of nodes) {
 		const walks = d.paths.filter((p) => p.kind === 'walk');
 		const cars = d.paths.filter((p) => p.kind === 'drive').map(bandOf);
@@ -238,7 +226,7 @@ export function check(scene: Drawing): string[] {
 					.map((p) => `${p.x},${p.y}`)
 			);
 		const mine = { walk: own('walk'), verge: own('verge') };
-		for (const ref of j.walkways.flatMap((w) => [w.a, w.b])) {
+		for (const ref of j.connections.flatMap((c) => (c.corner ? [c.from, c.to] : []))) {
 			const road = scene.road(ref.road);
 			const k = road?.lanes.findIndex((l) => l.lane.id === ref.lane) ?? -1;
 			if (!road || k < 0) continue;
@@ -259,18 +247,9 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	// No crack: closing the ground drawn round a node (its surfaces and
-	// crossings, and its roads', within a metre of it) by CRACK adds no long
-	// thin sliver. A seam
-	// a centimetre wide is too thin for the raster comparison to see. What
-	// closing adds within 2 mm of the ground (clipper's grid) doesn't count,
-	// nor a fillet in a corner or the tip of a narrow wedge of ground: a
-	// sliver counts once it is half a metre long and at most 3 cm wide on
-	// average. At a footpath's joint the same holds of it and its footpaths.
-	const hubs = [
-		...nodes.map(({ id, d }) => ({ id, d, roads: d.ends.map((e) => e.ref.road) })),
-		...scene.place.joints.map((j) => ({ id: j.id, d: scene.joint(j.id)!, roads: j.roads }))
-	];
+	// Narrow seams disappear in a raster comparison. Closing the ground
+	// exposes them as long slivers, distinct from fillets and grid noise.
+	const hubs = nodes.map(({ id, d }) => ({ id, d, roads: d.ends.map((e) => e.ref.road) }));
 	for (const { id, d, roads } of hubs) {
 		const near = [
 			...d.surfaces.flatMap(shapeOf),
@@ -426,19 +405,8 @@ export function check(scene: Drawing): string[] {
 			out.push(`ring left with a hole: ${id} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`);
 	}
 
-	// One owner per ground: nothing is drawn twice over the same ground in one
-	// layer of the renderer (layerOf in rendering/road-meshes.ts), where which
-	// shows is down to the order they are drawn in. Within a surface that is
-	// exact: the triangles a
-	// ribbon is drawn as (strip in rendering/road-meshes.ts) and the rings of
-	// one surface only ever share edges, and so do the rings of one piece's
-	// crossings. Between two surfaces each is shrunk first, so a shared edge
-	// and a centimetre's lap don't count: two of one piece, of two roads, of
-	// two nodes, or of a road and the node it ends at. Nor are footpath
-	// pieces compared with car pieces, or with each other where they meet at
-	// a joint (they lap there by design: each path is paved whole, and the
-	// joint over them). A double cover is named by its two surfaces' role and
-	// material, once where they are the same.
+	// Overlapping surfaces on one layer flicker with draw order. Allow
+	// clipping tolerance between pieces, but none inside a single mesh.
 	const kindOf = (s: Surface) => `${s.role}|${s.material}`;
 	const named = (a: string, b: string) => (a === b ? a : [a, b].sort().join(' and '));
 	// The area a set of rings covers more than once.
@@ -451,12 +419,7 @@ export function check(scene: Drawing): string[] {
 			[left[k], left[k + 1], right[k + 1]],
 			[left[k], right[k + 1], right[k]]
 		]);
-	// Each footpath piece's joints: a joint's own, a footpath's at its ends.
-	const jointsOf = new Map<string, string[]>();
-	for (const j of scene.place.joints)
-		for (const r of [`joint:${j.id}`, ...j.roads.map((r) => `road:${r}`)])
-			jointsOf.set(r, [...(jointsOf.get(r) ?? []), j.id]);
-	const grounds = all.map(({ id, d, foot }) => {
+	const grounds = all.map(({ id, d }) => {
 		for (const s of d.surfaces)
 			if (twice('left' in s.shape ? trianglesOf(s.shape) : s.shape) > TOL)
 				out.push(`double cover: ${id} ${kindOf(s)} within one surface`);
@@ -477,11 +440,8 @@ export function check(scene: Drawing): string[] {
 		const pts = d.surfaces.flatMap((s) =>
 			'left' in s.shape ? [...s.shape.left, ...s.shape.right] : s.shape.flat()
 		);
-		const joint = joints.some((j) => j.d === d);
 		return {
 			id,
-			foot,
-			at: jointsOf.get(`${joint ? 'joint' : 'road'}:${id}`) ?? [],
 			node: 'outline' in d,
 			// The roads a node ends.
 			roads: 'outline' in d ? new Set(d.ends.map((e) => e.ref.road)) : null,
@@ -495,7 +455,6 @@ export function check(scene: Drawing): string[] {
 	for (let i = 0; i < grounds.length; i++) {
 		for (let k = i + 1; k < grounds.length; k++) {
 			const [u, v] = [grounds[i], grounds[k]];
-			if (u.foot !== v.foot || (u.foot && u.at.some((j) => v.at.includes(j)))) continue;
 			const [node, road] = u.node ? [u, v] : [v, u];
 			const between = u.node !== v.node;
 			if (between && !node.roads?.has(road.id)) continue;

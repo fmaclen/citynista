@@ -5,7 +5,7 @@
 // Nothing is stored; the stored junctions stay as they are.
 
 import { intersect, offset, toPath, union, type Paths } from './clip';
-import { connectionKey, defaultWalkways, priorityPairs } from './defaults';
+import { connectionKey, cornerConnections, priorityPairs } from './defaults';
 import { endsOf } from './ends';
 import { outlineOf } from './outline';
 import {
@@ -18,6 +18,7 @@ import {
 } from './model';
 
 const MERGE_GAP = 2.5;
+const SEARCH = 30;
 
 // Each junction as drawn lists the nodes it covers (`members`). `memo` keeps
 // a road's touching test while its two junctions stay the same.
@@ -27,12 +28,14 @@ export function effectiveJunctions(
 	roadsById: Map<string, Road>,
 	memo: (road: string, a: Junction, b: Junction, test: () => boolean) => boolean
 ) {
+	const hidden = new Set<string>();
+	if (roads.every((r) => r.path.length >= SEARCH))
+		return { junctions: junctions.map((j) => ({ ...j, members: [j.id] })), hidden };
 	const parent = new Map<string, string>(junctions.map((j) => [j.id, j.id]));
 	const find = (id: string): string => (parent.get(id) === id ? id : find(parent.get(id)!));
 	const owners = new Map<string, Junction>();
 	for (const j of junctions) for (const e of j.ends) owners.set(`${e.road}:${e.end}`, j);
 	const owner = (road: string, end: 'start' | 'end') => owners.get(`${road}:${end}`);
-	const hidden = new Set<string>();
 	// Outlines, to tell whether two junctions joined by a short road nearly
 	// touch; worked out only for junctions that have one. Each keeps its box
 	// grown by as much as the outline is (a round-join offset stays inside
@@ -70,7 +73,7 @@ export function effectiveJunctions(
 		const length = roadsById.get(road.id)?.path.length ?? Infinity;
 		const touching =
 			length >= MERGE_GAP &&
-			length < 30 &&
+			length < SEARCH &&
 			memo(
 				road.id,
 				a,
@@ -148,12 +151,17 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 		id: members.map((m) => m.id).join('+'),
 		ends,
 		connections: [...kept, ...unique],
-		walkways: [],
 		priority: [],
 		control: Object.assign({}, ...members.map((m) => m.control))
 	};
 	const mouths = endsOf(j, roadsById);
-	j.walkways = defaultWalkways(mouths);
+	if (mouths.length > 2) {
+		// Recompute the perimeter, but only for movements that survived the edits.
+		const corners = new Map(cornerConnections(mouths).map((c) => [connectionKey(c), c]));
+		j.connections = j.connections.map(
+			(c) => corners.get(connectionKey(c)) ?? { from: c.from, to: c.to }
+		);
+	}
 	j.priority = priorityPairs(mouths, j.connections);
 	return j;
 }

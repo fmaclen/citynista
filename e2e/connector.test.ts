@@ -178,9 +178,9 @@ test.describe('Lane connector', () => {
 		const node = at6(0, 0);
 		await page.mouse.dblclick(node.x, node.y);
 
-		// Its line bends across the median; past it, the line runs midway
-		// between the median's own and the inner westbound lane's.
-		const on = at6(5.2, -1.4);
+		// The suspended turn stays editable without widening the taper.
+		expect((await roadModel(page))!.junctions[0].connections).not.toContainEqual(stale);
+		const on = at6(1.5, -1.4);
 		await page.mouse.move(on.x, on.y);
 		await expect
 			.poll(async () => (await editorLook(page)).movements)

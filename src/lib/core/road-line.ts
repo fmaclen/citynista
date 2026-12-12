@@ -1,15 +1,3 @@
-// Where a road actually is: its segment's drawn line (a straight line or one
-// quadratic curve between its nodes, an end attached at another road's edge
-// moved there) moved sideways by the segment's shift. Each end has its own
-// shift (`offsetStart`, `offsetEnd`); between them the shift blends linearly
-// with distance along the drawn line, so a straight road whose ends differ
-// still shows as a straight line. The drawing (`core/place.ts`, the road's
-// `lean`) blends the same way.
-// Every editing path that asks "is the pointer on this road?" or "where along
-// this road?" reads this line, so the editor works on the road the user sees.
-// Nodes stay on the drawn lines (they are where segments meet) but show, and
-// are picked, where their roads meet (`nodePoint`).
-
 import type { Graph, Segment } from './graph';
 import { segmentEnds, type SegmentLike } from './attach';
 import { getTotalWidth } from './lane-template';
@@ -36,6 +24,27 @@ export const offsetOutOf = (segment: Shifted & { startNodeId: string }, nodeId: 
 
 export function shownAt(segment: Shifted, a: Pt, b: Pt, t: number) {
 	return station(segment, curveOf(segment, a, b), t);
+}
+
+// A quadratic's tightest bend is where its derivative is shortest.
+// When the section shifts, also sample along it for a tighter inner edge.
+export function folded(graph: Graph, road: Segment, width = road.totalWidth) {
+	if (!road.hasControlPoint) return false;
+	const { a, b } = segmentEnds(graph, road)!;
+	const dx = road.controlX! - a.x,
+		dy = road.controlY! - a.y;
+	const ex = b.x - road.controlX! - dx,
+		ey = b.y - road.controlY! - dy;
+	const t = Math.min(1, Math.max(0, -(dx * ex + dy * ey) / (ex * ex + ey * ey || 1)));
+	const folds = (u: number) => {
+		const { curvature, shift } = shownAt(road, a, b, u);
+		return curvature * shift + (Math.abs(curvature) * width) / 2 >= 1;
+	};
+	if (t > 0 && t < 1 && Math.hypot(dx + t * ex, dy + t * ey) < 1e-8) return true;
+	if (folds(t)) return true;
+	if (road.offsetStart !== road.offsetEnd)
+		for (let i = 0; i <= 32; i++) if (folds(i / 32)) return true;
+	return false;
 }
 
 // The same, for a segment of the graph (its ends as drawn).
@@ -97,7 +106,7 @@ export interface Span {
 }
 
 // What a build (core/place.ts) worked out of where things are drawn: each
-// crosswalk point, by crosswalkKey, and each car road's span. The readers
+// crosswalk point, by crosswalkKey, and each road's span. The readers
 // below are handed the build they mean; with none, each reads as on a road
 // not yet built.
 export interface Drawn {

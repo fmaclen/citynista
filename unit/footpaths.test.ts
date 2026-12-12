@@ -1,133 +1,31 @@
-import { pathEnds } from '../src/lib/geometry/alignment';
 import { expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
-import { buildModel, liveShape, pieces, readScene } from './model';
+import { buildModel, liveShape, readScene } from './model';
 import { loose } from '../src/lib/core/anchors';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { carries } from '../src/lib/core/lane-types';
-import { PlaceBuilder } from '../src/lib/core/place';
-import type { GraphData } from '../src/lib/core/types';
 import { check } from '../src/lib/road-model/checks';
-import { inside, toPath } from '../src/lib/road-model/clip';
 import { curveBetween } from '../src/lib/road-model/geometry';
-import { Drawing } from '../src/lib/road-model/drawing';
-
-// Footpaths (segments with no vehicle lane) are a network of their own: a
-// node holds car roads or footpaths, never both (Graph.keepKinds). In the
-// scene e2e/scenes/footpaths.json a street runs north-south through `cross`
-// and two paths cross it on a node of their own there.
 
 const scene = () => liveShape(readScene('footpaths'));
-const kindsAt = (graph: ReturnType<typeof scene>, nodeId: string) =>
-	new Set(
-		graph.nodes.get(nodeId)!.connectedSegments.map((s) => carries(graph.segments.get(s)!.lanes))
-	);
-
-test('a road whose lanes change kind leaves the node where the other kind remains', () => {
-	const graph = scene();
-	// Of the two paths on their own node at `cross`, one made a street moves
-	// on to another, the other path stays.
-	const east = graph.segments.get('cross-path-e')!;
-	const paths = east.startNodeId;
-	graph.editSections([east], createLanesFrom('street'));
-	expect(graph.nodes.get(paths)!.connectedSegments).toEqual(['cross-path-w']);
-	expect(kindsAt(graph, east.startNodeId)).toEqual(new Set([true]));
-	// A street half made a path leaves `cross` to the street's other half,
-	// and the edits there naming it go with it: a footpath node is no junction.
-	const north = graph.segments.get('cross-street-b')!;
-	graph.nodes.get('cross')!.junction = { setbacks: { 'cross-street-a': 2, 'cross-street-b': 4 } };
-	graph.editSections([north], createLanesFrom('path'));
-	expect(graph.nodes.get('cross')!.connectedSegments).toEqual(['cross-street-a']);
-	expect(graph.nodes.get('cross')!.junction).toEqual({ setbacks: { 'cross-street-a': 2 } });
-	expect(graph.nodes.get(north.startNodeId)).toMatchObject({ x: 0, y: 0 });
-});
-
-test('footpaths are paved node to node, and each of their nodes paves a round joint', () => {
-	const { derived, scene: drawing } = buildModel(readScene('footpaths'));
-	const live = scene();
-	const junctions = new Set(derived.place.junctions.flatMap((j) => j.members));
-	for (const s of live.segments.values()) {
-		if (carries(s.lanes)) continue;
-		const road = derived.place.roads.find((r) => r.id === s.id)!;
-		const [a, b] = [live.nodes.get(s.startNodeId)!, live.nodes.get(s.endNodeId)!];
-		// Untrimmed: the road's line runs from one node to the other.
-		expect(pathEnds(road.path)[0]).toMatchObject({ x: a.x, y: a.y });
-		expect(pathEnds(road.path)[1]).toMatchObject({ x: b.x, y: b.y });
-		for (const n of [a, b]) {
-			expect(junctions.has(n.id)).toBe(false);
-			const joint = derived.place.joints.find((j) => j.id === n.id)!;
-			expect(joint.roads).toContain(s.id);
-			// The path's square end lies inside the joint's disc.
-			const disc = drawing.joint(n.id)!.surfaces[0].shape as { x: number; y: number }[][];
-			const end = drawing.road(s.id)!;
-			const k = n === a ? 0 : end.along.length - 1;
-			for (const edge of [end.edges[0], end.edges.at(-1)!]) {
-				const p = edge[k];
-				const nudged = { x: p.x + (joint.at.x - p.x) * 0.01, y: p.y + (joint.at.y - p.y) * 0.01 };
-				expect(inside(disc.map(toPath), nudged)).toBe(true);
-			}
-		}
-	}
-	expect(check(drawing)).toEqual([]);
-});
-
-// Every test scene and the neighbourhood example, with every footpath taken
-// out of it.
-const withoutPaths = (data: GraphData): GraphData => ({
-	nodes: data.nodes,
-	segments: data.segments.filter((s) => carries(s.lanes))
-});
-
-// The first place two values differ by more than a micrometre, or null.
-function differs(a: unknown, b: unknown, at = ''): string | null {
-	if (typeof a === 'number' && typeof b === 'number')
-		return Math.abs(a - b) < 1e-6 ? null : `${at}: ${a} vs ${b}`;
-	if (typeof a !== 'object' || typeof b !== 'object' || !a || !b)
-		return a === b ? null : `${at}: ${String(a)} vs ${String(b)}`;
-	if (a instanceof Map && b instanceof Map)
-		return differs(Object.fromEntries(a), Object.fromEntries(b), at);
-	const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-	for (const k of keys) {
-		const d = differs(
-			(a as Record<string, unknown>)[k],
-			(b as Record<string, unknown>)[k],
-			`${at}.${k}`
-		);
-		if (d) return d;
-	}
-	return null;
-}
-
-const graphs: [string, GraphData][] = [
-	...readdirSync('e2e/scenes').map((f): [string, GraphData] => [
-		f,
-		readScene(f.replace('.json', ''))
-	]),
-	['neighbourhood', JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph]
-];
-
-test('the car roads and junctions draw the same with and without footpaths', () => {
-	const draw = (data: GraphData) => {
-		const derived = new PlaceBuilder().build(liveShape(structuredClone(data)));
-		const drawing = new Drawing(derived.place, derived.roadsById);
-		drawing.build();
-		const paths = new Set(
-			data.segments.filter((s) => !carries(s.lanes)).map((s) => `road:${s.id}`)
-		);
-		return new Map(
-			[...pieces(drawing)].filter(([id]) => !paths.has(id) && !id.startsWith('joint:'))
-		);
-	};
-	let compared = 0;
-	for (const [name, data] of graphs) {
-		if (data.segments.every((s) => carries(s.lanes))) continue;
-		const [a, b] = [draw(data), draw(withoutPaths(data))];
-		expect([name, ...a.keys()]).toEqual([name, ...b.keys()]);
-		for (const [id, piece] of b)
-			expect([name, id, differs(a.get(id), piece)]).toEqual([name, id, null]);
-		compared++;
-	}
-	expect(compared).toBeGreaterThan(3);
+test('a path junction connects every branch through the same paved surface', () => {
+	const { derived, scene } = buildModel({
+		nodes: [
+			{ id: 'c', x: 0, y: 0 },
+			{ id: 'a', x: -35, y: 0 },
+			{ id: 'b', x: 35, y: 0 },
+			{ id: 'd', x: 0, y: 35 }
+		],
+		segments: ['a', 'b', 'd'].map((id) => ({
+			id,
+			startNodeId: 'c',
+			endNodeId: id,
+			lanes: createLanesFrom('path')
+		}))
+	});
+	expect(derived.junctions.get('c')!.connections).toHaveLength(3);
+	const node = scene.node('c')!;
+	expect(node.paths.every((p) => p.kind === 'walk')).toBe(true);
+	expect(node.surfaces.map((s) => s.material)).toEqual(['concrete']);
+	expect(check(scene)).toEqual([]);
 });
 
 test('ends nearly in line are joined by an even S, not a straight run', () => {
@@ -170,4 +68,31 @@ test('an end is loose where one road ends and nothing is joined to it', () => {
 	graph.anchors.set(cw, { crosswalk: { road: street.id, t: 0.5 } });
 	graph.anchors.set(graph.nodes.get('node-2')!, { joined: { crosswalk: cw.id, side: 'left' } });
 	expect([isLoose('node-2'), isLoose(cw.id)]).toEqual([false, false]);
+});
+
+test.each([
+	['street', 0],
+	['street', 30],
+	['path', 0]
+] as const)('a branch at a street and %s junction clears the curb (skew %d)', (east, skew) => {
+	const { scene, derived } = buildModel({
+		nodes: [
+			{ id: 'c', x: 0, y: 0 },
+			{ id: 'a', x: -60, y: 0 },
+			{ id: 'b', x: 60, y: 0 },
+			{ id: 'd', x: skew, y: 60 }
+		],
+		segments: ['a', 'b', 'd'].map((id, i) => ({
+			id,
+			startNodeId: 'c',
+			endNodeId: id,
+			lanes: createLanesFrom(['street', east, 'path'][i])
+		}))
+	});
+	const walk = scene.node('c')!.paths.find((p) => p.from.road === 'd')!;
+	expect(walk.kind).toBe('walk');
+	expect(derived.roadsById.get(walk.to.road)?.lanes.find((l) => l.id === walk.to.lane)?.role).toBe(
+		'pedestrian'
+	);
+	expect(check(scene)).toEqual([]);
 });

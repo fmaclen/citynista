@@ -1,5 +1,5 @@
 import type { Brush, Lane, LaneMaterial, LanePaint, LaneRole, LaneTemplate } from './types';
-import { MATERIAL_COLOR, laneSpans } from './lane-types';
+import { MATERIAL_COLOR, laneSpans, modeOf, carries, type Mode } from './lane-types';
 
 export function laneSwatchColor(lane: { role: LaneRole; material: LaneMaterial }) {
 	return MATERIAL_COLOR[lane.material];
@@ -105,8 +105,13 @@ function layout(lanes: Lane[]) {
 	const half = getTotalWidth(lanes) / 2;
 	const outer = { lo: -half, hi: half };
 	const spans = laneSpans(lanes, -half);
-	const vehicles = spans.flatMap(({ lane, left, right }, i) =>
-		lane.role === 'vehicle'
+	const primary: Mode | null = carries(lanes)
+		? 'vehicle'
+		: carries(lanes, 'pedestrian')
+			? 'pedestrian'
+			: null;
+	const tracks = spans.flatMap(({ lane, left, right }, i) =>
+		primary && modeOf(lane) === primary
 			? [
 					{
 						id: lane.id ?? String(i),
@@ -117,8 +122,8 @@ function layout(lanes: Lane[]) {
 				]
 			: []
 	);
-	const kerb = vehicles.length ? { lo: vehicles[0].lo, hi: vehicles.at(-1)!.hi } : outer;
-	return { outer, kerb, vehicles, spans };
+	const kerb = tracks.length ? { lo: tracks[0].lo, hi: tracks.at(-1)!.hi } : outer;
+	return { outer, kerb, tracks, primary, spans };
 }
 
 const layouts = new WeakMap<Lane[], ReturnType<typeof layout>>();

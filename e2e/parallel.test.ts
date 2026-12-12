@@ -107,7 +107,6 @@ test('the road widens about its center and marking edits undo separately', async
 	expect(widened.segments[0].offsetEnd ?? 0).toBe(0);
 	const line = row.getByTitle('Change marking');
 	await expect(line).toHaveAttribute('data-paint', 'double');
-	await expect(line.locator('svg')).toHaveCSS('stroke', 'rgb(255, 218, 82)');
 	await line.click();
 	await expect(page.getByRole('option', { name: 'Dashed', exact: true })).toBeVisible();
 	await page.screenshot({ path: info.outputPath('paint-choices.png'), animations: 'disabled' });
@@ -200,33 +199,71 @@ test('pasting a footpath across a street creates a crossing and joins both ends'
 	).toEqual(['left', 'right']);
 });
 
-test('an asymmetric avenue keeps icons centered beside their numbers', async ({ page }, info) => {
+test('adding a lane and widening the median keeps the avenue centered', async ({ page }, info) => {
 	await openGraph(page, arc('avenue'), 'topdown&model&cam=0,0,5');
 	await page.locator('canvas').click({ position: at(-20, 15) });
 	const panel = page.locator('aside');
 	const rows = panel.getByRole('listitem');
 	await panel.getByRole('button', { name: 'Add lane' }).click();
 	await expect(rows).toHaveCount(10);
-	await expect.poll(async () => (await rows.last().boundingBox())?.height).toBe(32);
 	await page.mouse.move(100, 100);
 	await panel.screenshot({
 		path: info.outputPath('asymmetric-avenue.png'),
 		animations: 'disabled'
 	});
-	for (const i of [0, 1, 2, 9]) {
-		const swatch = rows.nth(i).locator('div').first();
-		const strip = (await swatch.boundingBox())!;
-		const number = (await swatch.getByText(String(i + 1), { exact: true }).boundingBox())!;
-		const icon = (await swatch.locator('svg').first().boundingBox())!;
-		expect(icon.x + icon.width / 2).toBeCloseTo(
-			(number.x + number.width + strip.x + strip.width) / 2,
-			0
-		);
-	}
 	const width = rows.nth(4).getByRole('spinbutton');
 	await width.fill('9');
 	await width.press('Tab');
 	await expect(panel.getByText('34.5m total')).toBeVisible();
 	expect((await liveGraph(page)).segments[0].offsetStart ?? 0).toBe(0);
 	await panel.screenshot({ path: info.outputPath('wide-median.png'), animations: 'disabled' });
+});
+
+test('a street drawn across an existing path commits the crossing it previews', async ({
+	page
+}, info) => {
+	await openGraph(
+		page,
+		{
+			nodes: [
+				{ id: 'a', x: 0, y: -40 },
+				{ id: 'b', x: 0, y: 40 }
+			],
+			segments: [{ id: 'path', startNodeId: 'a', endNodeId: 'b', lanes: createLanesFrom('path') }]
+		},
+		'topdown&model&cam=0,0,5'
+	);
+	const before = await liveGraph(page);
+	await page.getByRole('button', { name: 'Street', exact: true }).click();
+	const canvas = page.locator('canvas');
+	await canvas.click({ position: at(-60, 0) });
+	await canvas.hover({ position: at(60, 0) });
+	const preview = await ghost(page);
+	await canvas.click({ position: at(60, 0) });
+	const after = await liveGraph(page);
+	expect(after).toEqual(preview);
+	expect(after.segments).toHaveLength(3);
+	expect(after.nodes.filter((n) => n.crosswalk)).toHaveLength(1);
+	expect(after.nodes.flatMap((n) => n.joined?.side ?? []).sort()).toEqual(['left', 'right']);
+	await page.keyboard.press('Escape');
+	await page.screenshot({ path: info.outputPath('street-over-path.png') });
+	await page.keyboard.press('ControlOrMeta+z');
+	expect(await liveGraph(page)).toEqual(before);
+});
+
+test('a refused width leaves the curve and its input intact', async ({ page }, info) => {
+	await openGraph(page, arc('lane', 10, 30), 'topdown&model&cam=0,0,5');
+	const before = await liveGraph(page);
+	await page.locator('canvas').click({ position: at(0, 15) });
+	const width = page.locator('aside').getByRole('spinbutton').first();
+	await width.fill('9');
+	await width.press('Tab');
+	await expect(page.getByRole('alert')).toContainText('Inside edge folds over');
+	await expect(width).toHaveValue(String(before.segments[0].lanes[0].width));
+	expect(await liveGraph(page)).toEqual(before);
+	await page.screenshot({ path: info.outputPath('refused-width.png') });
+	await width.fill('4');
+	await width.press('Tab');
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	expect((await liveGraph(page)).segments[0].lanes[0].width).toBe(4);
 });

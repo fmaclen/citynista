@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { attachToEdge } from '../src/lib/core/attach';
 import { splitSegment } from '../src/lib/core/crossings';
 import { join, joinPlan } from '../src/lib/core/join';
-import { PlaceBuilder } from '../src/lib/core/place';
+import { Network } from '../src/lib/core/place';
 import { roadAt } from '../src/lib/core/road-line';
 import { layPaste } from '../src/lib/modes/place';
 import { createLanesFrom } from '../src/lib/core/lane-template';
@@ -146,12 +146,12 @@ test('splitting a bent avenue far from a ramp keeps its chosen host, position an
 	data.nodes[2].x = 36;
 	data.segments.reverse();
 	const graph = liveShape(data);
-	const builder = new PlaceBuilder();
+	const builder = new Network();
 	const ramp = graph.segments.get('side')!;
 	attachToEdge(graph, ramp, 'm', 'north', { x: 1, y: 0 });
 	const end = () => ({
 		point: roadAt(graph, ramp, 0)!.point,
-		trim: builder.build(graph).spans.get('side')!.d0
+		trim: builder.update(graph).spans.get('side')!.d0
 	});
 	const before = end();
 	expect(before.point).toEqual({ x: 9.75, y: 0 });
@@ -188,18 +188,18 @@ test('cutting and joining an attached street keeps its curve and crosswalk in pl
 	Object.assign(data.segments[2], { controlX: 60, controlY: 15 });
 	data.nodes.push({ id: 'cw', x: 0, y: 0, crosswalk: { road: 'side', t: 0.35 } });
 	const graph = liveShape(data);
-	const builder = new PlaceBuilder();
-	const drawn = builder.build(graph);
+	const builder = new Network();
+	const drawn = builder.update(graph);
 	const crossing = graph.nodes.get('cw')!;
 	const before = { x: crossing.x, y: crossing.y };
 	const ramp = graph.segments.get('side')!;
 	const cut = roadAt(graph, ramp, 0.5)!.line;
 	const node = graph.createNode(cut.x, cut.y);
 	splitSegment(graph, drawn, ramp, 0.5, node.id);
-	const split = builder.build(graph);
+	const split = builder.update(graph);
 	expect(distance(before, crossing)).toBeLessThan(0.01);
 	const merged = join(graph, split, joinPlan(graph, node.id)!);
-	builder.build(graph);
+	builder.update(graph);
 	expect([merged.controlX, merged.controlY]).toEqual([60, 15]);
 	expect(distance(before, crossing)).toBeLessThan(0.01);
 });

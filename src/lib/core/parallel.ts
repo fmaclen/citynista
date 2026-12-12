@@ -1,7 +1,7 @@
 import { segmentEnds } from './attach';
 import { setControlPoint, type Graph, type Segment } from './graph';
 import { getTotalWidth, reverseLanes } from './lane-template';
-import { roadAt, shownAt, type Pt } from './road-line';
+import { roadAt, type Pt } from './road-line';
 import type { Lane } from './types';
 
 export interface Parallel {
@@ -101,24 +101,4 @@ export function laneCentre(graph: Graph, road: Segment, plan: Parallel, t: numbe
 	const i = plan.separate ? 0 : plan.index;
 	const offset = getTotalWidth(road.lanes.slice(0, i)) + (plan.lane.width - road.totalWidth) / 2;
 	return { x: at.point.x + at.normal.x * offset, y: at.point.y + at.normal.y * offset };
-}
-
-// A quadratic's tightest bend is where its derivative is shortest.
-// When the section shifts, also sample along it for a tighter inner edge.
-export function folded(graph: Graph, road: Segment) {
-	if (!road.hasControlPoint) return false;
-	const { a, b } = segmentEnds(graph, road)!;
-	const dx = road.controlX! - a.x,
-		dy = road.controlY! - a.y;
-	const ex = b.x - road.controlX! - dx,
-		ey = b.y - road.controlY! - dy;
-	const t = Math.min(1, Math.max(0, -(dx * ex + dy * ey) / (ex * ex + ey * ey || 1)));
-	const folds = (u: number) => {
-		const { curvature, shift } = shownAt(road, a, b, u);
-		return curvature * shift + (Math.abs(curvature) * road.totalWidth) / 2 >= 1;
-	};
-	if (Math.hypot(dx + t * ex, dy + t * ey) < 1e-8 || folds(t)) return true;
-	if (road.offsetStart !== road.offsetEnd)
-		for (let i = 0; i <= 32; i++) if (folds(i / 32)) return true;
-	return false;
 }

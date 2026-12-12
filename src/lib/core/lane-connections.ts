@@ -15,6 +15,7 @@ export function sameLaneRef(a: LaneRef, b: LaneRef): boolean {
 export interface LaneConnection {
 	// The junction's connection it draws.
 	connection: JunctionConnection;
+	inactive?: boolean;
 	from: LaneRef;
 	to: LaneRef;
 	fromPoint: Point;

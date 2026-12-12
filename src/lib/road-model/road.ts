@@ -4,6 +4,7 @@
 
 import {
 	area as areaOf,
+	close,
 	fromPath,
 	intersect,
 	offset,
@@ -322,7 +323,11 @@ export function hatchBar(path: RoadPath, d: number, left: number, right: number,
 	return toPath(quad(a, b, 0.25));
 }
 
-export function describeRoad(road: Road, cut: { start: EndCut; end: EndCut }): RoadDescription {
+export function describeRoad(
+	road: Road,
+	cut: { start: EndCut; end: EndCut },
+	roads?: Map<string, Road>
+): RoadDescription {
 	const { path } = road;
 	const length = path.length;
 	const rows = roadRows(road);
@@ -358,6 +363,27 @@ export function describeRoad(road: Road, cut: { start: EndCut; end: EndCut }): R
 
 	const surfaces: Ground[] = [];
 	const faults: Pt[] = [];
+	// Round exposed walking ends with a semicircle sharing the final section.
+	if (lanes.length && lanes.every(({ lane }) => isWalk(lane))) {
+		for (const end of ['start', 'end'] as const) {
+			if (cut[end].nose !== null) continue;
+			const row = end === 'start' ? rows[0] : rows.at(-1)!;
+			const lo = row.spans[0].left,
+				hi = row.spans.at(-1)!.right;
+			const direction = end === 'start' ? -1 : 1;
+			const radius = (hi - lo) / 2;
+			const arc = Array.from({ length: 13 }, (_, i) => {
+				const a = (Math.PI * i) / 12;
+				const p = offsetPoint(row.p, row.n, (lo + hi) / 2 + radius * Math.cos(a));
+				return offsetPoint(p, row.t, direction * radius * Math.sin(a));
+			});
+			surfaces.push({
+				role: 'walk',
+				material: lanes[0].lane.material,
+				shape: toRings([toPath(arc)], faults)
+			});
+		}
+	}
 	const hatched = new Map<number, Ground>();
 	// What a crossing reads: all roadway, the medians, and the other lanes in
 	// any other material than asphalt (a verge it is paved through; never a
@@ -409,6 +435,31 @@ export function describeRoad(road: Road, cut: { start: EndCut; end: EndCut }): R
 		roadway.push(...freed);
 		if (kept.length) noses.push({ span, r, from, to, shape: shaped });
 	});
+
+	// The host owns the shared ground, including the inner half of a slanted cap.
+	if (road.landings) {
+		const landings = Object.values(road.landings);
+		const hosts = landings.flatMap((landing) => {
+			const host = roads?.get(landing.road);
+			if (!host) return [];
+			const rows = roadRows(host);
+			const left = rows.map((r) => offsetPoint(r.p, r.n, r.spans[0].left));
+			const right = rows.map((r) => offsetPoint(r.p, r.n, r.spans.at(-1)!.right));
+			return [toPath([...left, ...right.reverse()])];
+		});
+		for (const s of surfaces) {
+			const rings =
+				'left' in s.shape ? [[...s.shape.left, ...[...s.shape.right].reverse()]] : s.shape;
+			let strip = rings.map(toPath);
+			// Round the narrow wedge left between a shallow path and its sidewalk.
+			if (s.lane && lanes.length === 1 && landings.some((l) => l.lane && !l.crosswalk)) {
+				const joined = union([...strip, ...hosts]);
+				const corners = subtract(close(joined, 0.45), joined).filter((r) => areaOf(r) > 0.01);
+				if (corners.length) strip = union([...strip, ...intersect(corners, offset(strip, 1))]);
+			}
+			s.shape = toRings(subtract(strip, hosts), faults);
+		}
+	}
 
 	// Crosswalks: straight across between their two sidewalks, square to the
 	// road at their middle, zebra over the roadway, a refuge where they cross a median, paving through any other
@@ -564,7 +615,6 @@ export function describeRoad(road: Road, cut: { start: EndCut; end: EndCut }): R
 		crossings,
 		...(signs.length && { signs }),
 		cut,
-		...(!lanes.some((s) => s.lane.role === 'vehicle') && { foot: true as const }),
 		faults
 	};
 }

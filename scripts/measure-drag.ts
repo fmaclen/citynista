@@ -9,7 +9,7 @@
 // inclusive ms per frame by function from a profile that leaves out the
 // render loop but for the rebuild it runs. SAVE=<prefix> keeps each
 // .cpuprofile. Each case also prints the work its second step's frame does
-// (road-model/work.ts), the frame unit/drag-work.test.ts holds to figures.
+// (road-model/work.ts).
 import { chromium, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';

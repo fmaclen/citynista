@@ -5,7 +5,7 @@ import type { GraphData } from '../src/lib/core/types';
 import { Drawing } from '../src/lib/road-model/drawing';
 import type { Pt } from '../src/lib/road-model/model';
 import { editorLook, liveGraph, openGraph, openScene, roadModel, screenAt } from './app';
-import { nodeOf } from '../unit/model';
+import { drawnEnd, nodeOf } from '../unit/model';
 import { RAMPS } from './ramps';
 
 // Crosswalk points (core/crosswalks.ts): drawing a footpath across a street
@@ -44,7 +44,7 @@ async function crosswalks(page: Page) {
 		if (!j || !('crosswalk' in j)) return [];
 		const cw = graph.nodes.find((c) => c.id === j.crosswalk)!;
 		const line = scene.road(cw.crosswalk!.road)!.crossings.find((c) => c.line.length === 2)!.line;
-		const joint = scene.place.joints.find((p) => p.id === n.id)!.at;
+		const joint = drawnEnd(scene, graph, n.id);
 		return [{ side: j.side, joint, end: line[j.side === 'left' ? 0 : 1] }];
 	});
 	return { graph, points: graph.nodes.filter((n) => n.crosswalk), ends };
@@ -102,8 +102,8 @@ test('a footpath drawn across a street leaves a crosswalk joined to its two piec
 	await page.keyboard.press('Delete');
 	const freed = await liveGraph(page);
 	expect(freed.nodes.filter((n) => n.crosswalk || n.joined)).toEqual([]);
-	const left = (await roadModel(page))!.joints;
-	for (const p of joints) expect(left.some((j) => gap(j.at, p) < 0.05)).toBe(true);
+	const left = freed.nodes;
+	for (const p of joints) expect(left.some((j) => gap(j, p) < 0.05)).toBe(true);
 	await page.keyboard.press('ControlOrMeta+z');
 	expect((await crosswalks(page)).ends).toHaveLength(2);
 });
@@ -457,8 +457,6 @@ test('a footpath end dragged on its own slides along the sidewalk it is joined t
 	expect(await drag({ x: 10, y: -15 }, { x: 24, y: -15 })).toBeUndefined();
 	const ends = (await liveGraph(page)).segments.flatMap((s) => [s.startNodeId, s.endNodeId]);
 	expect(ends.filter((id) => id === 'po')).toHaveLength(2);
-	// Drawn so at once: the dropped node's joint is gone from the drawing.
-	expect((await roadModel(page))!.joints.map((j) => j.id)).not.toContain('pj');
 });
 
 test('a crosswalk is as deep as the widest footpath joined to it', async ({ page }) => {

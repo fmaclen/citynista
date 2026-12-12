@@ -676,17 +676,6 @@ for (const arm of [
 ] as [number, number][][]) {
 	await road('Street', arm, { shift: true });
 }
-// The ring was drawn before the arms, so where they cross it a crosswalk is
-// placed on each by hand.
-await page.getByTitle('Crosswalk (click a road to lay one across it)').click();
-for (const [x, y] of [
-	[0, 185],
-	[-45, 230],
-	[45, 230],
-	[0, 275]
-] as const)
-	await click(x, y);
-await page.keyboard.press('Escape');
 await shot('10-roundabout');
 
 // ---- The wider town. Everything from here is drawn through helpers that

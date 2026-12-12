@@ -10,14 +10,7 @@ import {
 } from './connect';
 import { perimeter, type EndInfo, endsOf, linkSides } from './ends';
 import { crosses, dot, offsetPoint } from './geometry';
-import {
-	type Connection,
-	laneKey,
-	endKey,
-	type Control,
-	type Junction,
-	type Walkway
-} from './model';
+import { type Connection, laneKey, endKey, type Control, type Junction, isWalk } from './model';
 
 // Whether one road end carries on into the other with the same lanes: the
 // other's lanes mirrored, with in and out swapped.
@@ -38,7 +31,12 @@ export function sameLanes(a: EndInfo, b: EndInfo) {
 // Solve right of way from the actual movements, including edits. Signals,
 // crossings and through markings all consume the same pairs.
 export function priorityPairs(ends: EndInfo[], connections: Connection[]): Junction['priority'] {
-	const linked = new Set(connections.map((c) => endKey(c.from) + '|' + endKey(c.to)));
+	const incoming = new Set(ends.flatMap((e) => e.incoming.map((l) => laneKey(l.ref))));
+	const linked = new Set(
+		connections
+			.filter((c) => incoming.has(laneKey(c.from)))
+			.map((c) => endKey(c.from) + '|' + endKey(c.to))
+	);
 	// Prefer the drawn alignment, then matching lanes, then the least turn.
 	// Eligible turns are less than 90°, so these three ranks never overlap.
 	const candidates: { pair: [EndInfo, EndInfo]; score: number }[] = [];
@@ -93,15 +91,17 @@ export function priorityPairs(ends: EndInfo[], connections: Connection[]): Junct
 }
 
 // A sidewalk spans intervening mouths without sidewalks as a zebra crossing.
-export function defaultWalkways(ends: EndInfo[]): Walkway[] {
-	const walking = perimeter(ends).filter(({ end }) => end.walkLeft || end.walkRight);
+export function cornerConnections(ends: EndInfo[]): Connection[] {
+	const walking = perimeter(ends.filter((e) => e.roadway)).filter(
+		({ end }) => end.walkLeft || end.walkRight
+	);
 	if (walking.length < 2) return [];
-	const walks: Walkway[] = [];
+	const walks: Connection[] = [];
 	for (const [i, a] of walking.entries()) {
 		const b = walking[(i + 1) % walking.length];
 		const from = a.rightLeads ? a.end.walkRight : a.end.walkLeft;
 		const to = b.rightLeads ? b.end.walkLeft : b.end.walkRight;
-		if (from && to) walks.push({ id: a.end.key + '~' + b.end.key, a: from.ref, b: to.ref });
+		if (from && to) walks.push({ corner: a.end.key + '~' + b.end.key, from: from.ref, to: to.ref });
 	}
 	return walks;
 }
@@ -127,7 +127,7 @@ export function defaultCrossings(
 	ends: EndInfo[],
 	shortLink: (road: string) => boolean
 ): DefaultCrossing[] {
-	if (ends.length < 3 || junction.sides?.length) return [];
+	if (ends.filter((e) => e.roadway).length < 3 || junction.sides?.length) return [];
 	const through = new Set(junction.priority.flat());
 	const out: DefaultCrossing[] = [];
 	for (const end of ends) {
@@ -153,14 +153,16 @@ function applyEdits(ends: EndInfo[], defaults: Connection[], edits?: JunctionDat
 	const kept = new Map(defaults.map((c) => [connectionKey(c), c]));
 	for (const key of excluded) kept.delete(key);
 	if (edits.added?.length) {
-		const kinds = new Map(
-			ends.flatMap((e) => e.lanes.map((l) => [laneKey(l.ref), kindOf(l.lane)] as const))
-		);
+		const lanes = new Map(ends.flatMap((e) => e.lanes.map((l) => [laneKey(l.ref), l] as const)));
 		for (const c of edits.added) {
 			const key = connectionKey(c);
-			const kind = kinds.get(laneKey(c.from));
-			if (kind && kind === kinds.get(laneKey(c.to)) && !kept.has(key) && !excluded.has(key))
-				kept.set(key, c);
+			const a = lanes.get(laneKey(c.from)),
+				b = lanes.get(laneKey(c.to));
+			if (!a || !b || kindOf(a.lane) !== kindOf(b.lane) || kept.has(key) || excluded.has(key))
+				continue;
+			// A reversal can make a stored turn temporarily impossible. Keep the edit dormant.
+			if (a.flow === 'out' || b.flow === 'in' || endKey(a.ref) === endKey(b.ref)) continue;
+			kept.set(key, c);
 		}
 	}
 	return [...kept.values()];
@@ -204,6 +206,34 @@ export function solveJunction(
 	const sides = linkSides(junction, ends);
 	const automatic =
 		sides && ends.length > 2 ? sideConnections(sides, junction.anchors) : defaultConnections(ends);
+	if (!sides) {
+		automatic.push(...cornerConnections(ends));
+		// A branch without curbs joins its nearest sidewalk, or each of the
+		// other open branches when there is no street.
+		const sidewalks = ends
+			.filter((e) => e.roadway)
+			.flatMap((e) => [e.walkLeft, e.walkRight])
+			.filter((l) => !!l);
+		const branches = ends.filter((e) => !e.roadway);
+		for (const [i, branch] of branches.entries()) {
+			for (const lane of branch.lanes.filter((l) => isWalk(l.lane))) {
+				const distance = (l: typeof lane) =>
+					Math.hypot(l.point.x - lane.point.x, l.point.y - lane.point.y);
+				const pools = branches
+					.slice(i + 1)
+					.filter((e) => !sidewalks.length || dot(branch.frame.out, e.frame.out) < -0.7)
+					.map((e) => e.lanes.filter((l) => isWalk(l.lane)));
+				if (sidewalks.length) pools.push(sidewalks);
+				for (const pool of pools) {
+					if (!pool.length) continue;
+					const nearest = Math.min(...pool.map(distance));
+					for (const target of pool)
+						if (distance(target) <= nearest + 0.05)
+							automatic.push({ from: lane.ref, to: target.ref });
+				}
+			}
+		}
+	}
 	const connections = applyEdits(ends, automatic, edits);
 	const priority = sides ? [] : priorityPairs(ends, connections);
 	const control = sides
@@ -217,8 +247,7 @@ export function solveJunction(
 		...junction,
 		connections,
 		control,
-		priority,
-		walkways: sides ? [] : defaultWalkways(ends)
+		priority
 	};
 }
 

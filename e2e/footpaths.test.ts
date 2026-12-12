@@ -6,9 +6,6 @@ import { check } from '../src/lib/road-model/checks';
 import { Drawing } from '../src/lib/road-model/drawing';
 import { liveGraph, openEditor, openGraph, roadModel, saveCity, screenAt } from './app';
 
-// Footpaths drawn with the Path preset are a network of their own: they snap
-// and join only to footpaths, never share a node with a street, and are
-// paved node to node with a round joint at every node.
 // Centred east of the drawing, so the lane panel (top right) covers none of it.
 const toScreen = screenAt(3, { x: 40, y: 0 });
 
@@ -58,12 +55,9 @@ test('footpaths meet three ways, at a sharp angle and on a sidewalk, paved witho
 	expect(roadsAt(-50, -40)).toBe(2);
 	expect(roadsAt(50, 4.5)).toBe(1);
 
-	// Nothing of the paths is a junction: each of their nodes is a joint.
 	const place = (await roadModel(page))!;
-	expect(place.junctions).toHaveLength(0);
-	const street = graph.segments.find((s) => carries(s.lanes))!;
-	const paths = graph.nodes.filter((n) => ![street.startNodeId, street.endNodeId].includes(n.id));
-	expect(place.joints.map((j) => j.id).sort()).toEqual(paths.map((n) => n.id).sort());
+	const fork = place.junctions.find((j) => j.id === at(30, -40).id)!;
+	expect(fork.connections).toHaveLength(3);
 	expect(check(new Drawing(place))).toEqual([]);
 	await page.screenshot({ path: 'test-results/footpaths-joints.png' });
 	// Close up, for the eye: three ways, the sharp angle, the slanted end.
@@ -191,7 +185,9 @@ test('a draw whose brush changes kind starts over, leaving the map as it was', a
 	expect(near(graph, 30, -60).map((n) => n.id)).toContain(street.startNodeId);
 });
 
-test('a footpath node opens no lane connector', async ({ page }) => {
+test('a path bend opens its connections in place and Escape returns to selection', async ({
+	page
+}) => {
 	await openEditor(page, 'topdown&model&cam=40,0,3');
 	await page.locator('nav').getByRole('button', { name: 'Path' }).click();
 	await page.getByRole('button', { name: 'Straight', exact: true }).click();
@@ -199,7 +195,9 @@ test('a footpath node opens no lane connector', async ({ page }) => {
 	await page.keyboard.press('Escape');
 	const corner = toScreen(30, 0);
 	await page.mouse.dblclick(corner.x, corner.y);
-	// Still selecting: a click on a path selects it.
+	await page.locator('canvas').click({ position: toScreen(15, 0) });
+	await expect(page.locator('aside')).not.toBeVisible();
+	await page.keyboard.press('Escape');
 	await page.locator('canvas').click({ position: toScreen(15, 0) });
 	await expect(page.locator('aside')).toBeVisible();
 });
@@ -272,4 +270,38 @@ test('a footpath drawn onto a street joins its sidewalk, carrying a dead end’s
 	}
 	await page.mouse.move(640, 700);
 	await page.screenshot({ path: 'test-results/footpaths-sidewalks.png' });
+});
+
+test('drawing across a street seam makes one junction with a continuous striped path', async ({
+	page
+}, info) => {
+	const lanes = createLanesFrom('street');
+	await openGraph(
+		page,
+		{
+			nodes: [
+				{ id: 'w', x: -55, y: 0 },
+				{ id: 'm', x: 0, y: 0 },
+				{ id: 'e', x: 55, y: 0 }
+			],
+			segments: [
+				{ id: 'west', startNodeId: 'w', endNodeId: 'm', lanes },
+				{ id: 'east', startNodeId: 'm', endNodeId: 'e', lanes }
+			]
+		},
+		'topdown&model&cam=0,0,6'
+	);
+	const at = screenAt(6);
+	const canvas = page.locator('canvas');
+	await page.locator('nav').getByRole('button', { name: 'Path' }).click();
+	await canvas.click({ position: at(0, -20) });
+	await canvas.click({ position: at(0, 20) });
+	await page.keyboard.press('Escape');
+	await page.mouse.move(80, 80);
+	const scene = new Drawing((await roadModel(page))!);
+	expect(check(scene)).toEqual([]);
+	const center = scene.node('m')!;
+	expect(center.ends).toHaveLength(4);
+	expect(center.crossings.filter((c) => c.runs.some((r) => r.kind === 'zebra'))).toHaveLength(1);
+	await page.screenshot({ path: info.outputPath('shared-crossing.png') });
 });

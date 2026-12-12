@@ -1,18 +1,18 @@
+import { flowAt } from '../core/lane-types';
 import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
 import { setControlPoint, type Segment, type Node, type Graph } from '../core/graph';
 import type { JoinData, Lane } from '../core/types';
 import { getTotalWidth, laneLayout, oneWay, reverseLanes } from '../core/lane-template';
-import { applyParallel, folded, laneCentre, traceRoad } from '../core/parallel';
+import { applyParallel, laneCentre, traceRoad } from '../core/parallel';
 import { splitSegment } from '../core/crossings';
 import { CORNER_PX, measureRoads } from '../core/measure';
-import { nodePoint, roadAt, type Pt } from '../core/road-line';
+import { folded, nodePoint, roadAt, type Pt } from '../core/road-line';
 import { segmentEnds, attachToEdge } from '../core/attach';
 import { ghostCursor, joinMarks, roadGhost, type Arrow, type Join } from './ghost';
 import { endPlaces, placeAt, sidePlaces } from './lane-places';
 import { clearDrawIndex, directionFrom, endpointAt, roadSnapAt } from './picking';
 import { commitEdit, originAt, type RoadEdit } from './placement';
-import { carries } from '../core/lane-types';
 
 // Shift snaps the pending direction to 22.5° increments — or exactly onto
 // the tangent of the road being extended when that is closer.
@@ -48,21 +48,12 @@ type SnapResult = Pt &
 		| { kind: 'free'; edge?: undefined }
 		| { kind: 'join'; join: JoinData; edge?: undefined }
 	);
-// A new road runs with the road it meets, and takes a place on its lanes,
-// while it leaves within 30° of that road's direction (the line from its
-// place there to its other end); turned further it crosses, a plain junction
-// at the road's middle. Two roads at a node carry on through it, one road
-// for a third to run beside, while they leave it within 30° of opposite ways.
 const RUN_WITH = Math.cos(Math.PI / 6);
 // Zoomed out, only the middle of a road attaches: at its end once a lane is
 // narrower than this on screen, too narrow to pick; along it once its
 // roadway is narrower than EDGE_MIN_PX, its edges too close to its middle.
 const PLACE_MIN_PX = 8;
 const EDGE_MIN_PX = 16;
-// How far into a road from its end the arrows on the lanes taken sit, clear
-// of the node's ring and never past the road's middle, and the least there
-// is between two arrows along the pending road, room for its length between
-// them (core/measure.ts), on screen.
 const LANE_ARROW_PX = 34;
 const ARROW_GAP_PX = 90;
 
@@ -72,12 +63,6 @@ const unit = (from: Pt, to: Pt) => {
 	return l > 1e-9 ? { x: (to.x - from.x) / l, y: (to.y - from.y) / l } : null;
 };
 
-// The way a new road's traffic must run at an edge to go with the lane
-// there, `out` being its direction out of the node; null if the lane runs
-// both ways. At a road's end: away from the node if the lane runs out of
-// the road there, toward it if the lane runs in. Along a road (a node it
-// carries on through): leaving the way the lane runs (a diverge), arriving
-// against it (a merge).
 const wayAt = (edge: Edge, out: Pt): Way | null => {
 	if (!edge.flow) return null;
 	const k = edge.inward ? -dot(edge.flow, edge.inward) : dot(edge.flow, out);
@@ -113,21 +98,11 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	let startNodeId: string | null = editor.takeDrawAnchor();
 	// Whether the first click cut a road to start from (undone on cancel).
 	let cutForStart = false;
-	// Where the click that started the pending road was, when it was on a
-	// road or its node, and the place on its lanes the road starts from: read
-	// afresh for every far end tried (startPlace), since the way the road
-	// leaves decides whether it takes one.
 	let startAt: Pt | null = null;
 
 	// Whether the last road laid in this chain runs forward (one-way only):
 	// the next one carries its traffic on.
 	let chainForward: boolean | null = null;
-	// The roads laid in this chain so far while nothing they join has asked
-	// which way their traffic runs (each as it is now, in pieces where it was
-	// laid across another road): they run as drawn, until a later road of the
-	// chain joins a lane, which turns them all to run with it. Empty once one
-	// of them is gone (cut by a later road of the chain crossing it): the chain
-	// then runs as its last road does, as if that had been asked.
 	let chainFree: string[] = [];
 	let shiftHeld = false;
 	// Cmd (Ctrl elsewhere) held: no node, road or grid snapping.
@@ -139,19 +114,19 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// For the hints: whether a piece was laid in this chain, and how the
 	// pending one lies, null while none shows.
 	let chained = false;
-	let pending: { snapped: boolean; curved: boolean; parallel?: boolean; blocked?: boolean } | null =
-		null;
+	let pending: {
+		snapped: boolean;
+		curved: boolean;
+		parallel?: boolean;
+		blocked?: boolean;
+		conflict?: boolean;
+	} | null = null;
 
 	const ghost = roadGhost(editor);
 	const cursor = ghostCursor(editor);
 	const marks = joinMarks(editor);
 
 	const worldPerPixel = () => editor.sceneManager.worldPerPixel();
-
-	// Whether the road being drawn is a car road: its ends snap to car roads
-	// and their nodes only, a footpath's to footpaths, or join a car road's
-	// side or a crosswalk's end (footJoinAt in picking.ts).
-	const drawsCar = () => carries(editor.activeBrush?.lanes ?? []);
 
 	const continuationTangentAt = (nodeId: string) => {
 		const node = editor.graph.nodes.get(nodeId);
@@ -188,10 +163,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		return { x: anchorX + Math.cos(best) * distance, y: anchorY + Math.sin(best) * distance };
 	};
 
-	// Automatic curves put the control point on a continuation tangent ray
-	// where it meets the chord's perpendicular bisector — an arc-like curve
-	// that leaves the previous road without a kink. Too sharp an angle falls
-	// back to straight.
 	const smoothControl = (
 		sx: number,
 		sy: number,
@@ -264,10 +235,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		return null;
 	}
 
-	// The place a new road takes on a road's lanes (modes/lane-places.ts), at
-	// line parameter t of that road; null where it attaches at the middle.
-	// `toward` is the new road's other end, where it has one yet. `starting`:
-	// the new road starts here.
 	const attachAt = (
 		segment: Segment,
 		t: number,
@@ -277,15 +244,15 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		starting: boolean,
 		inward: Pt | null = null
 	) => {
-		// A footpath never attaches at an edge.
-		const at = drawsCar() ? roadAt(editor.graph, segment, t) : null;
+		const at = roadAt(editor.graph, segment, t);
 		// With no other end yet, a road's end offers its lanes and a road's
 		// side its middle.
 		if (!at || (!toward && !inward)) return null;
 		const wpp = worldPerPixel();
-		const roadway = laneLayout(segment.lanes).kerb;
+		const { kerb: roadway, tracks, primary } = laneLayout(segment.lanes);
+		if (!inward && primary !== 'vehicle') return null;
 		const narrow = inward
-			? segment.lanes.some((l) => l.role === 'vehicle' && l.width < PLACE_MIN_PX * wpp)
+			? tracks.some((lane) => lane.hi - lane.lo < PLACE_MIN_PX * wpp)
 			: roadway.hi - roadway.lo < EDGE_MIN_PX * wpp;
 		if (narrow) return null;
 		const brush = editor.activeBrush?.lanes ?? [];
@@ -380,7 +347,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	const resolveTarget = (p: Pt, start: (Pt & { id: string }) | null): SnapResult => {
 		if (!freeHeld) {
 			const brush = editor.activeBrush?.lanes ?? [];
-			const car = carries(brush);
 			const from = start ? (startPlace(null)?.point ?? start) : null;
 			const onNode = (n: Node): SnapResult => ({
 				kind: 'node',
@@ -388,10 +354,10 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				...nodePoint(editor.graph, n),
 				edge: nodeAttach(n, p.x, p.y, from, !from)
 			});
-			const { node, foot } = endpointAt(editor, p, car, getTotalWidth(brush));
+			const { node, foot } = endpointAt(editor, p, brush, getTotalWidth(brush));
 			if (node) return onNode(node);
 			if (foot) return { kind: 'join', ...foot };
-			const snap = roadSnapAt(editor, p, car);
+			const snap = roadSnapAt(editor, p, brush);
 			if (snap?.end) return onNode(snap.end);
 			if (snap) {
 				const { segment, t, line, shown } = snap;
@@ -434,11 +400,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		return node.id;
 	};
 
-	// Records a new road's end as attached at the place picked there: at an
-	// edge as the side it is attached on, between the edges as the shift that
-	// puts its roadway's middle there. Both are read against the road's own
-	// direction out of the node, curve and all (core/attach.ts), so they are
-	// worked out once that curve is set.
 	const attach = (graph: Graph, nodeId: string, segment: Segment, edge: Edge | null) => {
 		const node = graph.nodes.get(nodeId);
 		if (!edge || !node) return;
@@ -457,10 +418,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		attachToEdge(graph, segment, nodeId, edge.lit.road, edge.across);
 	};
 
-	// The way a node asks a one-way road joining it to run there: away from
-	// it ('leave') where all its vehicle lanes run into it, toward it
-	// ('arrive') where all of them run out; null where its traffic runs both
-	// ways or it has none.
 	const carriesOn = (nodeId: string) => {
 		let arrive = false;
 		let leave = false;
@@ -468,8 +425,9 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			const segment = editor.graph.segments.get(id);
 			for (const lane of segment?.lanes ?? []) {
 				if (lane.role !== 'vehicle') continue;
-				if (lane.direction === 'bidirectional') return null;
-				if ((segment!.startNodeId === nodeId) === (lane.direction === 'forward')) leave = true;
+				const flow = flowAt(lane, segment!.startNodeId === nodeId ? 'start' : 'end');
+				if (flow === 'both') return null;
+				if (flow === 'out') leave = true;
 				else arrive = true;
 			}
 		}
@@ -477,17 +435,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		return arrive === leave ? null : asks;
 	};
 
-	// The pending road's lanes and whether its traffic runs forward (null:
-	// both ways). Which way a one-way preset runs is asked by what its ends
-	// join, never by which end was drawn first: a lane it attaches at, which
-	// hands its traffic on to the road or takes the road's (the preset turned
-	// round for this road if it must be); failing a lane, a node whose traffic
-	// all runs one way, or the road before it in the chain. With one end
-	// asking, the road runs as that end asks. With neither, it runs the way it
-	// is drawn.
-	// `blocked`: its two ends ask for opposite ways, and the click lays
-	// nothing. `asked`: an end asked. `turned`: the roads of this chain laid
-	// while nothing asked, which the click turns round to run with this one.
 	const plan = (
 		startNode: Pt & { id: string },
 		target: SnapResult,
@@ -533,10 +480,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		};
 	};
 
-	// Lays the pending road into `graph` as a click lays it: its end node
-	// (cutting a road under it), the road, the edges its ends attach at, and
-	// its curve, and turns round the roads of its chain that are to run with
-	// it (`turned`).
 	const layRoad = (
 		graph: Graph,
 		start: Pt & { id: string },
@@ -557,7 +500,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			const earlier = graph.segments.get(id);
 			if (earlier) graph.editSections([earlier], reverseLanes(earlier.lanes));
 		}
-		// Its own nodes, where it met the other kind of road (Graph.keepKinds).
 		const endId = segment.endNodeId;
 		if (control) setControlPoint(segment, control.x, control.y);
 		// Edges first: an end attached at one moves there, turning the road and
@@ -577,6 +519,15 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				control.x + (a.x - start.x) + (b.x - target.x),
 				control.y + (a.y - start.y) + (b.y - target.y)
 			);
+		}
+		// Two tangent rays can meet too close to one end for the lane to fit.
+		// Keep the chosen edge tangent and ease the automatic continuation.
+		if (control && !flipped && !!startEdge !== !!target.edge && folded(graph, segment)) {
+			const { a, b } = segmentEnds(graph, segment)!;
+			const [from, to] = startEdge ? [a, b] : [b, a];
+			const tangent = unit(from, { x: segment.controlX!, y: segment.controlY! });
+			const eased = tangent && smoothControl(from.x, from.y, tangent, to.x, to.y);
+			if (eased) setControlPoint(segment, eased.x, eased.y);
 		}
 		for (const { id, edge } of ends) if (edge?.shift) attach(graph, id, segment, edge);
 		return [segment];
@@ -671,8 +622,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const arrows: Arrow[] = [];
 		editor.readout = [];
 		ghost.preview(edit, (graph, segment) => {
+			blocked ||= folded(graph, segment);
 			if (trace) {
-				blocked = folded(graph, segment);
 				cursor.place(laneCentre(graph, segment, trace, trace.backward ? 0 : 1), true);
 			}
 			const reach = CORNER_PX * worldPerPixel();
@@ -703,7 +654,13 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		});
 		ghost.point(arrows);
 		ghost.block(blocked);
-		pending = { snapped: target.kind !== 'free', curved: !!control, parallel: !!trace, blocked };
+		pending = {
+			snapped: target.kind !== 'free',
+			curved: !!control,
+			parallel: !!trace,
+			blocked,
+			conflict: flow?.blocked
+		};
 		return blocked ? null : { kind: 'road' as const, edit, flow };
 	};
 
@@ -799,10 +756,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		if (lastWorld) updatePreview(lastWorld.x, lastWorld.z);
 	};
 
-	// None until a road is under way. Then the key that reshapes the piece as
-	// it lies: F while it curves, else Shift while its end is on open ground;
-	// ⌘/Ctrl while its end is caught on a road or node. Last, Tab for the
-	// first piece of a road and Esc for every one after it.
 	const hints = () => {
 		if (startNodeId === null) return [];
 		if (pending?.parallel)
@@ -826,6 +779,15 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				? [{ keys: ['Shift'], label: 'Snap the direction' }]
 				: [];
 		return [
+			...(pending?.blocked
+				? [
+						{
+							keys: [],
+							warning: true,
+							label: pending.conflict ? 'Lanes face opposite ways' : 'Inside edge folds over'
+						}
+					]
+				: []),
 			...reshape,
 			...(pending?.snapped ? [{ keys: ['Mod'], label: 'No snapping' }] : []),
 			chained

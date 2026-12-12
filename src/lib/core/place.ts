@@ -1,9 +1,3 @@
-// Each segment becomes a road with one cross-section. Two or more car
-// roads meeting at a node form a junction. Roads stop short of
-// their junctions by a setback worked out here, so the junction has room for
-// its curb corners or for lanes to find their way across; the junction's
-// connections are the defaults plus the user's edits stored on the node.
-
 import {
 	APPROACH_PAINT,
 	CROSSING_DEPTH,
@@ -19,7 +13,6 @@ import {
 	type DrawnJunction,
 	type End,
 	endKey,
-	type Joint,
 	type Junction,
 	type Place,
 	type Pt,
@@ -30,18 +23,9 @@ import { laneLayout } from './lane-template';
 import { segmentEnds } from './attach';
 
 import type { Graph, Segment } from './graph';
-import { carries } from './lane-types';
-import { crossingPlace, crosswalkAt, crosswalkKey, joinedAt } from './road-line';
+import { crossingPlace, crosswalkAt, crosswalkKey, joinedAt, sidewalkOn } from './road-line';
 import type { Drawn, ShownCrosswalk, Span } from './road-line';
-import {
-	type Curve,
-	curveOf,
-	distanceAt,
-	headingFrom,
-	station,
-	pointAt,
-	STEPS
-} from '../geometry/alignment';
+import { curveOf, distanceAt, headingFrom, station, pointAt, STEPS } from '../geometry/alignment';
 import { crosswalkDepth, gapBetween, leastDepth, metWidths, sameCrossing } from './crosswalks';
 import { type Arm, linkSetbacks, parting, setbacks, taperFor } from './setbacks';
 import type { Control, JunctionCrossing, JunctionData } from './types';
@@ -55,21 +39,6 @@ function trim(road: Road, from: number, back: number): Road {
 		offset: road.offset + (road.lean ?? 0) * from,
 		key: road.key + '@' + from + ':' + back
 	};
-}
-
-// A footpath node's joint (Joint in road-model/model.ts), read off the
-// widest footpath ending there: centred where its end shows, as wide as it,
-// in the surface of its widest lane. Footpaths are paved node to node and
-// never trimmed (only car roads are arms of a node), so the joint is all
-// that fills the notch between paths meeting at an angle, or rounds off a
-// path's end.
-function jointOf(id: string, segment: Segment, curve: Curve, end: End): Joint {
-	const at = station(segment, curve, end === 'start' ? 0 : 1).point;
-	const lanes = segment.lanes;
-	const widest = lanes.reduce((a, b) => (b.width > a.width ? b : a));
-	const width = segment.totalWidth;
-
-	return { id, at, width, material: widest.material, roads: [] as string[] };
 }
 
 // A taper never eats the last of its road: at least this much is left beyond
@@ -96,16 +65,7 @@ export function carriesOn(a: Segment, aEnd: End, b: Segment, bEnd: End) {
 	);
 }
 
-// The way a road attached at an edge heads off from its node, which decides
-// the side of the node it goes with: its heading where it has got clear of
-// the node, the first point out along it where none of its width lies over
-// what stands side by side at the node (the roads it joins, `hosts`, carried
-// straight on along `lead`, and its own place beside them). A curve arriving
-// across the road it joins can point either way before that; from there on
-// it has settled which way it came from. A road that never gets clear is
-// read where it leaves the node. Only the roads' lines and widths are read, never a
-// trim or a picked distance: the trims follow from the connections this
-// decides, and the answer is the same at any scale.
+// Classify a curved ramp by its heading once it clears the host.
 function wayOf(arm: Arm, lead: Arm, hosts: Arm[]) {
 	const { curve, end } = arm;
 	if (!curve.c) return arm.out;
@@ -140,8 +100,6 @@ function clearOf(groups: [Arm[], Arm[]], attached: NonNullable<JunctionData['sid
 			const half = (arm.full.hi - arm.full.lo) / 2;
 			// A shallow fork needs room to pave the seam even when lane centres line up.
 			reach = Math.max(reach, 2 * half * dot(arm.out, group[0].out));
-			// Whether it lies over a road it joins, a fraction u of the way
-			// along it from the node.
 			const over = (u: number) => {
 				const p = pointAt(curve, end === 'start' ? u : 1 - u);
 				const heading = headingFrom(curve, end, u);
@@ -159,15 +117,10 @@ function clearOf(groups: [Arm[], Arm[]], attached: NonNullable<JunctionData['sid
 					);
 				});
 			};
-			// How far along it from the node a fraction u of it is.
 			const distance = (u: number) => {
 				const d = distanceAt(curve, end === 'start' ? u : 1 - u);
 				return end === 'start' ? d : curve.length - d;
 			};
-			// Its sampled points from the node on: the first that lies over a
-			// road (within its own width or so of the node, or it never does),
-			// then the first after that which is clear, then the point between
-			// that one and the one before where it gets clear.
 			let i = 0;
 			while (i < STEPS && !over(i / STEPS) && distance(i / STEPS) <= 2 * half + 1) i++;
 			if (!over(i / STEPS)) continue;
@@ -188,12 +141,6 @@ function clearOf(groups: [Arm[], Arm[]], attached: NonNullable<JunctionData['sid
 	});
 }
 
-// A node's two sides, when its lanes find their way across it from one to
-// the other instead of meeting at a junction: two roads, or roads attached
-// at an edge (`sides`) beside the ones they join, each with the road going
-// its way. Each side is led by a road not attached at an edge where there is
-// one. This is the one place the sides are decided: the junction carries
-// them (`Junction.link`) to its connections and its drawing.
 function linkGroups(arms: Arm[], sides: JunctionData['sides']): [Arm[], Arm[]] | null {
 	// Connections and setbacks measure across the leading road. Keep the
 	// chosen host first even when splitting it changes the arm order.
@@ -221,11 +168,6 @@ function linkGroups(arms: Arm[], sides: JunctionData['sides']): [Arm[], Arm[]] |
 	return [a, b];
 }
 
-// A node's junction: its ends, its connections (the defaults, less those
-// removed by hand, plus those added by hand) and its approaches, read off
-// the roads in `roadsById`. Roads attached at an edge are anchored where their
-// drawn ends lie. A node of two sides (`groups`) carries them, so its
-// connections here and its drawing later sort its roads the same way.
 function junctionOf(
 	nodeId: string,
 	arms: Arm[],
@@ -239,7 +181,6 @@ function junctionOf(
 		ends,
 		connections: [],
 		priority: [],
-		walkways: [],
 		control: {}
 	};
 	const keys = (group: Arm[]) => group.map((a) => endKey({ road: a.segment.id, end: a.end }));
@@ -269,10 +210,6 @@ export interface Derived extends Drawn {
 	crossings: Map<string, NodeCrossing[]>;
 }
 
-// How a crosswalk point `depth` deep, `at` metres along its built road
-// (`geo`, spanning `span`), is drawn: square across the road's whole width
-// there. Null on a road too short to have room for it (crossingRoom in
-// road-model/approach.ts).
 export function crosswalkShown(geo: Road, span: Span, at: number, depth: number) {
 	if (span.length < 2 * crossingRoom(depth)) return null;
 	const f = frameAt(geo.path, at);
@@ -306,38 +243,42 @@ type Band = { node: string; road: string; at: number; depth: number; control?: C
 const unchanged = (a: unknown[], b: unknown[]) =>
 	a.length === b.length && a.every((x, i) => x === b[i]);
 
-export class PlaceBuilder {
+export class Network {
 	private junctionCache = new Map<string, { key: string; junction: Junction }>();
 	// One immutable section and one measured curve per road, shared by
 	// previews, untrimmed junction approaches, street surfaces and paths.
-
 	private sources = new WeakMap<Segment, Road>();
 	// Each junction's default crossings, kept while it and the links it ends
 	// stay the same.
-	private crossingCache = new Map<string, { key: string; list: NodeCrossing[] }>();
+	private crossingCache = new Map<
+		string,
+		{
+			key: string;
+			list: NodeCrossing[];
+			applied: { road: string; band: NonNullable<Road['crossings']>[number] }[];
+		}
+	>();
+	private approachesByRoad = new WeakMap<Road, Partial<Record<End, string>>>();
 	// Whether a short road's two junctions touch (they merge), by road id,
 	// kept while both junctions stay the same.
 	private touching = new Map<string, { key: string; touching: boolean }>();
-	// How far each junction reaches along each of its roads (parting), by the
-	// road's place among its arms.
-	private parts = new Map<string, { key: string; reach: number[] }>();
+	private measured = new Map<
+		string,
+		{
+			inputs: unknown[];
+			arms: Arm[];
+			groups: [Arm[], Arm[]] | null;
+			stops: number[];
+			reach: number[];
+		}
+	>();
 	private version = 0;
-	// Each node of two sides' junction, read off its whole roads, with the
-	// taper its connections' shifts need, the shortest it may be set to, and
-	// how far it reaches along each side at least (clearOf). Kept while those
-	// roads and the node's stored edits stay the same.
 	private linkCache = new Map<
 		string,
 		{ key: string; junction: Junction; need: number; least: number; clear: number[] }
 	>();
 	// Each stage's last output, kept while what it read stays the same.
 	private lastApproaches: { inputs: unknown[]; built: Approaches } | null = null;
-	private lastFeet: {
-		inputs: unknown[];
-		roads: Road[];
-		roadsById: Map<string, Road>;
-		joints: Joint[];
-	} | null = null;
 	private lastCrossed: {
 		inputs: unknown[];
 		roads: Road[];
@@ -373,11 +314,6 @@ export class PlaceBuilder {
 		return text;
 	}
 
-	// A node of two sides read at the node itself, off its roads untrimmed,
-	// so the trims its taper sets never feed back into it. The key holds
-	// each arm's whole-road number in arm order (which covers every heading,
-	// anchor and lane that sorting its roads into sides and pairing their
-	// lanes read) and the node's stored edits.
 	private linkOf(
 		nodeId: string,
 		arms: Arm[],
@@ -401,21 +337,67 @@ export class PlaceBuilder {
 	}
 
 	private crossingsAt(
+		graph: Graph,
 		nodeId: string,
-		junction: Junction,
+		junction: Junction | undefined,
 		roadsById: Map<string, Road>,
+		spans: Map<string, Span>,
 		shortLink: (road: string) => boolean,
-		junctionKey: string
+		junctionKey?: string
 	) {
-		const key = `${junctionKey}|${junction.ends.map((e) => shortLink(e.road)).join()}`;
+		const key = junction
+			? `${junctionKey}|${junction.ends.map((e) => shortLink(e.road)).join()}`
+			: '';
 		const cached = this.crossingCache.get(nodeId);
-		if (cached?.key === key) return cached;
-		const list: NodeCrossing[] = defaultCrossings(
-			junction,
-			endsOf(junction, roadsById),
-			shortLink
-		).map((d) => ({ road: d.end.ref.road, end: d.end.ref.end, lanes: d.lanes, on: d.on }));
-		return { key, list };
+		if (key && cached?.key === key) return cached;
+		const stored = graph.nodes.get(nodeId)?.junction?.crossings ?? [];
+		const defaults = junction
+			? defaultCrossings(junction, endsOf(junction, roadsById), shortLink).map((d) => ({
+					road: d.end.ref.road,
+					end: d.end.ref.end,
+					lanes: d.lanes,
+					on: d.on
+				}))
+			: [];
+		const list: NodeCrossing[] = [
+			...defaults.map((d) => {
+				const s = stored.find(sameCrossing(d));
+				return { ...d, ...s, on: s?.on ?? d.on };
+			}),
+			...stored
+				.filter((s) => !defaults.some(sameCrossing(s)))
+				.map((s) => ({ ...s, on: s.on ?? true }))
+		];
+		const applied = [];
+		for (const c of list) {
+			const span = spans.get(c.road);
+			const segment = graph.segments.get(c.road);
+			if (!span || !segment || !c.lanes.every((id) => segment.lanes.some((l) => l.id === id)))
+				continue;
+			const least = leastDepth(metWidths(graph, segment, { lanes: c.lanes }));
+			const depth = crosswalkDepth(least, c.depth, span.length);
+			const room = crossingRoom(depth);
+			if (span.length < 2 * room) continue;
+			c.place = crossingPlace(c, span, room);
+			if (c.on)
+				applied.push({
+					road: c.road,
+					band: {
+						node: nodeId,
+						end: c.end,
+						at: c.place,
+						lanes: c.lanes,
+						...(depth !== CROSSING_DEPTH && { depth })
+					}
+				});
+		}
+		return { key, list, applied };
+	}
+
+	private approachKey(road: Road, end: End) {
+		let keys = this.approachesByRoad.get(road);
+		if (!keys) this.approachesByRoad.set(road, (keys = {}));
+		return (keys[end] ??= crossingsAtEnd(road, road.path.length, end));
 	}
 
 	private lay(graph: Graph, segments: Segment[]) {
@@ -457,43 +439,32 @@ export class PlaceBuilder {
 				this.sources.set(segment, road);
 			}
 			whole.set(id, road);
-			inputs.push(road, startNodeId, endNodeId);
+			inputs.push(road, startNodeId, endNodeId, segment.startOrigin, segment.endOrigin);
 		}
 		return { whole, inputs };
 	}
 
-	// The drawing in stages: the car roads; `settle`, which places the
-	// crosswalk points and the footpath ends joined to the car roads, run
-	// every build; the car roads' crosswalk bands and junctions as drawn
-	// (`crossed`); and the footpaths, which run to where those ends were
-	// placed. Each stage but `settle` is skipped while what it reads is
-	// unchanged.
-	build(graph: Graph): Derived {
-		const carRoads: Segment[] = [];
-		const footpaths: Segment[] = [];
-		for (const segment of graph.segments.values())
-			(carries(segment.lanes) ? carRoads : footpaths).push(segment);
-		const built = this.approaches(graph, carRoads);
-		const { shown, bands } = this.settle(graph, built);
-		const crossed = this.crossed(built, bands);
-		const paths = this.joinedPaths(graph, footpaths);
-		const place: Place = {
-			roads: [...crossed.roads, ...paths.roads],
-			junctions: crossed.junctions,
-			joints: paths.joints
-		};
-		const roadsById = new Map([...crossed.roadsById, ...paths.roadsById]);
+	update(graph: Graph): Derived {
+		const segments = [...graph.segments.values()];
+		let built = this.approaches(graph, segments);
+		const { shown, bands, moved } = this.settle(graph, built);
+		// Anchors depend on the trimmed host. Resolve their incident ends
+		// against that same frame before exposing any geometry to the editor.
+		if (moved) built = this.approaches(graph, segments);
+		const { roads, roadsById, junctions: drawn } = this.crossed(graph, built, bands, shown);
 		const { junctions, crossings, spans } = built;
-		return { place, roadsById, junctions, crossings, spans, shown };
+		return { place: { roads, junctions: drawn }, roadsById, junctions, crossings, spans, shown };
 	}
 
-	// The car roads, each trimmed back from its nodes, and the junctions
-	// they meet at. Only car roads are arms of a node, so a footpath node is
-	// no junction.
 	private approaches(graph: Graph, segments: Segment[]): Approaches {
 		const { whole, inputs } = this.lay(graph, segments);
 		for (const s of segments)
-			inputs.push(graph.nodes.get(s.startNodeId)?.junction, graph.nodes.get(s.endNodeId)?.junction);
+			for (const id of [s.startNodeId, s.endNodeId]) {
+				const node = graph.nodes.get(id);
+				inputs.push(node?.junction, node?.joined);
+				if (node?.joined && 'crosswalk' in node.joined)
+					inputs.push(graph.nodes.get(node.joined.crosswalk)?.crosswalk);
+			}
 		inputs.push(this.held);
 		if (this.lastApproaches && unchanged(this.lastApproaches.inputs, inputs))
 			return this.lastApproaches.built;
@@ -505,42 +476,60 @@ export class PlaceBuilder {
 		// two roads, or roads attached at an edge with the ones they join.
 		const links = new Map<string, [Arm[], Arm[]]>();
 
+		const measured: typeof this.measured = new Map();
 		for (const node of graph.nodes.values()) {
-			const arms: Arm[] = [];
+			if (node.connectedSegments.length < 2) continue;
+			const inputs: unknown[] = [node.junction?.sides];
 			for (const id of node.connectedSegments) {
-				const segment = graph.segments.get(id);
-				const curve = whole.get(id)?.path.curve;
-				if (!segment || !curve) continue;
-				const end: End = segment.startNodeId === node.id ? 'start' : 'end';
-				const { outer, kerb } = laneLayout(segment.lanes);
-				const origin = end === 'start' ? segment.startOrigin : segment.endOrigin;
-				const at = station(segment, curve, end === 'start' ? 0 : 1);
-				const off = at.shift + (origin ? dot(origin, at.normal) : 0);
-				const out = end === 'start' ? at.tangent : { x: -at.tangent.x, y: -at.tangent.y };
-				arms.push({
-					segment,
-					curve,
-					end,
-					out,
-					n: at.normal,
-					full: { lo: outer.lo + off, hi: outer.hi + off },
-					roadway: { lo: kerb.lo + off, hi: kerb.hi + off },
-					half: outer.hi + Math.abs(off),
-					walks: kerb.lo > outer.lo + 0.05 || kerb.hi < outer.hi - 0.05
-				});
+				const segment = graph.segments.get(id)!;
+				inputs.push(
+					whole.get(id),
+					segment.startNodeId,
+					segment.endNodeId,
+					segment.startOrigin,
+					segment.endOrigin
+				);
 			}
-			if (arms.length < 2) continue;
+			let entry = this.measured.get(node.id);
+			if (!entry || !unchanged(inputs, entry.inputs)) {
+				const arms: Arm[] = [];
+				for (const id of node.connectedSegments) {
+					const segment = graph.segments.get(id);
+					const curve = whole.get(id)?.path.curve;
+					if (!segment || !curve) continue;
+					const end: End = segment.startNodeId === node.id ? 'start' : 'end';
+					const { outer, kerb, primary } = laneLayout(segment.lanes);
+					const origin = end === 'start' ? segment.startOrigin : segment.endOrigin;
+					const at = station(segment, curve, end === 'start' ? 0 : 1);
+					const off = at.shift + (origin ? dot(origin, at.normal) : 0);
+					const out = end === 'start' ? at.tangent : { x: -at.tangent.x, y: -at.tangent.y };
+					arms.push({
+						segment,
+						curve,
+						end,
+						out,
+						n: at.normal,
+						full: { lo: outer.lo + off, hi: outer.hi + off },
+						roadway: { lo: kerb.lo + off, hi: kerb.hi + off },
+						half: outer.hi + Math.abs(off),
+						walks:
+							primary === 'pedestrian' || kerb.lo > outer.lo + 0.05 || kerb.hi < outer.hi - 0.05
+					});
+				}
+				if (arms.length < 2) continue;
+				const groups = linkGroups(arms, node.junction?.sides);
+				const automatic = groups ? null : setbacks(arms);
+				const stops = automatic ? arms.map((a) => automatic.get(a)!) : [];
+				entry = { inputs, arms, groups, stops, reach: groups ? [] : parting(arms, stops) };
+			}
+			measured.set(node.id, entry);
+			const { arms, groups, stops } = entry;
 			armsAt.set(node.id, arms);
-			const groups = linkGroups(arms, node.junction?.sides);
 			if (groups) links.set(node.id, groups);
-			else
-				for (const [arm, trim] of setbacks(arms)) trims.set(`${arm.segment.id}:${arm.end}`, trim);
+			else arms.forEach((a, i) => trims.set(`${a.segment.id}:${a.end}`, stops[i]));
 		}
+		this.measured = measured;
 
-		// How much of a road its node at `end` may take: half of it when the
-		// far node is one where lanes find their way across (the two may meet
-		// in its middle), otherwise up to the far node's setback, leaving
-		// `left`.
 		const roomOf = (arm: Arm, left = ROAD_LEFT) => {
 			const other = arm.end === 'start' ? arm.segment.endNodeId : arm.segment.startNodeId;
 			const farEnd = arm.end === 'start' ? 'end' : 'start';
@@ -549,38 +538,17 @@ export class PlaceBuilder {
 				? length / 2
 				: length - (trims.get(`${arm.segment.id}:${farEnd}`) ?? 0) - left;
 		};
-		// Roads still lying over each other where they stop (parting): the
-		// junction reaches along each as far as that asks and the road has
-		// room past the far node's setback, leaving the room its paint needs.
-		// Rooms are read off the trims above, so this reads the same whichever
-		// node comes first, and it comes before hand setbacks, so a handle's
-		// shortest includes it. Each node's reaches are kept while its roads
-		// and where they stop stay the same.
+		// Compute all automatic limits before applying overrides, independent of node order.
 		const left = Math.max(ROAD_LEFT, APPROACH_PAINT);
 		const reaches: [string, number][] = [];
-		const parts: typeof this.parts = new Map();
-		for (const [nodeId, arms] of armsAt) {
-			if (links.has(nodeId)) continue;
-			const keys = arms.map((a) => `${a.segment.id}:${a.end}`);
-			const stops = keys.map((k) => trims.get(k)!);
-			const read = arms
-				.map((a, i) => `${keys[i]}|${whole.get(a.segment.id)!.key}|${stops[i]}`)
-				.join();
-			let part = this.parts.get(nodeId);
-			if (part?.key !== read) part = { key: read, reach: parting(arms, stops) };
-			parts.set(nodeId, part);
-			part.reach.forEach((d, i) => {
-				const room = Math.max(0, roomOf(arms[i], left));
-				reaches.push([keys[i], Math.max(stops[i], Math.min(d, room))]);
+		for (const { arms, stops, reach } of measured.values()) {
+			reach.forEach((d, i) => {
+				const arm = arms[i];
+				const room = Math.max(0, roomOf(arm, left));
+				reaches.push([`${arm.segment.id}:${arm.end}`, Math.max(stops[i], Math.min(d, room))]);
 			});
 		}
-		this.parts = parts;
 		for (const [key, d] of reaches) trims.set(key, d);
-		// Junctions of three or more: a road's setback set by hand makes the
-		// junction bigger on it, never smaller than its curb corners need nor
-		// past the far node's setback, leaving the road room for the paint
-		// the junction lays on it (its crossing and stop line). Every automatic setback is known first,
-		// so this reads the same whichever node comes first.
 		this.limits.clear();
 		const hand: [string, number][] = [];
 		for (const [nodeId, arms] of armsAt) {
@@ -598,16 +566,7 @@ export class PlaceBuilder {
 			this.limits.set(nodeId, limits);
 		}
 		for (const [key, trim] of hand) trims.set(key, trim);
-		// Nodes of two sides: their connections, and the taper those need,
-		// read at the node before anything is trimmed. Each side's taper (set
-		// by hand, held, or half what the shifts need) is never shorter than
-		// the shifts allow nor so long it runs into the road's far node, nor
-		// short of where a road attached on that side gets clear of the roads it
-		// joins (clearOf). Left
-		// to itself the taper is the same length both sides, as long as the
-		// side with least room allows; past that the other side takes what it
-		// can of the rest (a short road between this node and a junction
-		// leaves its lanes to ease across on the road behind).
+		// Match lanes on the untrimmed axes so a taper cannot change its own input.
 		const linked = new Map<string, Junction>();
 		const allUsed: typeof this.used = new Map();
 		for (const [nodeId, groups] of links) {
@@ -692,95 +651,64 @@ export class PlaceBuilder {
 		for (const id of [...this.linkCache.keys()]) if (!links.has(id)) this.linkCache.delete(id);
 		// Crossings: each junction's defaults, as stored edits move or switch
 		// them, and those added by hand, placed on their roads.
-		const arms = new Map<string, number>();
-		for (const list of armsAt.values())
-			for (const a of list) arms.set(`${a.segment.id}:${a.end}`, list.length);
-		const shortLink = (road: string) =>
-			(arms.get(`${road}:start`) ?? 0) > 2 &&
-			(arms.get(`${road}:end`) ?? 0) > 2 &&
-			(whole.get(road)?.path.length ?? Infinity) < SHORT_LINK;
+		const shortLink = (road: string) => {
+			const s = graph.segments.get(road)!;
+			return (
+				(whole.get(road)?.path.length ?? Infinity) < SHORT_LINK &&
+				(armsAt.get(s.startNodeId)?.length ?? 0) > 2 &&
+				(armsAt.get(s.endNodeId)?.length ?? 0) > 2
+			);
+		};
 		const crossings = new Map<string, NodeCrossing[]>();
 		const crossingCache: typeof this.crossingCache = new Map();
 
-		// Every junction, and any dead end holding a crossing of its own: a
-		// node a car road ends at, so its edits are among this stage's inputs
-		// (a crossing stored on a node no car road ends at is not drawn).
-		const ends = new Set(segments.flatMap((s) => [s.startNodeId, s.endNodeId]));
-		const holders = [
-			...junctions.keys(),
-			...[...ends].filter(
-				(id) => !junctions.has(id) && graph.nodes.get(id)?.junction?.crossings?.length
+		const holders = [...junctions.keys()];
+		for (const node of graph.nodes.values()) {
+			if (
+				node.junction?.crossings?.length &&
+				node.connectedSegments.length &&
+				!junctions.has(node.id)
 			)
-		];
+				holders.push(node.id);
+		}
 		for (const nodeId of holders) {
 			const junction = junctions.get(nodeId);
-			const stored = graph.nodes.get(nodeId)?.junction?.crossings ?? [];
-			const kept = junction
-				? this.crossingsAt(nodeId, junction, roadsById, shortLink, junctionKeys.get(nodeId)!)
-				: undefined;
-			if (kept) crossingCache.set(nodeId, kept);
-			const list = kept?.list ?? [];
-			const all: NodeCrossing[] = [
-				...list.map((d) => {
-					const s = stored.find(sameCrossing(d));
-					return { ...d, ...s, on: s?.on ?? d.on };
-				}),
-				...stored
-					.filter((s) => !list.some(sameCrossing(s)))
-					.map((s) => ({ ...s, on: s.on ?? true }))
-			];
-			for (const c of all) {
-				const road = roadsById.get(c.road);
-				const span = spans.get(c.road);
-				const segment = graph.segments.get(c.road);
-				if (!road || !span || !segment) continue;
-				if (!c.lanes.every((id) => road.lanes.some((l) => l.id === id))) continue;
-				const least = leastDepth(metWidths(graph, segment, { lanes: c.lanes }));
-				const depth = crosswalkDepth(least, c.depth, span.length);
-				const room = crossingRoom(depth);
-				if (span.length < 2 * room) continue;
-				c.place = crossingPlace(c, span, room);
-				const deep = depth === CROSSING_DEPTH ? {} : { depth };
-				if (c.on)
-					road.crossings = [
-						...(road.crossings ?? []),
-						{ node: nodeId, end: c.end, at: c.place, lanes: c.lanes, ...deep }
-					];
+			const entry = this.crossingsAt(
+				graph,
+				nodeId,
+				junction,
+				roadsById,
+				spans,
+				shortLink,
+				junctionKeys.get(nodeId)
+			);
+			crossingCache.set(nodeId, entry);
+			crossings.set(nodeId, entry.list);
+			for (const { road: id, band } of entry.applied) {
+				const road = roadsById.get(id)!;
+				(road.crossings ??= []).push(band);
+				road.key += '|' + this.json(band);
 			}
-			crossings.set(nodeId, all);
 		}
 		this.crossingCache = crossingCache;
-		for (const road of roadsById.values()) {
-			if (road.crossings) road.key += '|' + JSON.stringify(road.crossings);
-		}
 		const built = { roadsById, spans, junctions, junctionKeys, crossings };
 		this.lastApproaches = { inputs, built };
 		return built;
 	}
 
-	// Crosswalk points (core/crosswalks.ts): each is drawn at its place, or
-	// the nearest place the built road has room for one, as crosswalkShown
-	// lays it; none on a road too short. That is the one answer for
-	// where it is (`shown`, read by crosswalkAt in road-line.ts). A crosswalk
-	// is as deep as crosswalkDepth in core/crosswalks.ts says, and needs room
-	// for that depth along its road.
-	//
-	// The one stage that writes, and only node coordinates: each crosswalk
-	// node and each footpath end joined to it are stored where they show
-	// (its middle, the end's side), and so is each footpath end joined to a
-	// road's side, on its sidewalk (joinedAt in road-line.ts), so every
-	// reader of a node's place finds them there and the footpaths run to them.
-	private settle(graph: Graph, cars: Approaches) {
+	private settle(graph: Graph, network: Approaches) {
 		const shown = new Map<string, ShownCrosswalk>();
 		const bands: Band[] = [];
 		// In the graph's order, as a reload reads it: the first of two
 		// overlapping crosswalk bands on a road owns the ground they share.
-		const anchored = [...graph.nodes.values()].filter((n) => n.crosswalk || n.joined);
+		const anchored = graph.anchors.hosts().length
+			? [...graph.nodes.values()].filter((n) => n.crosswalk || n.joined)
+			: [];
 		for (const node of anchored) {
 			const c = node.crosswalk;
 
-			const span = c && cars.spans.get(c.road);
-			const shape = c && cars.roadsById.get(c.road);
+			const span = c && network.spans.get(c.road);
+			const shape = c && network.roadsById.get(c.road);
 			const segment = c && graph.segments.get(c.road);
 			if (!c || !span || !shape || !segment) continue;
 			const { curve } = shape.path;
@@ -793,32 +721,35 @@ export class PlaceBuilder {
 			shown.set(crosswalkKey(node.id, c), here);
 			bands.push({ node: node.id, road: c.road, at, depth, control: c.control });
 		}
-		const drawn = { shown, spans: cars.spans };
+		const drawn = { shown, spans: network.spans };
+		let moved = false;
 		for (const node of anchored) {
 			const at = node.crosswalk
 				? crosswalkAt(graph, drawn, node)?.point
 				: joinedAt(graph, drawn, node);
-			if (at && (at.x !== node.x || at.y !== node.y)) [node.x, node.y] = [at.x, at.y];
+			if (at && (at.x !== node.x || at.y !== node.y)) {
+				[node.x, node.y] = [at.x, at.y];
+				moved ||= node.connectedSegments.length > 0;
+			}
 		}
-		return { shown, bands };
+		return { shown, bands, moved };
 	}
 
-	// The car roads with their crosswalk points' bands, keyed, and the
-	// junctions they meet at as drawn. A junction's crossing nearer a
-	// crosswalk point than two crosswalks keep apart (gapBetween in
-	// core/crosswalks.ts) is not drawn: the point, there by hand and with any footpath joined to it, is
-	// the crossing there, and takes its place at that road end (`end`,
-	// crossingReach in road-model/approach.ts).
-	private crossed(cars: Approaches, bands: Band[]) {
-		const inputs: unknown[] = [cars];
+	private crossed(
+		graph: Graph,
+		network: Approaches,
+		bands: Band[],
+		shown: Map<string, ShownCrosswalk>
+	) {
+		const inputs: unknown[] = [network];
 		for (const b of bands) inputs.push(b.node, b.road, b.at, b.depth, b.control);
 		if (this.lastCrossed && unchanged(this.lastCrossed.inputs, inputs)) return this.lastCrossed;
 		work.stages++;
-		const roadsById = new Map(cars.roadsById);
+		const roadsById = new Map(network.roadsById);
 
 		for (const { node, road: id, at, depth, control } of bands) {
 			let road = roadsById.get(id)!;
-			if (road === cars.roadsById.get(id)) {
+			if (road === network.roadsById.get(id)) {
 				road = { ...road };
 				roadsById.set(id, road);
 			}
@@ -833,17 +764,43 @@ export class PlaceBuilder {
 				{ node, at, depth, lanes, whole: true, ...(under && { end: under }), ...stop }
 			];
 		}
-		// Untouched roads keep both their object and key when a crosswalk slides.
+		for (const id of graph.anchors.hosts()) {
+			for (const node of graph.anchors.on(id)) {
+				const join = node.joined;
+				if (!join) continue;
+				const parent = 'road' in join ? join : graph.nodes.get(join.crosswalk)?.crosswalk;
+				const host = parent && network.roadsById.get(parent.road);
+				if (!host || !parent) continue;
+				const lane = sidewalkOn(host.lanes, join.side)?.lane.id;
+				const crossing = 'crosswalk' in join ? join.crosswalk : undefined;
+				const at = crossing
+					? crosswalkAt(graph, { shown, spans: network.spans }, graph.nodes.get(crossing))!.along
+					: distanceAt(host.path.curve, parent.t) - host.path.from;
+				const landing = { road: host.id, lane, at, side: join.side, crosswalk: crossing };
+				for (const roadId of node.connectedSegments) {
+					const road = roadsById.get(roadId);
+					if (!road) continue;
+					const end = graph.segments.get(roadId)!.startNodeId === node.id ? 'start' : 'end';
+					roadsById.set(roadId, {
+						...road,
+						landings: { ...road.landings, [end]: landing },
+						key: road.key + '|' + end + host.key + JSON.stringify(landing)
+					});
+				}
+			}
+		}
+		for (const id of new Set(bands.map((b) => b.road))) {
+			const road = roadsById.get(id)!;
+			road.key += '|' + JSON.stringify(road.crossings);
+		}
+		// Keep unchanged surfaces stable across edits, including their render keys.
 		for (const [id, road] of roadsById) {
-			if (road !== cars.roadsById.get(id)) road.key += '|' + JSON.stringify(road.crossings);
+			const previous = this.lastCrossed?.roadsById.get(id);
+			if (previous && previous.key === road.key) roadsById.set(id, previous);
 		}
 		const roads = [...roadsById.values()];
 
-		// Junctions too close together draw as one (road-model/merge.ts). A drawn
-		// junction's key holds its nodes' keys (the shapes of the roads they
-		// end, the roads merged away between them included) and all it reads
-		// of those roads' crossings (crossingsAtEnd in road-model/approach.ts).
-		const { junctions, junctionKeys } = cars;
+		const { junctions, junctionKeys } = network;
 
 		const touching = new Map<string, { key: string; touching: boolean }>();
 		const merged = effectiveJunctions(
@@ -866,9 +823,7 @@ export class PlaceBuilder {
 					...j.members.map((id) => junctionKeys.get(id)),
 					...j.members.flatMap((id) =>
 						junctions.get(id)!.ends.map((e) => {
-							const road = roadsById.get(e.road)!;
-							const { path } = road;
-							return crossingsAtEnd(road, path.length, e.end);
+							return this.approachKey(roadsById.get(e.road)!, e.end);
 						})
 					)
 				].join('|')
@@ -881,32 +836,5 @@ export class PlaceBuilder {
 			junctions: drawn
 		};
 		return this.lastCrossed;
-	}
-
-	// The footpaths, paved node to node and never trimmed, and each footpath
-	// node's joint, off the widest footpath ending there.
-	private joinedPaths(graph: Graph, segments: Segment[]) {
-		const { whole: roadsById, inputs } = this.lay(graph, segments);
-		if (this.lastFeet && unchanged(this.lastFeet.inputs, inputs)) return this.lastFeet;
-		work.stages++;
-		const roads = [...roadsById.values()];
-		const nodes = new Set(segments.flatMap((s) => [s.startNodeId, s.endNodeId]));
-		const joints: Joint[] = [];
-		for (const id of nodes) {
-			const node = graph.nodes.get(id);
-			let joint: Joint | null = null;
-			const ends: string[] = [];
-			for (const sid of node?.connectedSegments ?? []) {
-				const segment = graph.segments.get(sid);
-				const curve = roadsById.get(sid)?.path.curve;
-				if (!segment || !curve) continue;
-				ends.push(sid);
-				const end: End = segment.startNodeId === id ? 'start' : 'end';
-				if (segment.totalWidth > (joint?.width ?? 0)) joint = jointOf(id, segment, curve, end);
-			}
-			if (joint) joints.push({ ...joint, roads: ends });
-		}
-		this.lastFeet = { inputs, roads, roadsById, joints };
-		return this.lastFeet;
 	}
 }

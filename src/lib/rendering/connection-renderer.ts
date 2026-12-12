@@ -86,6 +86,7 @@ export class ConnectionRenderer {
 	private hoveredMovement: LaneConnection | null = null;
 	private dragTargetRef: LaneRef | null = null;
 	private dragValid = false;
+	private inactiveMaterial = createEditorLineMaterial(DANGER_COLOR);
 	private activeMaterial = createEditorLineMaterial(HANDLE_FILL);
 	private highlightArcMaterial = createEditorLineMaterial(HOVER_COLOR);
 	private rubberMaterial = createEditorLineMaterial(HANDLE_FILL);
@@ -105,7 +106,10 @@ export class ConnectionRenderer {
 		const arcGroup = new THREE.Group();
 		for (const c of connections) {
 			const curve = arcCurve(c);
-			const mesh = new THREE.Mesh(editorLineGeometry(curve, CONNECTION_Y), this.activeMaterial);
+			const mesh = new THREE.Mesh(
+				editorLineGeometry(curve, CONNECTION_Y),
+				c.inactive ? this.inactiveMaterial : this.activeMaterial
+			);
 			mesh.renderOrder = ARC_ORDER;
 			arcGroup.add(mesh);
 			this.arcs.push({ connection: c, curve, mesh });
@@ -190,7 +194,11 @@ export class ConnectionRenderer {
 				c === this.hoveredMovement ||
 				(this.hoveredRef !== null &&
 					(sameLaneRef(c.from, this.hoveredRef) || sameLaneRef(c.to, this.hoveredRef)));
-			mesh.material = lit ? this.highlightArcMaterial : this.activeMaterial;
+			mesh.material = lit
+				? this.highlightArcMaterial
+				: c.inactive
+					? this.inactiveMaterial
+					: this.activeMaterial;
 		}
 	}
 
@@ -256,6 +264,7 @@ export class ConnectionRenderer {
 
 	dispose() {
 		this.clear();
+		this.inactiveMaterial.dispose();
 		this.activeMaterial.dispose();
 		this.highlightArcMaterial.dispose();
 		this.rubberMaterial.dispose();

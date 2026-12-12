@@ -1,7 +1,6 @@
 import type { Editor } from '../editor.svelte';
 import type { Graph, Segment } from '../core/graph';
 import { ENDPOINT_EXCLUSION, resolveCrossings } from '../core/crossings';
-import { crossStreets } from '../core/crosswalks';
 import type { Drawn, Pt } from '../core/road-line';
 import { drawIndex } from './draw-index';
 
@@ -52,17 +51,34 @@ export function preparePreview(editor: Editor, scratch: Graph, edit: RoadEdit) {
 			else nodes.add(node.joined.crosswalk);
 		}
 	}
+	// Include all approaches to a touched landing so its width and host
+	// match the commit, without following every street beyond the edit.
+	for (const id of [...roads]) {
+		for (const anchor of graph.anchors.on(id)) {
+			nodes.add(anchor.id);
+			const ends = anchor.crosswalk ? graph.anchors.on(anchor.id) : [anchor];
+			for (const end of ends) for (const road of end.connectedSegments) roads.add(road);
+		}
+	}
 	for (const id of roads) {
 		const road = graph.segments.get(id);
 		if (!road) continue;
 		for (const at of [road.startNodeId, road.endNodeId]) {
 			nodes.add(at);
 			const end = graph.nodes.get(at);
+			if (end?.joined) {
+				if ('road' in end.joined) roads.add(end.joined.road);
+				else {
+					nodes.add(end.joined.crosswalk);
+					const crossing = graph.nodes.get(end.joined.crosswalk)?.crosswalk;
+					if (crossing) roads.add(crossing.road);
+				}
+			}
 			if (end?.junction?.sides?.[id]) for (const host of end.connectedSegments) roads.add(host);
 		}
 		for (const on of graph.anchors.on(id)) if (on.crosswalk) nodes.add(on.id);
 	}
-	scratch.copyFrom(graph, nodes, roads);
+	scratch.copyFrom(graph, index.nodes.ordered(nodes), index.segments.ordered(roads));
 }
 
 // Both preview and click run this edit. Read measurements and arrows before
@@ -77,10 +93,7 @@ export function applyEdit(
 	inspect?.(laid);
 	const endId = laid[0]?.endNodeId;
 	const ends = new Set(laid.flatMap((r) => [r.startNodeId, r.endNodeId]));
-	const ids =
-		edit.joins === 'parallel' ? laid.map((road) => road.id) : crossStreets(graph, drawn, laid);
-	const pieces = !edit.joins && ids.length ? resolveCrossings(graph, drawn, ids) : null;
-	const roads = pieces ?? ids;
+	const roads = resolveCrossings(graph, drawn, laid, edit.joins);
 	const nodes = new Set<string>();
 	for (const id of roads) {
 		const road = graph.segments.get(id)!;

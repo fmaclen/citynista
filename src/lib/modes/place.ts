@@ -10,7 +10,6 @@ import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
 import { SELECT_COLOR } from '../rendering/editor-palette';
 import { roadGhost } from './ghost';
 import { endpointAt } from './picking';
-import { carries } from '../core/lane-types';
 
 const MARKER_COLOR = SELECT_COLOR;
 const MARKER_Y = NODE_Y_OFFSET;
@@ -117,7 +116,7 @@ export function setupPlaceMode(editor: Editor) {
 		.map((node) => ({
 			node,
 			point: nodePoint(source, node),
-			car: node.connectedSegments.some((id) => carries(source.segments.get(id)!.lanes))
+			lanes: node.connectedSegments.flatMap((id) => source.segments.get(id)!.lanes)
 		}));
 	// Free placement follows the copied node centroid. Only magnetic
 	// alignment uses the visible ring at each end.
@@ -152,7 +151,7 @@ export function setupPlaceMode(editor: Editor) {
 		let best = 1;
 		for (const end of ends) {
 			const at = translatedNode(end.point, base);
-			const { node, score } = endpointAt(editor, at, end.car);
+			const { node, score } = endpointAt(editor, at, end.lanes);
 			if (!node || score >= best) continue;
 			const p = nodePoint(editor.graph, node);
 			best = score;

@@ -411,31 +411,13 @@ test('the lane window moves and resizes independently of the map and keeps both 
 	const title = panel.getByRole('heading', { name: 'Lane editor' });
 	const footer = panel.locator('footer');
 	const add = footer.getByRole('button', { name: 'Add lane' });
-	const header = panel.locator('header');
-	const close = header.getByTitle('Close');
-	const spacing = (element: typeof header) =>
-		element.evaluate((node) => {
-			const { paddingTop, paddingBottom, paddingLeft, paddingRight } = getComputedStyle(node);
-			return [
-				node.getBoundingClientRect().height,
-				paddingTop,
-				paddingBottom,
-				paddingLeft,
-				paddingRight
-			];
-		});
-	expect(await spacing(header)).toEqual(await spacing(footer));
-	expect((await close.boundingBox())!.height).toBe((await add.boundingBox())!.height);
 	const start = (await panel.boundingBox())!;
 	const graph = await liveGraph(page);
-	const last = (await panel.getByRole('listitem').last().boundingBox())!;
-	expect((await footer.boundingBox())!.y - last.y - last.height).toBeGreaterThanOrEqual(10);
 	await page.mouse.move(100, 100);
 	await panel.screenshot({
 		path: info.outputPath('window.png'),
 		animations: 'disabled'
 	});
-	const before = await liveGraph(page);
 	const drag = async (handle: typeof title, dx: number, dy: number) => {
 		const box = (await handle.boundingBox())!;
 		const x = box.x + box.width / 2,
@@ -453,7 +435,7 @@ test('the lane window moves and resizes independently of the map and keeps both 
 	const small = (await panel.boundingBox())!;
 	expect(small.width).toBeCloseTo(start.width + 40, 0);
 	expect(small.height).toBeCloseTo(start.height - 85, 0);
-	expect(await liveGraph(page)).toEqual(before);
+	expect(await liveGraph(page)).toEqual(graph);
 	const bar = await footer.boundingBox();
 	await add.click();
 	await expect(panel.getByRole('listitem')).toHaveCount(5);

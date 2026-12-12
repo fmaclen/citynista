@@ -7,9 +7,9 @@ import { editorDrawing, liveShape, pieces } from './model';
 
 // The drawing while things move (bun run test:jitter; the file name keeps it
 // out of `bun test ./unit`). Every test graph and the neighbourhood example
-// is rebuilt through one PlaceBuilder and one Drawing as the editor rebuilds on
+// is rebuilt through one Network and one Drawing as the editor rebuilds on
 // every drag frame, and each frame has to pass the drawing rules in
-// road-model/checks.ts and draw exactly what a PlaceBuilder and Drawing built from
+// road-model/checks.ts and draw exactly what a Network and Drawing built from
 // scratch draw, so a cache that misses a change fails. Three parts: every
 // node nudged one at a time and put back, nodes dragged by seeded random
 // amounts, and a node walked into its neighbour until their junctions merge

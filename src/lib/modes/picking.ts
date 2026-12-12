@@ -2,20 +2,14 @@ import type { Editor } from '../editor.svelte';
 import type { Segment, Node } from '../core/graph';
 import { closestOnRoad, crosswalkAt, nodePoint, roadAt, sidewalkAt } from '../core/road-line';
 import { carries } from '../core/lane-types';
-import type { JoinData } from '../core/types';
+import { laneLayout } from '../core/lane-template';
+import type { JoinData, Lane } from '../core/types';
 import type { Pt } from '../core/road-line';
 import { drawnCrosswalks } from '../core/crosswalks';
 import { drawIndex, type DrawIndex } from './draw-index';
 
 export { clearDrawIndex, drawIndex } from './draw-index';
 
-// A node's hit area is its ring, a fixed size on screen, so zooming in
-// uncovers the roads between close nodes. A crosswalk's, of either kind, is
-// its outline as drawn (drawnCrosswalks in core/crosswalks.ts), which a
-// node's ring beats and which beats the road under it; a crosswalk point
-// drawn has no ring, one its road is too short to draw keeps its node's. A
-// road's is its own half width with a screen-pixel floor: zoomed in, the
-// whole road body is hoverable; zoomed out, it keeps a clickable minimum.
 const SEGMENT_HIT_PX = 14;
 
 // Only nodes `takes` keeps are hit, when given.
@@ -44,15 +38,9 @@ export function nodeHitAt(
 	return { node: best, score: bestScore };
 }
 
-// Whether a node holds roads of one kind (car roads where `car`) or none:
-// a new road's end snaps only to its own kind (Graph.keepKinds), and
-// never to a crosswalk point.
-export const holdsKind = (editor: Editor, node: Node, car: boolean) =>
-	!node.crosswalk &&
-	node.connectedSegments.every((id) => {
-		const segment = editor.graph.segments.get(id);
-		return !segment || carries(segment.lanes) === car;
-	});
+export function nodeLanes(editor: Editor, node: Node) {
+	return node.connectedSegments.flatMap((id) => editor.graph.segments.get(id)?.lanes ?? []);
+}
 
 // Only roads `takes` keeps are hit, when given. `near` is the pointer's
 // nearest place on the road hit (closestOnRoad in road-line.ts).
@@ -86,10 +74,6 @@ export function segmentHitAt(
 export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number) =>
 	editor.crosswalks().find((cw) => pointInQuad(worldX, worldZ, cw.corners)) ?? null;
 
-// Inside a node's ring the node wins outright — roads pass through their
-// nodes, so any distance-based tiebreak hands the disc to the segment.
-// The ring is the hit area, so the visible gap between two rings is exactly
-// where the segment is picked. Off the rings, a crosswalk wins over its road.
 export function pickAt(editor: Editor, worldX: number, worldZ: number) {
 	const none = { node: null, crosswalk: null, segment: null };
 	const index = drawIndex(editor);
@@ -117,10 +101,6 @@ function pointInQuad(px: number, py: number, quad: { x: number; y: number }[]) {
 	return sign !== 0;
 }
 
-// Everything inside the marquee quad: nodes where they show, segments when
-// both endpoints fall inside. A crosswalk is never swept up: it goes with
-// its road. The quad is the marquee's on-screen rectangle
-// projected onto the ground, so it tracks the camera instead of the world axes.
 export function quadContents(
 	editor: Editor,
 	quad: { x: number; y: number }[]
@@ -142,12 +122,6 @@ export function quadContents(
 	return { nodeIds, segmentIds };
 }
 
-// Where a footpath end `width` wide lands at the pointer, joined to a car
-// road: on the nearest crosswalk end within a node ring; else, over a car
-// road (within half its whole width of its line, so no further past a free
-// end either), on its sidewalk on the pointer's side, nearest the pointer
-// (sidewalkAt in road-line.ts). Null over neither. Drawing and dragging a
-// footpath end both snap so.
 export function footJoinAt(editor: Editor, x: number, z: number, width: number, index?: DrawIndex) {
 	let best: { x: number; y: number; join: JoinData } | null = null;
 	let reach = editor.nodeRingRadius();
@@ -176,20 +150,29 @@ export function footJoinAt(editor: Editor, x: number, z: number, width: number, 
 export function endpointAt(
 	editor: Editor,
 	p: Pt,
-	car: boolean,
+	lanes: Lane[],
 	pathWidth?: number,
 	omit?: Node,
 	index = drawIndex(editor)
 ) {
+	const { primary } = laneLayout(lanes);
 	const { node, score } = nodeHitAt(
 		editor,
 		p.x,
 		p.y,
-		(n) => n !== omit && holdsKind(editor, n, car),
+		(n) => {
+			if (n === omit || n.crosswalk) return false;
+			if (!n.connectedSegments.length) return true;
+			// A sidewalk is a lane target, not the street's centre ring.
+			return n.connectedSegments.some((id) => {
+				const s = editor.graph.segments.get(id);
+				return s && laneLayout(s.lanes).primary === primary;
+			});
+		},
 		index
 	);
 	const foot =
-		!node && !car && pathWidth !== undefined
+		!node && primary === 'pedestrian' && pathWidth !== undefined
 			? footJoinAt(editor, p.x, p.y, pathWidth, index)
 			: null;
 	return { node, score, foot };
@@ -197,12 +180,13 @@ export function endpointAt(
 
 // The entire end of a wide road snaps to its node. Compare the projection
 // with the visible endpoints, which can be metres away from the stored node.
-export function roadSnapAt(editor: Editor, p: Pt, car: boolean) {
+export function roadSnapAt(editor: Editor, p: Pt, lanes: Lane[]) {
+	const { primary } = laneLayout(lanes);
 	const { segment, near } = segmentHitAt(
 		editor,
 		p.x,
 		p.y,
-		(s) => carries(s.lanes) === car,
+		(s) => laneLayout(s.lanes).primary === primary,
 		drawIndex(editor),
 		17
 	);

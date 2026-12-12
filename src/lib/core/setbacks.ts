@@ -22,7 +22,7 @@ export interface Arm {
 	full: { lo: number; hi: number };
 	roadway: { lo: number; hi: number };
 	half: number;
-	// Whether the road has sidewalks or verges beyond its roadway.
+	// A path or a road with sidewalks or verges needs the full corner clear.
 	walks: boolean;
 }
 

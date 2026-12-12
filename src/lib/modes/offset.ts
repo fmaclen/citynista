@@ -1,30 +1,3 @@
-// The lateral offset handle: with one road selected, a handle sits on the
-// road as it shows, a quarter of the way along. Dragging it across slides
-// the road sideways, parallel to where it was. Each end goes its own way:
-// - at a dead end, or a node of two roads carrying the same lanes (a plain
-//   bend or continuation), the node itself moves (as if the road were
-//   dragged there, so the road carrying on bends to follow) and that end's
-//   shift folds into it, leaving 0. A resized curve can keep its original
-//   axis at dead ends to align an entire edge;
-// - at a node of two roads whose lanes differ (a taper), a junction of
-//   three or more, or one attaching roads at an edge, the node stays and
-//   that end keeps a shift (`offsetStart`/`offsetEnd`), so the other roads
-//   stay where they are and the lanes line up across the node as shifted.
-// A kept shift is held so the road still meets what is there. At a taper
-// one road's roadway (between the outer edges of its car lanes) stays
-// within the other's, so the narrower road's lanes run on into lanes of the
-// wider. At a junction the node stays within the road's roadway, so the
-// road still opens onto its junction; past that the road's mouth slides off
-// the node, the junction outline breaks up and the crossing pass would join
-// the road to its neighbour beside the junction. A road without car lanes (a
-// footpath) only has to reach the side of the roads it meets, so it slides
-// further: its whole width stays within the widest of them there, sidewalks
-// included (or the node within its own width, if that reaches further). The
-// drag stops where the first end reaches its limit, so the road stays
-// parallel; a shift already past it may come back but not grow.
-// Shift aligns the center with lane centers and edges, restores either
-// pre-resize edge, or matches lanes where a road continues through a junction.
-
 import type { Editor } from '../editor.svelte';
 import { setControlPoint, type Segment } from '../core/graph';
 import { segmentEnds, controlFrame, toFrame } from '../core/attach';
@@ -114,14 +87,9 @@ function taperRange(segment: Segment, end: EndName, other: Segment, otherEnd: En
 	return { lo: Math.min(a, b), hi: Math.max(a, b) };
 }
 
-// The shifts a junction end may take. A road with car lanes keeps the node
-// (at 0 across the road) within its roadway, its kerbs at lo + shift and
-// hi + shift. A road without any keeps its whole width within the widest
-// road it meets there, sidewalks included, or at least the node within its
-// own width.
 function junctionRange(editor: Editor, segment: Segment, nodeId: string) {
-	const { outer, kerb, vehicles } = laneLayout(segment.lanes);
-	if (vehicles.length) return { lo: -kerb.hi, hi: -kerb.lo };
+	const { outer, kerb, primary } = laneLayout(segment.lanes);
+	if (primary === 'vehicle') return { lo: -kerb.hi, hi: -kerb.lo };
 	let widest = 0;
 	for (const id of editor.graph.nodes.get(nodeId)?.connectedSegments ?? []) {
 		const other = id !== segment.id && editor.graph.segments.get(id);
@@ -148,6 +116,7 @@ function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 		const dot = end.n.x * there.normal.x + end.n.y * there.normal.y;
 		if (Math.abs(dot) < 0.9) continue;
 		const theirs = laneLayout(other.lanes);
+		if (theirs.primary !== mine.primary) continue;
 		const shift = offsetAt(other, other.startNodeId === node.id ? 'start' : 'end');
 		// Their edges across this road, nearest-side first.
 		const across = (lo: number, hi: number) => {
@@ -159,15 +128,15 @@ function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 			const e = across(theirs[key].lo, theirs[key].hi);
 			targets.push(e.lo - mine[key].lo, e.hi - mine[key].hi);
 		}
-		for (const lane of theirs.vehicles) {
+		for (const lane of theirs.tracks) {
 			const { lo, hi } = across(lane.lo, lane.hi);
-			for (const own of mine.vehicles) {
+			for (const own of mine.tracks) {
 				targets.push(lo - own.lo, hi - own.hi, (lo + hi - own.lo - own.hi) / 2);
 			}
 		}
 		if (end.taper?.segment !== other) continue;
 		const at = acrossAt(end.end, other, end.taper.end);
-		for (const lane of theirs.vehicles) {
+		for (const lane of theirs.tracks) {
 			const [lo, hi] = [at(lane.lo), at(lane.hi)].sort((p, q) => p - q);
 			targets.push(lo - mine.kerb.lo, hi - mine.kerb.hi);
 		}
@@ -331,10 +300,6 @@ function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 		const other = editor.graph.segments.get(id);
 		if (other) toFrame(editor.graph, other, frame);
 	}
-	// A kept end keeps its shift, grown by the drag; where the road turned
-	// (its far end moved and it is straight) it grows a little more, so the
-	// road still shows parallel to where it was. That growth is held to the
-	// end's range too.
 	const drawn = segmentEnds(editor.graph, segment);
 	for (const e of drag.ends) {
 		let shift = by === 0 ? e.shift : 0;

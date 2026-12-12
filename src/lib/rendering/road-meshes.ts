@@ -18,15 +18,7 @@ import {
 } from '../road-model/paint';
 import { COLOURS } from './road-palette';
 
-// The order layers are painted in, bottom first (all lie in one plane:
-// rendering/road-renderer.ts). Footpaths lie beneath everything, whatever
-// they are made of: their joints lowest, then the paths. The car pieces'
-// ground surfaces stack by what they are made of: concrete lanes and
-// sidewalks lowest, then asphalt (with every node's paving, in whatever
-// material), dirt, grass, raised concrete. Then hatch bars, crossings, paint.
 export const LAYERS = [
-	'joint',
-	'path',
 	'pavement',
 	'asphalt',
 	'dirt',
@@ -46,11 +38,6 @@ export function layerOf(s: Surface): Layer {
 		return s.role === 'walk' || s.role === 'lane' ? 'pavement' : 'concrete';
 	return s.material;
 }
-
-// The one layer all of a footpath's surfaces paint in (a road with no car
-// lane, or a footpath node's joint); null for a car piece.
-export const footLayer = (d: Description): Layer | null =>
-	'outline' in d ? null : 'lanes' in d ? (d.foot ? 'path' : null) : 'joint';
 
 // Within a layer, colours in this order, bottom first: where two of them
 // share ground (a node paved in concrete lapping a road's asphalt), the order
@@ -150,9 +137,8 @@ export function trianglesOf(d: Description): Batch[] {
 	};
 	const rings = (rings: Ring[], out: number[]) => rings.forEach((r) => fill(r, out));
 
-	const foot = footLayer(d);
 	for (const s of d.surfaces) {
-		const out = into(foot ?? layerOf(s), COLOURS[s.material]);
+		const out = into(layerOf(s), COLOURS[s.material]);
 		if ('left' in s.shape) strip(s.shape, out);
 		else rings(s.shape, out);
 		if (s.bars) rings(s.bars.rings, into('bars', COLOURS[s.bars.colour]));

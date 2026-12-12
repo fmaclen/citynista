@@ -2,32 +2,25 @@ import { nodeData, segmentData } from './core/graph';
 import type { Editor } from './editor.svelte';
 import type { JunctionData, NodeData, SegmentData } from './core/types';
 import { mapJunction } from './core/junction-data';
+import { flowAt } from './core/lane-types';
+import { kindOf } from './road-model/connect';
 import { outOf } from './core/attach';
-import { holdsKind } from './modes/picking';
 
-// Copied roads as saved, with their nodes and the crosswalks on them
-// (junction edits, crosswalks and joins naming the copied roads and
-// crosswalks by their old ids), to place as a floating copy or to paste
-// their lanes onto other roads.
 export interface SegmentClipboard {
 	kind: 'segments';
 	nodes: NodeData[];
 	segments: SegmentData[];
 }
 
-// A node's junction edits with its roads named by their order round the
-// node (`arm0`, `arm1`, …) and lanes by their place on the road, to paste
-// onto another node with as many roads.
+// Junction references use angular arm order and outward-facing lane slots.
 interface NodeClipboard {
 	kind: 'node';
-	arms: number;
+	arms: string[];
 	junction: JunctionData;
 }
 
 export type Clipboard = SegmentClipboard | NodeClipboard;
 
-// The selected roads, or else the one selected node's junction edits; null
-// when there is nothing to copy.
 export function copySelection(editor: Editor): Clipboard | null {
 	if (editor.selectedSegments.size > 0) return copySegments(editor);
 	if (editor.selectedNodes.size === 1) return copyNodeConnections(editor);
@@ -69,27 +62,36 @@ function sortedArms(editor: Editor, nodeId: string) {
 	return arms.sort((a, b) => a.angle - b.angle).map((a) => a.segmentId);
 }
 
+// Read every arm looking out from the intersection. Reversing how a road
+// was drawn then changes neither its lane slots nor its traffic pattern.
+function armSlots(editor: Editor, nodeId: string) {
+	return sortedArms(editor, nodeId).map((id) => {
+		const road = editor.graph.segments.get(id)!;
+		const end: 'start' | 'end' = road.startNodeId === nodeId ? 'start' : 'end';
+		const lanes = end === 'start' ? road.lanes : [...road.lanes].reverse();
+		const pattern = lanes.map((l) => kindOf(l) + ':' + flowAt(l, end)).join();
+		return { road: id, end, lanes, pattern } as const;
+	});
+}
+
 function copyNodeConnections(editor: Editor): NodeClipboard | null {
 	const node = editor.graph.nodes.get([...editor.selectedNodes][0]);
 	if (!node?.junction) return null;
-	const arms = sortedArms(editor, node.id);
+	const arms = armSlots(editor, node.id);
 	const junction = mapJunction(
 		node.junction,
 		(road, end) => {
-			const index = arms.indexOf(road);
-			return index < 0 ? null : { road: `arm${index}`, end };
+			const index = arms.findIndex((a) => a.road === road);
+			return index < 0 ? null : { road: String(index), end };
 		},
 		(road, lane) => {
-			const index = editor.graph.segments.get(road)?.lanes.findIndex((l) => l.id === lane) ?? -1;
+			const index = arms.find((a) => a.road === road)?.lanes.findIndex((l) => l.id === lane) ?? -1;
 			return index < 0 ? null : String(index);
 		}
 	);
-	return junction ? { kind: 'node', arms: arms.length, junction } : null;
+	return junction ? { kind: 'node', arms: arms.map((a) => a.pattern), junction } : null;
 }
 
-// Pastes onto the selection: a node's junction edits onto the one selected
-// node with as many roads; copied lanes onto selected roads other than the
-// ones copied; else the copied roads to place as a floating copy.
 export function paste(editor: Editor, clipboard: Clipboard) {
 	if (clipboard.kind === 'node') {
 		if (editor.selectedNodes.size === 1 && editor.selectedSegments.size === 0) {
@@ -127,18 +129,16 @@ function pasteLanes(editor: Editor, clipboard: SegmentClipboard) {
 function pasteNodeConnections(editor: Editor, clipboard: NodeClipboard) {
 	const node = editor.graph.nodes.get([...editor.selectedNodes][0]);
 	if (!node) return;
-	const arms = sortedArms(editor, node.id);
-	// A footpath node is no junction: it takes no edits.
-	if (arms.length !== clipboard.arms || holdsKind(editor, node, false)) return;
-	const segmentOf = (road: string) => editor.graph.segments.get(arms[Number(road.slice(3))] ?? '');
+	const arms = armSlots(editor, node.id);
+	if (
+		arms.length !== clipboard.arms.length ||
+		arms.some((arm, i) => arm.pattern !== clipboard.arms[i])
+	)
+		return;
 	node.junction = mapJunction(
 		clipboard.junction,
-		(road) => {
-			const segment = segmentOf(road);
-			if (!segment) return null;
-			return { road: segment.id, end: segment.startNodeId === node.id ? 'start' : 'end' };
-		},
-		(road, lane) => segmentOf(road)?.lanes[Number(lane)]?.id ?? null
+		(road) => arms[Number(road)] ?? null,
+		(road, lane) => arms[Number(road)]?.lanes[Number(lane)]?.id ?? null
 	);
 	editor.rebuildRoads();
 	editor.graph.save();

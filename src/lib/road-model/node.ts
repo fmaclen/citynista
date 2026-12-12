@@ -1,18 +1,4 @@
 import type { Material } from './description';
-// Nodes: road ends with their connections, walkways and approach controls,
-// which core/place.ts works out on every build (`defaults` in defaults.ts,
-// with the user's edits at the node on top); `describeJunction` describes
-// whatever the junction holds. Corner sidewalks and walkways are built in
-// corners.ts, each approach's signs in approach.ts. The paving is what lies
-// inside the curb outline. Where the lanes find their way across from one
-// side to the other (two roads, or roads attached at an edge: linkSides)
-// every connection is drawn as a band in its lanes' own surfaces and the
-// lines run between the car paths; where roads meet at a junction the paving
-// is bare but for a road carried across it, sidewalks follow the outline's
-// edge and crossings are the walkways over it. Either way a walkway that car
-// lanes cross carries on over them as a crossing (crossingOver in
-// corners.ts), never as sidewalk.
-
 import { approachesOf, endCut } from './approach';
 import { type Band, carry, carriedRoads, type Owned } from './carry';
 import {
@@ -167,8 +153,10 @@ export function describeJunction(
 ): NodeDescription {
 	const faults: Pt[] = [];
 	const sides = linkSides(junction, ends);
+	const uncurbed = ends.every((end) => !end.roadway);
 	const routes: Route[] = [];
 	for (const c of junction.connections) {
+		if (c.corner) continue;
 		const a = laneEndOf(ends, c.from);
 		const b = laneEndOf(ends, c.to);
 		if (!a || !b) continue;
@@ -197,7 +185,17 @@ export function describeJunction(
 	} else {
 		const whole = outlineOf(ends);
 		asphalt = whole.polygon.length >= 3 ? union([toPath(whole.polygon)]) : [];
-		across = roadsMeeting(junction, ends, whole, asphalt, routes, faults);
+		across = uncurbed
+			? {
+					surfaces: [],
+					banded: [],
+					markings: [],
+					signs: [],
+					crossings: [],
+					approaches: [],
+					cut: () => ({ carried: true, linesOn: false, setback: 0 })
+				}
+			: roadsMeeting(junction, ends, whole, asphalt, routes, faults);
 		outline = { corners: whole.corners, curbs: whole.curbs.values() };
 	}
 
@@ -214,7 +212,7 @@ export function describeJunction(
 		? toRings(open(subtract(asphalt, across.banded), SLIVER), faults, 0, mouths)
 		: rings;
 	const surfaces: Ground[] = [
-		{ role: 'paving', material: paving, shape: bare },
+		{ role: uncurbed ? 'walk' : 'paving', material: paving, shape: bare },
 		...across.surfaces
 	];
 	return {
@@ -353,6 +351,34 @@ function barsAlong(
 	return [...mine.map(own.roadBar), ...between.map(own.bar), ...theirs.map(other.roadBar)];
 }
 
+function zebra(route: Route, over: Paths, driving: Route[], faults: Pt[]) {
+	const stripes = over.flatMap((piece) => {
+		const pts = fromPath(piece);
+		const middle = {
+			x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
+			y: pts.reduce((s, p) => s + p.y, 0) / pts.length
+		};
+		let near: { at: Pt; along: Pt; d: number } | null = null;
+		for (const { curve } of driving)
+			curve.points.forEach((q, k) => {
+				const d = dist(q, middle);
+				if (near && near.d <= d) return;
+				const [a, b] = [curve.points[Math.max(0, k - 1)], curve.points[k + 1] ?? q];
+				const l = dist(a, b) || 1;
+				near = { at: q, along: { x: (b.x - a.x) / l, y: (b.y - a.y) / l }, d };
+			});
+		const lane = near as { at: Pt; along: Pt } | null;
+		return lane ? stripesOver(pts, lane.at, lane.along, { x: -lane.along.y, y: lane.along.x }) : [];
+	});
+	return crossingOver(
+		`${laneKey(route.curve.from.ref)}~${laneKey(route.curve.to.ref)}`,
+		route.curve.points,
+		over,
+		union(stripes),
+		faults
+	);
+}
+
 // A node of two sides (linkSides): a road carrying on, a bend, a change of
 // cross-section, a road attached at the edge of another. The drawing follows
 // the connections and nothing else. Each connected lane runs across as a
@@ -456,35 +482,7 @@ function lanesAcross(
 		const ground = laneEdges(x, y, steps);
 		const over = intersect([toPath([...ground.left, ...[...ground.right].reverse()])], cars);
 		if (sum(over) <= SHARED) continue;
-		const stripes = over.flatMap((piece) => {
-			const pts = fromPath(piece);
-			const middle = {
-				x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
-				y: pts.reduce((s, p) => s + p.y, 0) / pts.length
-			};
-			let near: { at: Pt; along: Pt; d: number } | null = null;
-			for (const { curve } of driving)
-				curve.points.forEach((q, k) => {
-					const d = dist(q, middle);
-					if (near && near.d <= d) return;
-					const [a, b] = [curve.points[Math.max(0, k - 1)], curve.points[k + 1] ?? q];
-					const l = dist(a, b) || 1;
-					near = { at: q, along: { x: (b.x - a.x) / l, y: (b.y - a.y) / l }, d };
-				});
-			const lane = near as { at: Pt; along: Pt } | null;
-			return lane
-				? stripesOver(pts, lane.at, lane.along, { x: -lane.along.y, y: lane.along.x })
-				: [];
-		});
-		crossings.push(
-			crossingOver(
-				`${laneKey(r.curve.from.ref)}~${laneKey(r.curve.to.ref)}`,
-				r.curve.points,
-				over,
-				union(stripes),
-				faults
-			)
-		);
+		crossings.push(zebra(r, over, driving, faults));
 	}
 	const bodies = crossings.flatMap((c) => c.body);
 	const clear = (m: (typeof lines)[number]): Marking[] => {
@@ -611,7 +609,7 @@ function roadsMeeting(
 		// with right of way crosses them (the road's own traffic turning off
 		// changes lanes first, so it doesn't).
 		const crossing = resolved
-			.filter((r) => r.fromEnd !== a && r.fromEnd !== b && free(r.fromEnd))
+			.filter((r) => r.travel && r.fromEnd !== a && r.fromEnd !== b && free(r.fromEnd))
 			.map((r) => r.curve);
 		const own = resolved.filter((r) => r.travel && through(r));
 		const dashes = (own.length < 2 ? [] : pathLines(own, [a], [b])).filter(
@@ -728,6 +726,31 @@ function roadsMeeting(
 		out.bands,
 		faults
 	);
+
+	// The same walking band is pavement outside the curb and a crossing
+	// inside it. Clip paint afterwards so both pieces keep their dash phase.
+	for (const route of resolved) {
+		if (route.fromEnd.roadway && route.toEnd.roadway) continue;
+		if (route.curve.from.lane.role !== 'pedestrian') continue;
+		const { left, right } = laneEdges(
+			{ end: route.fromEnd, lane: route.curve.from },
+			{ end: route.toEnd, lane: route.curve.to },
+			TAPER.STEPS
+		);
+		const strip = [toPath([...left, ...right.reverse()])];
+		pavement.push(...subtract(strip, asphalt));
+		const over = subtract(intersect(strip, asphalt), union(across));
+		if (over.reduce((area, path) => area + areaOf(path), 0) <= SHARED) continue;
+		crossings.push(
+			zebra(
+				route,
+				over,
+				resolved.filter((r) => r.travel),
+				faults
+			)
+		);
+		across.push(...over);
+	}
 
 	// Where a line may run: the paving and the roadways of the road ends it
 	// runs between, less any crossing, verge or raised band, and every other

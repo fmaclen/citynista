@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { attachShift } from '../src/lib/core/attach';
 import { Graph } from '../src/lib/core/graph';
-import { PlaceBuilder } from '../src/lib/core/place';
+import { Network } from '../src/lib/core/place';
 import type { GraphData } from '../src/lib/core/types';
 import { crossSection, frameAt, offsetPoint } from '../src/lib/road-model/geometry';
 import type { Road } from '../src/lib/road-model/model';
@@ -27,19 +27,19 @@ export function liveShape(data: GraphData) {
 
 // The road model and its drawing, built the way the editor builds them.
 export function buildModel(graph: GraphData) {
-	const derived = new PlaceBuilder().build(liveShape(graph));
+	const derived = new Network().update(liveShape(graph));
 	const scene = new Drawing(derived.place, derived.roadsById);
 	scene.build();
 	return { derived, scene };
 }
 
 // The editor's renderer without Three.js (rendering/road-renderer.ts, update):
-// one PlaceBuilder and one Drawing kept across builds, so the caches are
+// one Network and one Drawing kept across builds, so the caches are
 // exercised as a drag exercises them.
-export function editorDrawing(builder = new PlaceBuilder()) {
+export function editorDrawing(builder = new Network()) {
 	let scene: Drawing | null = null;
 	return (graph: Graph) => {
-		const derived = builder.build(graph);
+		const derived = builder.update(graph);
 		scene ??= new Drawing(derived.place, derived.roadsById);
 		scene.place = derived.place;
 		scene.roadsById = derived.roadsById;
@@ -48,11 +48,7 @@ export function editorDrawing(builder = new PlaceBuilder()) {
 	};
 }
 
-// What the renderer is handed (rendering/road-renderer.ts, update), by piece:
-// each road's and joint's description, and each junction's ends and
-// description. A
-// node's ends leave out the roads they belong to (whose keys are build
-// counters): each road is a piece of its own.
+// Road keys are build counters, so compare each road separately.
 export function pieces(scene: Drawing) {
 	const out = new Map<string, unknown>();
 	for (const r of scene.place.roads) out.set(`road:${r.id}`, scene.road(r.id));
@@ -63,7 +59,6 @@ export function pieces(scene: Drawing) {
 			description: node && { ...node, ends: node.ends.map((e) => ({ ...e, road: undefined })) }
 		});
 	}
-	for (const j of scene.place.joints) out.set(`joint:${j.id}`, scene.joint(j.id));
 	return out;
 }
 
@@ -83,4 +78,9 @@ export function drawnCentre(road: Road, f: number) {
 	const frame = frameAt(path, d);
 	const spans = crossSection(road, d);
 	return offsetPoint(frame.p, frame.n, (spans[0].left + spans.at(-1)!.right) / 2);
+}
+
+export function drawnEnd(scene: Drawing, graph: GraphData, node: string) {
+	const road = graph.segments.find((s) => s.startNodeId === node || s.endNodeId === node)!;
+	return drawnCentre(scene.roadsById.get(road.id)!, road.startNodeId === node ? 0 : 1);
 }

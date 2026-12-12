@@ -3,13 +3,7 @@ import { expect, test } from 'bun:test';
 import { AlwaysDepth, BufferGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three';
 import { check } from '../src/lib/road-model/checks';
 import { toPath, toRings } from '../src/lib/road-model/clip';
-import type {
-	Description,
-	Material,
-	RoadDescription,
-	Role
-} from '../src/lib/road-model/description';
-import { createLanesFrom } from '../src/lib/core/lane-template';
+import type { Material, RoadDescription, Role } from '../src/lib/road-model/description';
 import type { Lane } from '../src/lib/core/types';
 import { crossesItself, ribbonOf, signedArea } from '../src/lib/road-model/geometry';
 import type { Drawing } from '../src/lib/road-model/drawing';
@@ -98,25 +92,20 @@ test('a concrete car lane is painted in the concrete of the sidewalk, not asphal
 	expect(area(batches[0].tris)).toBeCloseTo(30 * 3.5 + 30 * 2, 6);
 });
 
-test('footpaths paint beneath every car piece, and a joint beneath its paths', () => {
+test('a path bend meshes the two materials of the connected lanes', () => {
 	const lane = (material: Lane['material'], width: number): Lane => ({
 		role: 'pedestrian',
 		material,
 		width,
 		direction: 'bidirectional'
 	});
-	// A street east-west, and over it a path of concrete with a wider grass
-	// lane, turning east at p onto a dirt path.
 	const { scene } = buildModel({
 		nodes: [
-			{ id: 'a', x: -30, y: 0 },
-			{ id: 'b', x: 30, y: 0 },
 			{ id: 'o', x: 0, y: -20 },
 			{ id: 'p', x: 0, y: 20 },
 			{ id: 'q', x: 20, y: 20 }
 		],
 		segments: [
-			{ id: 'street', startNodeId: 'a', endNodeId: 'b', lanes: createLanesFrom('street') },
 			{
 				id: 'path',
 				startNodeId: 'o',
@@ -126,11 +115,15 @@ test('footpaths paint beneath every car piece, and a joint beneath its paths', (
 			{ id: 'dirt', startNodeId: 'p', endNodeId: 'q', lanes: [lane('dirt', 2)] }
 		]
 	});
-	const levels = (d: Description) => trianglesOf(d).map((b) => b.level);
-	const street = levels(scene.road('street')!);
-	const paths = [...levels(scene.road('path')!), ...levels(scene.road('dirt')!)];
-	expect(Math.max(...paths)).toBeLessThan(Math.min(...street));
-	expect(Math.max(...levels(scene.joint('p')!))).toBeLessThan(Math.min(...paths));
+	const bend = scene.node('p')!;
+	expect(bend.paths.map((p) => p.kind)).toEqual(['walk']);
+	const colours = bend.paths
+		.flatMap((p) => [p.from, p.to])
+		.map((ref) => {
+			const lane = scene.roadsById.get(ref.road)!.lanes.find((l) => l.id === ref.lane)!;
+			return COLOURS[lane.material];
+		});
+	expect(new Set(trianglesOf(bend).map((b) => b.colour))).toEqual(new Set(colours));
 });
 
 test('a strip folded over by a tight bend leaves as rings', () => {
@@ -157,8 +150,7 @@ const rules = (roads: Record<string, RoadDescription>) =>
 		build: () => {},
 		place: {
 			roads: Object.keys(roads).map((id) => ({ id, lanes: [{ role: 'vehicle' }] })),
-			junctions: [],
-			joints: []
+			junctions: []
 		},
 		road: (id: string) => roads[id],
 		node: () => undefined

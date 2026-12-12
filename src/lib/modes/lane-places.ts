@@ -1,14 +1,3 @@
-// Where across a road a new road running with it can attach: the places its
-// lanes fit on the lanes there, lane edge to lane edge. How many there are
-// follows from the lanes in hand: one lane over three has three places, two
-// lanes have two, the same lanes have one.
-//
-// What a click stores is unchanged (core/attach.ts): a place at an edge of
-// the roadway is the attached side in the node's `sides`; a place on lanes
-// between the edges is the new road's shift at that end and no side, which a
-// road's end holds for one road only (two such roads make the node a
-// junction).
-
 import { laneLayout, oneWay } from '../core/lane-template';
 import type { Lane } from '../core/types';
 
@@ -36,14 +25,10 @@ const flowOf = (ways: string[]) => {
 	return set.size === 1 ? ([...set][0] as 'forward' | 'backward') : null;
 };
 
-// The places at a road's end for a new road carrying on from it: every run
-// of the road's lanes, as many as the new road has, that run the way the new
-// road's do. `sameWay`: the new road is drawn the way the road it joins is,
-// through their node. A one-way road is turned round to run with the lanes
-// it takes, so any run going one way takes it.
 export function endPlaces(host: Lane[], brush: Lane[], sameWay: boolean) {
-	const { vehicles: there, kerb: roadway } = laneLayout(host);
-	const { vehicles: own, kerb: b } = laneLayout(brush);
+	const { tracks: there, kerb: roadway, primary } = laneLayout(host);
+	if (primary !== laneLayout(brush).primary) return [];
+	const { tracks: own, kerb: b } = laneLayout(brush);
 	// Lane edge to lane edge: a road with a median between its own lanes fits
 	// no run of lanes.
 	if (parted(own)) return [];
@@ -89,7 +74,8 @@ export function endPlaces(host: Lane[], brush: Lane[], sameWay: boolean) {
 // it (a ramp, a slip lane): just outside either edge of its roadway, joining
 // the lane at that edge.
 export function sidePlaces(host: Lane[], brush: Lane[]): LanePlace[] {
-	const { vehicles: there, kerb: roadway } = laneLayout(host);
+	const { tracks: there, kerb: roadway, primary } = laneLayout(host);
+	if (primary !== laneLayout(brush).primary) return [];
 	if (!there.length) return [];
 	const b = laneLayout(brush).kerb;
 	const half = (b.hi - b.lo) / 2;

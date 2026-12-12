@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { watchCrossings } from '../src/lib/core/crossings';
-import { PlaceBuilder } from '../src/lib/core/place';
+import { Network } from '../src/lib/core/place';
 import { segmentEnds } from '../src/lib/core/attach';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { readFileSync } from 'node:fs';
@@ -17,11 +17,11 @@ const neighbourhood = () =>
 // The check a move of `roads` begins, run on the graph built as it now is,
 // as each drag frame runs it.
 const watching = (graph: Graph, roads: string[]) => {
-	const builder = new PlaceBuilder();
-	let build = builder.build(graph);
+	const builder = new Network();
+	let build = builder.update(graph);
 	const check = watchCrossings(graph, roads, () => build);
 	return (joining?: string[]) => {
-		build = builder.build(graph);
+		build = builder.update(graph);
 		return [...check(joining)].sort();
 	};
 };
@@ -232,4 +232,20 @@ describe('a refused move', () => {
 		node.x += 5;
 		expect(check()).toEqual([]);
 	});
+});
+
+test('a curve handle can recover from a folded preview without moving other lanes', () => {
+	const graph = liveShape({
+		nodes: [
+			{ id: 'w', x: -10, y: 0 },
+			{ id: 'e', x: 10, y: 0 }
+		],
+		segments: [{ id: 'arc', startNodeId: 'w', endNodeId: 'e', lanes: createLanesFrom('street') }]
+	});
+	const check = watching(graph, ['arc']);
+	const arc = graph.segments.get('arc')!;
+	setControlPoint(arc, 0, 30);
+	expect(check()).toEqual(['arc']);
+	setControlPoint(arc, 0, 10);
+	expect(check()).toEqual([]);
 });

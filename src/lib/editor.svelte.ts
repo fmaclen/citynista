@@ -5,9 +5,16 @@ import { fromPage } from './utils';
 import { Graph } from './core/graph';
 import { CityStore, loadExample } from './core/city-store';
 import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } from './core/types';
-import { cloneLanes, defaultHotbar, HOTBAR_SIZE, reverseLanes } from './core/lane-template';
+import {
+	cloneLanes,
+	defaultHotbar,
+	HOTBAR_SIZE,
+	reverseLanes,
+	laneLayout,
+	getTotalWidth
+} from './core/lane-template';
 import { join, joinPlan } from './core/join';
-import { nodePoint } from './core/road-line';
+import { folded, nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
 import { loose } from './core/anchors';
 import type { Measure } from './core/measure';
@@ -40,7 +47,6 @@ import { setupBulldozeMode } from './modes/bulldoze';
 import { setupSplitMode } from './modes/split';
 import { setupConnectorMode, type ConnectorEndpoint } from './modes/connector';
 import { setupPlaceMode } from './modes/place';
-import { carries } from './core/lane-types';
 import {
 	copySegments,
 	copySelection,
@@ -188,6 +194,8 @@ export class Editor {
 	pendingPlacement: SegmentClipboard | null = null;
 	// One change signal for UI readers. The model and preview stay plain data.
 	private graphRevision = $state(0);
+	laneWarning = $state('');
+	moveWarning = $state('');
 	// A single selected node that just passes through two same-section segments
 	// can be dissolved back into one road; the toolbar offers it only then.
 	joinableNodeId = $derived.by(() => {
@@ -231,9 +239,7 @@ export class Editor {
 	// Building: a brush armed to draw roads or lay a ring. Loose ends are
 	// badged only then, and not looked for otherwise.
 	private building = $derived(this.drawing || this.mode === 'circle');
-	// Whether the armed brush lays car roads: a draw in progress whose brush
-	// changes kind starts over, its first click undone (Graph.keepKinds).
-	private drawsCar = $derived(carries(this.activeBrush?.lanes ?? []));
+	private drawMode = $derived(laneLayout(this.activeBrush?.lanes ?? []).primary);
 
 	private modeHandlers: ModeHandlers | null = null;
 	// The key hints shown above the toolbar (KeyHints.svelte): the keys that
@@ -281,7 +287,7 @@ export class Editor {
 		$effect(() => {
 			const mode = this.mode;
 			void this.drawing;
-			void this.drawsCar;
+			void this.drawMode;
 			untrack(() => this.setupMode(mode));
 		});
 		$effect(() => {
@@ -527,7 +533,14 @@ export class Editor {
 	editSelectedLanes(change: (lanes: Lane[]) => void, live = false) {
 		const roads = [...this.selectedSegments].flatMap((id) => this.graph.segments.get(id) ?? []);
 		const width = roads[0]?.totalWidth;
-		this.graph.editSections(roads, change);
+		const accepted = this.graph.editSections(roads, change, (road, lanes) => {
+			const next = getTotalWidth(lanes);
+			return next <= road.totalWidth || !folded(this.graph, road, next);
+		});
+		this.laneWarning = accepted
+			? ''
+			: 'Inside edge folds over. Use a narrower lane or ease the bend.';
+		if (!accepted) return;
 		if (roads.length === 1 && width !== roads[0].totalWidth && this.offsetOrigin?.by !== 0) {
 			this.offsetOrigin = { width, by: 0 };
 		}
@@ -572,6 +585,7 @@ export class Editor {
 	}
 
 	private restoreState(serialized: string) {
+		this.laneWarning = '';
 		this.restoringHistory = true;
 		this.presentState = serialized;
 		// Mode-local state (a pending segment, a drag) may reference graph
@@ -1117,6 +1131,7 @@ export class Editor {
 	}
 
 	clearSelection() {
+		this.laneWarning = '';
 		if (this.selectedCrosswalk) this.selectCrosswalk(null);
 		this.highlightedLane = null;
 		this.highlightedEdge = null;
@@ -1218,8 +1233,17 @@ export class Editor {
 
 	// The roads a held move would lay across others show red.
 	showRefused(ids: Iterable<string>) {
+		const blocked = [...ids];
+		this.moveWarning = !blocked.length
+			? ''
+			: blocked.some((id) => {
+						const road = this.graph.segments.get(id);
+						return road && folded(this.graph, road);
+				  })
+				? 'Inside edge folds over'
+				: 'Roads overlap';
 		this.selectionRenderer.showRefused(
-			[...ids].flatMap((id) => {
+			blocked.flatMap((id) => {
 				const segment = this.graph.segments.get(id);
 				const ends = segment && segmentEnds(this.graph, segment);
 				return ends ? [{ segment, from: ends.a, to: ends.b }] : [];

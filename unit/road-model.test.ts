@@ -249,8 +249,7 @@ test('reversing how a turn pocket and its exit were drawn keeps the same paths a
 		const j = buildModel(graph).derived.junctions.get('c')!;
 		const key = (r: { road: string; lane: string }) => r.road + '/' + r.lane;
 		return {
-			traffic: j.connections.map(({ from, to }) => [key(from), key(to)]).sort(),
-			sidewalks: j.walkways.map(({ a, b }) => [key(a), key(b)]).sort()
+			connections: j.connections.map(({ from, to }) => [key(from), key(to)]).sort()
 		};
 	};
 	const before = paths();
@@ -526,6 +525,26 @@ test('traffic and sidewalks carry through a chain of six hidden roads in mixed d
 		['l0', 'l0'],
 		['l3', 'l3']
 	]);
+});
+
+test('merging close junctions keeps a removed sidewalk connection closed', () => {
+	const graph = graphOf(
+		{ w: [-60, 0], e: [60, 0], a: [0, 0], b: [1, 0], n: [0, -60], s: [1, 60] },
+		[
+			{ id: 'west', from: 'w', to: 'a', lanes: street() },
+			{ id: 'east', from: 'b', to: 'e', lanes: street() },
+			{ id: 'link', from: 'a', to: 'b', lanes: street() },
+			{ id: 'north', from: 'n', to: 'a', lanes: street() },
+			{ id: 'south', from: 'b', to: 's', lanes: street() }
+		]
+	);
+	const corners = () =>
+		buildModel(graph).scene.place.junctions[0].connections.filter((c) => c.corner);
+	const before = corners();
+	expect(before).toHaveLength(4);
+	const removed = before.find((c) => c.from.road === 'west' && c.to.road === 'north')!;
+	nodeOf(graph, 'a').junction = { removed: [removed] };
+	expect(corners()).toEqual(before.filter((c) => c !== removed));
 });
 
 test('a fork and a loop inside a merged junction reach both exits once', () => {
@@ -1039,7 +1058,7 @@ test('a junction reaches no further along a long road than a short one beside it
 test('a divided side road without sidewalks is crossed by a crosswalk', () => {
 	const { j, draw, at } = curvedTee();
 	expect(j.control['side:start']).toBe('stop');
-	expect(j.walkways.some((w) => w.id === 'north:start~south:end')).toBe(true);
+	expect(j.connections.some((w) => w.corner === 'north:start~south:end')).toBe(true);
 	// Zebra stripes over both its lanes (3.5 m either side of a 2 m median),
 	// within the first 3 m of each.
 	const zebra = zebraOf(draw);

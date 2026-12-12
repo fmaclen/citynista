@@ -254,7 +254,7 @@ test.describe('segment copy/paste', () => {
 
 		await selectNode(page, -220, -30);
 		await page.keyboard.press('Meta+c');
-		// A footpath node is no junction: pasting there does nothing.
+		// A path junction cannot take street controls.
 		await selectNode(page, -60, -30);
 		await page.keyboard.press('Meta+v');
 		await selectNode(page, 100, -30);

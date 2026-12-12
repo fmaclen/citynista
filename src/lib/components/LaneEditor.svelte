@@ -326,6 +326,9 @@
 		<div
 			class="relative mx-4 mt-4 mb-5 grid min-w-[24rem] grid-cols-[auto_4.5rem_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto_auto] gap-x-1.5"
 		>
+			{#if editor.laneWarning}
+				<p role="alert" class="col-span-full mb-2 text-xs text-destructive">{editor.laneWarning}</p>
+			{/if}
 			{#each shown as lane, i (editor.selectedSegments.size ? lane.id : lane)}
 				{@const slot = drag !== null && drag.to === i}
 				<div
@@ -435,7 +438,10 @@
 							max={MAX_LANE_WIDTH}
 							class="h-8 w-14 [appearance:textfield] px-2 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 							value={lane.width}
-							onchange={(e) => setWidth(i, e.currentTarget.value)}
+							onchange={(e) => {
+								setWidth(i, e.currentTarget.value);
+								if (editor.laneWarning) e.currentTarget.value = String(lane.width);
+							}}
 							onkeydown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
 						/>
 

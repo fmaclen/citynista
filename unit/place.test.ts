@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { PlaceBuilder } from '../src/lib/core/place';
+import { Network } from '../src/lib/core/place';
 import type { GraphData, Lane } from '../src/lib/core/types';
 import { check } from '../src/lib/road-model/checks';
 import {
@@ -26,8 +26,8 @@ const moveTo = (graph: Live, id: string, x: number, y: number) =>
 	Object.assign(graph.nodes.get(id)!, { x, y });
 
 // The trims of a node's roads at it, by segment id.
-function trimsAt(builder: PlaceBuilder, graph: Live, nodeId: string) {
-	const derived = builder.build(graph);
+function trimsAt(builder: Network, graph: Live, nodeId: string) {
+	const derived = builder.update(graph);
 	return graph.nodes.get(nodeId)!.connectedSegments.map((id) => {
 		const s = graph.segments.get(id)!;
 		const span = derived.spans.get(id)!;
@@ -80,10 +80,10 @@ test('a crossing stored on a node no road ends at is not drawn, before or after 
 			}
 		]
 	});
-	const builder = new PlaceBuilder();
-	expect(builder.build(graph).roadsById.get('street')!.crossings ?? []).toHaveLength(0);
+	const builder = new Network();
+	expect(builder.update(graph).roadsById.get('street')!.crossings ?? []).toHaveLength(0);
 	graph.deleteNode('loose');
-	expect(builder.build(graph).roadsById.get('street')!.crossings ?? []).toHaveLength(0);
+	expect(builder.update(graph).roadsById.get('street')!.crossings ?? []).toHaveLength(0);
 });
 
 test('a node dragged to a place directly or by a detour draws the same there', () => {
@@ -196,7 +196,7 @@ test('two roads whose lanes line up at their node need no taper, however far apa
 		]
 	};
 	const graph = liveShape(data);
-	const trims = trimsAt(new PlaceBuilder(), graph, 'm');
+	const trims = trimsAt(new Network(), graph, 'm');
 	// Each stops the little any road carrying straight on does.
 	expect(trims.map(([id]) => id)).toEqual(['in', 'out']);
 	for (const [, trim] of trims) expect(trim).toBeCloseTo(0.6, 6);
@@ -214,13 +214,13 @@ test('a held taper draws as it was while connections change, and follows them on
 	const graph = live('handles');
 	const node = graph.nodes.get('t')!;
 	node.junction = undefined;
-	const builder = new PlaceBuilder();
+	const builder = new Network();
 	const draw = editorDrawing(builder);
 	draw(graph);
 	const before = trimsAt(builder, graph, 't');
 	builder.hold('t');
 	// With every connection gone the lanes shift nowhere: no taper is needed.
-	const removed = builder.build(graph).junctions.get('t')!.connections;
+	const removed = builder.update(graph).junctions.get('t')!.connections;
 	node.junction = { removed };
 	// Held, the whole drawing is the one a taper set by hand to the lengths
 	// it had would give, not the one this graph draws left to itself.
@@ -238,7 +238,7 @@ test('a taper set by hand below the least its shifts allow is clamped in one bui
 	// The shifts allow no less than 7 m a side; left to themselves they take
 	// 10.5 m.
 	graph.nodes.get('t')!.junction = { setbacks: { narrow: 0, wide: 10 } };
-	const builder = new PlaceBuilder();
+	const builder = new Network();
 	// The first build stops the side set too short at the least, and the
 	// other where it was set.
 	expect(trimsAt(builder, graph, 't')).toEqual([
@@ -286,9 +286,9 @@ test('a bend uses the same space and lane pairings whether drawn in place or off
 				}
 			]
 		});
-		const builder = new PlaceBuilder();
+		const builder = new Network();
 		const trims = trimsAt(builder, graph, 'corner');
-		return { trims, connections: builder.build(graph).junctions.get('corner')!.connections };
+		return { trims, connections: builder.update(graph).junctions.get('corner')!.connections };
 	};
 	expect(bend(20)).toEqual(bend(0));
 });

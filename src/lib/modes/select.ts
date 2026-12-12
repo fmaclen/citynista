@@ -9,12 +9,12 @@ import { setControlPoint, type Segment, type Node } from '../core/graph';
 
 import { HOVER_COLOR } from '../rendering/editor-palette';
 import { CURVE_HANDLE, hitsHandle } from '../rendering/handle-shapes';
-import { directionFrom, drawIndex, endpointAt, holdsKind, pickAt } from './picking';
+import { laneLayout } from '../core/lane-template';
+import { directionFrom, drawIndex, endpointAt, nodeLanes, pickAt } from './picking';
 import { createMarquee } from './marquee';
 import { openConnector } from './connector';
 import { dragCrosswalk, dragWidth, grabCrosswalk, grabWidth, widthHandleAt } from './crosswalk';
 import { watchCrossings } from '../core/crossings';
-import { folded } from '../core/parallel';
 import { CORNER_PX, measureRoads } from '../core/measure';
 
 // Snap radii are sized in screen pixels and converted to world units at
@@ -46,27 +46,14 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	// The footpath node a lone one is dragged onto, if any.
 	let onto: Node | null = null;
 	let destinations: ReturnType<typeof drawIndex> | undefined;
-	// A move that lays a road across another of its kind, or leaves it lying
-	// over one, where the two did not as the press began is refused
-	// (watchCrossings in core/crossings.ts): the roads that would show red
-	// while held, and let go there, the graph and the selection go back to
-	// how the press found them, with no undo step. A lone footpath node held
-	// on another is read as the one it becomes when let go (weld). `found` is
-	// the selection before the press.
+	// A refused drop restores the selection and graph from the press.
 	let found = { nodes: [] as string[], segments: [] as string[], crosswalk: null as string | null };
 	let check: ReturnType<typeof watchCrossings> | null = null;
 	const watch = (roads: Iterable<string>) => {
 		check = watchCrossings(editor.graph, roads, () => editor.roadRenderer.derived!);
 	};
-	const refused = () => {
-		const roads =
-			check?.(onto ? [...editor.selectedNodes, onto.id] : undefined) ?? new Set<string>();
-		const road = offsetDrag && editor.graph.segments.get(offsetDrag.segmentId);
-		if (road && folded(editor.graph, road)) roads.add(road.id);
-		return roads;
-	};
-	// Whether the move held is refused, its last frame checked; it is then
-	// no longer watched.
+	const refused = () =>
+		check?.(onto ? [...editor.selectedNodes, onto.id] : undefined) ?? new Set<string>();
 	const refusedAtEnd = () => {
 		flushApply();
 		const held = refused().size > 0;
@@ -603,11 +590,12 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				const node = editor.graph.nodes.get(nodeId);
 				// A crosswalk point its road is too short to draw holds its place.
 				if (node?.crosswalk) continue;
-				if (node && lone() && holdsKind(editor, node, false)) {
+				const lanes = node && lone() ? nodeLanes(editor, node) : [];
+				if (node && laneLayout(lanes).primary === 'pedestrian') {
 					const { node: destination, foot } = endpointAt(
 						editor,
 						{ x, y: z },
-						false,
+						lanes,
 						widestAt(editor.graph, node),
 						node,
 						(destinations ??= drawIndex(editor))
@@ -848,6 +836,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	// with something selected, how to select more; and at rest, until the
 	// camera was first dragged, how to.
 	const hints = () => {
+		if (editor.moveWarning) return [{ keys: [], warning: true, label: editor.moveWarning }];
 		const shift = (label: string) => [{ keys: ['Shift'], label }];
 		if (taperDrag) return shift('Set back every road');
 		if (offsetDrag) return shift('Snap to lanes and edges');
