@@ -53,6 +53,24 @@ export function editorLineGeometry(
 	return geometry;
 }
 
+// Each bead starts with its center vertex. Clip whole beads at the two
+// rings by changing only the draw range as the screen scale changes.
+export function trimEditorLine(
+	geometry: THREE.BufferGeometry,
+	points: { x: number; y: number }[],
+	radius: number
+) {
+	const vertices = geometry.getAttribute('position');
+	const step = BEAD_SEGMENTS * 3;
+	const inside = (i: number, p: { x: number; y: number }) =>
+		Math.hypot(vertices.getX(i) - p.x, vertices.getZ(i) - p.y) < radius + BEAD_DIAMETER / 2;
+	let start = 0,
+		end = vertices.count;
+	while (start < end && inside(start, points[0])) start += step;
+	while (end > start && inside(end - step, points.at(-1)!)) end -= step;
+	geometry.setDrawRange(start, end - start);
+}
+
 export function createEditorLineMaterial(color: number, opacity = EDITOR_LINE_OPACITY) {
 	return new THREE.MeshBasicMaterial({
 		color,

@@ -18,7 +18,7 @@
 						{key === 'Mod' ? (mac ? '⌘' : 'Ctrl') : key}
 					</kbd>
 				{/each}
-				<span class={NOTE}>{hint.label}</span>
+				<span class={hint.warning ? 'text-destructive' : NOTE}>{hint.label}</span>
 			</li>
 		{/each}
 	</ul>

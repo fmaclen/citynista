@@ -3,7 +3,7 @@ import type { CameraState, CityRecord, CitySummary, GraphData } from './types';
 // The shape of saved cities and examples. Bump it whenever the saved graph's
 // shape changes: anything written with another version is ignored, never
 // migrated, so a library from an older build starts clean.
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 // The user's own cities live in localStorage, in dev exactly as in production.
 const INDEX_KEY = 'citynista:cities';
@@ -21,7 +21,10 @@ const EMPTY_GRAPH: GraphData = { nodes: [], segments: [] };
 // Examples are read-only files under static/examples/<id>.json, built by
 // their scripts under scripts/. Opening one never writes; saving it asks for a
 // name and stores it as a city of your own.
-export const EXAMPLES: CitySummary[] = [{ id: 'neighbourhood', name: 'Neighbourhood' }];
+export const EXAMPLES: CitySummary[] = [
+	{ id: 'neighbourhood', name: 'Neighbourhood' },
+	{ id: 'lane-workshop', name: 'Lane workshop' }
+];
 
 function slugify(name: string) {
 	const slug = name

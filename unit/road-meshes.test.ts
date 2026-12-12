@@ -1,3 +1,4 @@
+import { curveOf } from '../src/lib/geometry/alignment';
 import { expect, test } from 'bun:test';
 import { AlwaysDepth, BufferGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three';
 import { check } from '../src/lib/road-model/checks';
@@ -10,7 +11,7 @@ import type {
 } from '../src/lib/road-model/description';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import type { Lane } from '../src/lib/core/types';
-import { crossesItself, ribbonOf, samplePath, signedArea } from '../src/lib/road-model/geometry';
+import { crossesItself, ribbonOf, signedArea } from '../src/lib/road-model/geometry';
 import type { Drawing } from '../src/lib/road-model/drawing';
 import {
 	LAYERS,
@@ -41,7 +42,7 @@ function road(): RoadDescription {
 	const along = [0, 10, 20, 30];
 	const line = (y: number) => along.map((x) => ({ x, y }));
 	return {
-		path: samplePath({ id: 'r', points: line(0), lanes: [], offset: 0 }),
+		path: { curve: curveOf({}, line(0)[0], line(0)[3]), from: 0, length: 30 },
 		lanes: [],
 		edges: [line(-1.75), line(1.75)],
 		along,
@@ -155,7 +156,7 @@ const rules = (roads: Record<string, RoadDescription>) =>
 	check({
 		build: () => {},
 		place: {
-			roads: Object.keys(roads).map((id) => ({ id, lanes: [{ kind: 'drive' }] })),
+			roads: Object.keys(roads).map((id) => ({ id, lanes: [{ role: 'vehicle' }] })),
 			junctions: [],
 			joints: []
 		},
@@ -263,6 +264,6 @@ test('the renderer paints every layer in one plane, bottom layer first', () => {
 	// Each painted over what is there, before anything else in its pass...
 	expect(meshes.every((m) => m.material.depthFunc === AlwaysDepth && m.renderOrder < 0)).toBe(true);
 	// ...in layer order: sidewalk, then asphalt, then paint.
-	expect(Math.max(...orders(COLOURS.pavement))).toBeLessThan(Math.min(...orders(COLOURS.asphalt)));
+	expect(Math.max(...orders(COLOURS.concrete))).toBeLessThan(Math.min(...orders(COLOURS.asphalt)));
 	expect(Math.max(...orders(COLOURS.asphalt))).toBeLessThan(Math.min(...orders(COLOURS.white)));
 });

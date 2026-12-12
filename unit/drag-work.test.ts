@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import type { Graph } from '../src/lib/core/graph.svelte';
+import type { Graph } from '../src/lib/core/graph';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { takeWork } from '../src/lib/road-model/work';
 import { liveShape } from './model';
@@ -15,10 +15,10 @@ import { liveShape } from './model';
 // raises its figure in the same change, and one that does less lowers it.
 
 const FIGURES = {
-	'busiest junction (node-118)': { junctions: 7, roads: 7, stages: 2, cuts: 251 },
+	'busiest junction (node-118)': { junctions: 7, roads: 7, stages: 2, cuts: 194 },
 	'loose footpath node (node-28)': { junctions: 0, roads: 2, stages: 1, cuts: 1 },
 	'crosswalk slid (node-29)': { junctions: 0, roads: 3, stages: 2, cuts: 11 },
-	'street grid': { junctions: 42, roads: 58, stages: 3, cuts: 1391 }
+	'street grid': { junctions: 42, roads: 58, stages: 3, cuts: 1172 }
 };
 
 // Each case picks what it drags, then moves it half a metre a step, as a
@@ -37,7 +37,8 @@ const CASES: Record<keyof typeof FIGURES, (graph: Graph) => () => void> = {
 		const road = graph.segments.get(node.crosswalk!.road)!;
 		const [a, b] = [graph.nodes.get(road.startNodeId)!, graph.nodes.get(road.endNodeId)!];
 		const step = 0.5 / Math.hypot(b.x - a.x, b.y - a.y);
-		return () => (node.crosswalk = { ...node.crosswalk!, t: node.crosswalk!.t + step });
+		return () =>
+			graph.anchors.set(node, { crosswalk: { ...node.crosswalk!, t: node.crosswalk!.t + step } });
 	},
 	'street grid': (graph) => {
 		const nodes = [...graph.nodes.values()].filter(

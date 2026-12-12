@@ -18,6 +18,19 @@ export default defineConfig(
 	prettier,
 	...svelte.configs.prettier,
 	{
+		files: ['e2e/**/*.ts'],
+		rules: {
+			'no-restricted-properties': [
+				'error',
+				{ property: 'waitForTimeout', message: 'Wait for the editor state with expect().' },
+				{
+					property: 'toHaveScreenshot',
+					message: 'Check editor state and review screenshots by eye.'
+				}
+			]
+		}
+	},
+	{
 		languageOptions: {
 			globals: { ...globals.browser, ...globals.node }
 		},

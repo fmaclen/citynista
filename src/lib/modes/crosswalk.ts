@@ -30,7 +30,7 @@ export interface CrosswalkGrab {
 
 // How far along crosswalk `cw`'s road, as built, the pointer is.
 function pointerAlong(editor: Editor, cw: DrawnCrosswalk, x: number, z: number) {
-	const path = editor.roadRenderer.derived?.geos.get(cw.road)?.path;
+	const path = editor.roadRenderer.derived?.roadsById.get(cw.road)?.path;
 	return path ? project(path, { x, y: z }).s : cw.along;
 }
 

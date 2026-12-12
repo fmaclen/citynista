@@ -1,8 +1,8 @@
+import { nodeData, segmentData } from './core/graph';
 import type { Editor } from './editor.svelte';
 import type { JunctionData, NodeData, SegmentData } from './core/types';
-import { cloneLanes } from './core/lane-template';
 import { mapJunction } from './core/junction-data';
-import { outOf } from './core/segment-curve';
+import { outOf } from './core/attach';
 import { holdsKind } from './modes/picking';
 
 // Copied roads as saved, with their nodes and the crosswalks on them
@@ -42,12 +42,12 @@ export function copySegments(editor: Editor): SegmentClipboard | null {
 		const segment = graph.segments.get(id);
 		const ends = segment && [segment.startNodeId, segment.endNodeId].map((n) => graph.nodes.get(n));
 		if (!segment || !ends?.[0] || !ends[1]) continue;
-		for (const node of ends) if (node && !nodes.has(node.id)) nodes.set(node.id, node.toJSON());
-		segments.push(segment.toJSON());
+		for (const node of ends) if (node && !nodes.has(node.id)) nodes.set(node.id, nodeData(node));
+		segments.push(segmentData(segment));
 	}
 	for (const segment of segments)
 		for (const node of graph.anchors.on(segment.id))
-			if (node.crosswalk) nodes.set(node.id, node.toJSON());
+			if (node.crosswalk) nodes.set(node.id, nodeData(node));
 	return segments.length ? { kind: 'segments', nodes: [...nodes.values()], segments } : null;
 }
 
@@ -109,16 +109,19 @@ export function paste(editor: Editor, clipboard: Clipboard) {
 function pasteLanes(editor: Editor, clipboard: SegmentClipboard) {
 	const source = clipboard.segments[0];
 	if (!source) return;
-	for (const id of editor.selectedSegments) {
-		const segment = editor.graph.segments.get(id);
-		if (segment) segment.lanes = cloneLanes(source.lanes);
-	}
-	editor.graph.keepKinds(
-		[...editor.selectedSegments].flatMap((id) => editor.graph.segments.get(id) ?? [])
-	);
-	editor.rebuildRoads();
-	editor.refreshSelectionVisuals();
-	editor.graph.save();
+	editor.editSelectedLanes((lanes) => {
+		// Keep references to the destination lanes wherever the slots survive.
+		lanes.splice(source.lanes.length);
+		for (const [i, lane] of source.lanes.entries()) {
+			const old = lanes[i];
+			if (!old) lanes.push({ ...lane });
+			else {
+				delete old.leftPaint;
+				delete old.rightPaint;
+				Object.assign(old, lane, { id: old.id });
+			}
+		}
+	});
 }
 
 function pasteNodeConnections(editor: Editor, clipboard: NodeClipboard) {

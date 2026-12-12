@@ -1,5 +1,5 @@
-import type { Brush, Lane, LaneMaterial, LaneRole, LaneTemplate } from './types';
-import { MATERIAL_COLOR } from './lane-types';
+import type { Brush, Lane, LaneMaterial, LanePaint, LaneRole, LaneTemplate } from './types';
+import { MATERIAL_COLOR, laneSpans } from './lane-types';
 
 export function laneSwatchColor(lane: { role: LaneRole; material: LaneMaterial }) {
 	return MATERIAL_COLOR[lane.material];
@@ -99,6 +99,39 @@ export function getTotalWidth(lanes: Lane[]): number {
 	return lanes.reduce((sum, lane) => sum + lane.width, 0);
 }
 
+// All offsets are measured from the middle of the full section, including
+// sidewalks and buffers. Only immutable graph profiles can be reused.
+function layout(lanes: Lane[]) {
+	const half = getTotalWidth(lanes) / 2;
+	const outer = { lo: -half, hi: half };
+	const spans = laneSpans(lanes, -half);
+	const vehicles = spans.flatMap(({ lane, left, right }, i) =>
+		lane.role === 'vehicle'
+			? [
+					{
+						id: lane.id ?? String(i),
+						lo: left,
+						hi: right,
+						way: lane.direction
+					}
+				]
+			: []
+	);
+	const kerb = vehicles.length ? { lo: vehicles[0].lo, hi: vehicles.at(-1)!.hi } : outer;
+	return { outer, kerb, vehicles, spans };
+}
+
+const layouts = new WeakMap<Lane[], ReturnType<typeof layout>>();
+export function laneLayout(lanes: Lane[]) {
+	if (!Object.isFrozen(lanes)) return layout(lanes);
+	let result = layouts.get(lanes);
+	if (!result) {
+		result = layout(lanes);
+		layouts.set(lanes, result);
+	}
+	return result;
+}
+
 // The one way a cross-section's vehicle lanes all run, if they all run one
 // way; null for none or for two-way traffic.
 export function oneWay(lanes: Lane[]) {
@@ -108,10 +141,30 @@ export function oneWay(lanes: Lane[]) {
 	return dir ?? null;
 }
 
+// Boundary i is just before lane i, with one more after the last lane.
+// Keep a curb's paint on the roadway, so replacing a sidewalk keeps it.
+export function paintable(lane?: Lane) {
+	return lane?.role === 'vehicle' || (lane?.role === 'buffer' && lane.material === 'asphalt');
+}
+
+export function setBoundaryPaint(lanes: Lane[], i: number, paint?: LanePaint) {
+	const left = lanes[i - 1];
+	const right = lanes[i];
+	if (left) delete left.rightPaint;
+	if (right) delete right.leftPaint;
+	if (!paint) return;
+	if (paintable(right)) right.leftPaint = paint;
+	else if (paintable(left)) left.rightPaint = paint;
+}
+
 export function serializeLanes(lanes: Lane[]): string {
-	return lanes
+	const section = lanes
 		.map((lane) => `${lane.role}:${lane.material}:${lane.width}:${lane.direction}`)
 		.join(',');
+	if (!lanes.some((l) => l.leftPaint || l.rightPaint)) return section;
+	const paint = lanes.map((l, i) => l.leftPaint ?? lanes[i - 1]?.rightPaint);
+	paint.push(lanes.at(-1)?.rightPaint);
+	return `${section}|${paint.join(',')}`;
 }
 
 // The same cross-section read end-to-end the other way: lane order reverses and
@@ -121,8 +174,12 @@ export function reverseLanes(lanes: Lane[]): Lane[] {
 	return lanes
 		.slice()
 		.reverse()
-		.map((lane) => ({
+		.map(({ leftPaint, rightPaint, ...lane }, i, reversed) => ({
 			...lane,
+			// A reorder can bring two painted edges together. Keep the
+			// same visible line (the original right lane's) after the flip.
+			...(rightPaint && !reversed[i - 1]?.leftPaint && { leftPaint: rightPaint }),
+			...(leftPaint && { rightPaint: leftPaint }),
 			direction:
 				lane.direction === 'forward'
 					? 'backward'

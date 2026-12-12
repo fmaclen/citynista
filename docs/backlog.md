@@ -150,10 +150,6 @@ exclusion.
 - **later** — A marquee never picks a crosswalk: one goes with its street
   when the street is deleted or copied, but a crosswalk alone is selected
   only by clicking it.
-- **later** — The zebra a junction draws where its corner sidewalk crosses
-  the mouth of a road with no sidewalks of its own, or one attached at an
-  edge (12 in the neighbourhood example), looks like a crosswalk but is not
-  one: a click there selects the road or the node.
 - **later** — A junction crossing whose node loses its other roads stays
   drawn at the dead end it leaves, and once switched off there (Delete) the
   connector, which a dead end does not open, cannot bring it back.
@@ -183,22 +179,11 @@ exclusion.
   (dragging between two sidewalk dots) in favour of the Crosswalk tool, so
   a crosswalk is added one way: about 80 lines out and a schema bump, as a
   stored one would vanish.
-- **later** — Two crosswalks stored at the same place on one road (one
-  dragged to where it can last be drawn, at a road end where a wider one was
-  asked for) share one drawn answer (`crosswalkKey` is road and place, not
-  node), so the wider one's joined ends and depth read the other's.
 - **later** — A paste whose copied crosswalk then moves (deepened by a
   wider path its end snapped onto, or near a road's end with the copy laid
   across a street close by) moves the snapped path node after the paste
   has joined crossings, so the node's other paths can cross nearby paths
   unjoined.
-- **later** — The paste preview lays the copy without its junction edits, so
-  near a junction whose setbacks were shortened a copied crosswalk shows
-  elsewhere in the preview than where the paste lays it.
-- **later** — Copying a road with one attached at its edge drops the
-  attachment (`sides`, not carried by `mapJunction`), so the copy draws the
-  two roads meeting there instead, and on a street attached at a slant a
-  crosswalk near that end lands a few metres off.
 - **later** — A footpath end joined to a road's side is copied as far along
   the road's curve as it was (`joined.t`); on a street attached at an
   edge, whose curve on the copy starts elsewhere, it lands off its place.
@@ -251,11 +236,6 @@ exclusion.
   width; one curved stroke of a wide path crossing a street twice close
   together can lay two bands that overlap; and a new crosswalk is not
   checked against a junction's own crossings.
-- **later** — A ring of footpath laid with the Circle tool across a street
-  makes no crosswalks.
-- **later** — The draw preview shows a whole path where the click will cut
-  it at a crosswalk, and near a junction shows an end joined to a crosswalk
-  at the crosswalk's stored place rather than where it is drawn.
 - **later** — A path brush wider than a One-way lane snaps both sides of the
   lane to one place, so the lane cannot be crossed with it.
 - **later** — Zoomed out beside a narrow ramp, the sidewalk snap can miss the
@@ -412,19 +392,8 @@ exclusion.
   0.22 ms re-placing the 66 joined path ends, 0.09 ms for the footpaths. An
   edit counter or dirty flags on the graph would let a stage skip without
   walking it.
-- **later** — Dragging a loose footpath node spends 2.4 ms a frame in
-  `footJoinAt`, whose road hit test (`segmentHitAt`, `closestOnRoad`) samples
-  every road's line; the build is 2.2 ms of a 7.4 ms frame.
-- **idea** — Pedestrian lanes need a pass of their own: how they connect,
-  end and cross does not work well yet. Until then they connect only where
-  the user makes the connection (see `docs/road-model.md`, attached roads).
-- **idea** — The graph as plain data with one change counter instead of
-  Svelte rune classes. Only the lane panel and one toolbar button need the
-  reactivity, tests fake the graph with casts, and the example city has to be
-  rebuilt by a script that drives a browser.
-- **idea** — Before cities are stored for other people: migrate a city of an
-  older schema version instead of dropping it, and make saving asynchronous
-  (about twenty call sites assume it is instant).
+- **idea** — Revisit how sidewalks connect, end and cross at attached roads.
+- **idea** — Make saving asynchronous. Callers currently assume it is instant.
 - **idea** — Curb and boundary ownership in the description, for 3D: which
   edges are real curbs and which are only where a surface was sliced.
 - **idea** — A lane graph for vehicles. Lane paths through nodes are in the
@@ -436,7 +405,7 @@ exclusion.
   corner (`sidewalkAt` reads the graph's line, not the built corner).
 - **later** — A hand-edited city whose path end names a car road as its
   crosswalk keeps that join, and one listing two nodes under one id indexes
-  the dropped one's attachments (`fromJSON` in `core/graph.svelte.ts`).
+  the dropped one's attachments (`fromJSON` in `core/graph.ts`).
 - **later** — A street reversed in place keeps its joined footpath ends'
   stored side and place along it, so they jump to the other sidewalk and the
   other end's side of the street.

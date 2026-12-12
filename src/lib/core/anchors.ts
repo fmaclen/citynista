@@ -1,19 +1,7 @@
-// What is attached to a street or a crosswalk point. A crosswalk point names
-// its street (`crosswalk.road`) and a joined footpath end the street or
-// crosswalk it is joined to (`joined`); the index here holds the other
-// direction, from each street or crosswalk to the nodes naming it, so that
-// "what is on this street" never walks the city. A Node keeps it current
-// whenever its `crosswalk` or `joined` is set (both are only ever replaced
-// whole, never changed in place), and the graph when a node goes. Street
-// and crosswalk ids are segment and node ids, which never collide.
-//
-// Whatever rewrites a street carries what is on it through the operations
-// below: `rehome` onto the roads that replace it, `remap` onto a copy's ids,
-// `drop` when it goes or stops carrying cars.
+// Reverse index for crosswalks and joined footpath ends. Updates go through
+// set() so a change of host moves both the forward and reverse references.
 
-import type { Graph } from './graph.svelte';
-import type { Node } from './node.svelte';
-import type { Segment } from './segment.svelte';
+import type { Graph, Node, Segment } from './graph';
 import { closestOnRoad, crosswalkAt, roadAt, sidewalkOn, type Drawn } from './road-line';
 import type { CrosswalkData, JoinData } from './types';
 
@@ -50,15 +38,19 @@ export class Anchors {
 
 	// A node joining the graph, or leaving it.
 	adopt(node: Node) {
-		node.anchors = this;
 		this.track(node, [], hostsOf(node));
 	}
 	release(node: Node) {
 		this.track(node, hostsOf(node), []);
-		node.anchors = undefined;
 	}
 
-	track(node: Node, before: string[], after: string[]) {
+	set(node: Node, updates: Refs) {
+		const before = hostsOf(node);
+		Object.assign(node, updates);
+		this.track(node, before, hostsOf(node));
+	}
+
+	private track(node: Node, before: string[], after: string[]) {
 		for (const id of before) {
 			const on = this.by.get(id);
 			on?.delete(node);
@@ -108,16 +100,18 @@ export function rehome(graph: Graph, drawn: Drawn | null, from: string[], onto: 
 			const on = road && j && 'road' in j && roadAt(graph, road, j.t);
 			if (j && on) {
 				const { road, t, flip } = nearest(on.point, on.normal);
-				n.joined = { road, t, side: flip ? other(j.side) : j.side };
+				graph.anchors.set(n, { joined: { road, t, side: flip ? other(j.side) : j.side } });
 			}
 			const c = n.crosswalk;
 			const at = c && crosswalkAt(graph, drawn, n);
 			if (!c || !at) continue;
 			const { road: to, t, flip } = nearest(at.point, at.normal);
-			n.crosswalk = { ...c, road: to, t };
+			graph.anchors.set(n, { crosswalk: { ...c, road: to, t } });
 			if (flip)
 				for (const end of graph.anchors.on(n.id))
-					end.joined = end.joined && { ...end.joined, side: other(end.joined.side) };
+					graph.anchors.set(end, {
+						joined: end.joined && { ...end.joined, side: other(end.joined.side) }
+					});
 		}
 	}
 }
@@ -145,6 +139,6 @@ export function remap({ crosswalk, joined }: Refs, ids: ReadonlyMap<string, stri
 export function drop(graph: Graph, id: string) {
 	for (const node of graph.anchors.on(id)) {
 		if (node.crosswalk?.road === id) graph.deleteNode(node.id);
-		else node.joined = undefined;
+		else graph.anchors.set(node, { joined: undefined });
 	}
 }

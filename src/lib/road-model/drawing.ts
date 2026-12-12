@@ -1,14 +1,21 @@
+import type { Road } from './model';
 // A place's drawing: cached road and node descriptions that rebuild only when
 // their keys (set by core/place.ts) or a road's end cuts change.
 // rendering/road-renderer.ts turns them into meshes.
 
 import { toPath, toRings } from './clip';
-import type { EndCut, JointDescription, NodeDescription, RoadDescription } from './description';
-import { samplePath } from './geometry';
-import { endsOf, type RoadGeo } from './ends';
+import type {
+	Material,
+	EndCut,
+	JointDescription,
+	NodeDescription,
+	RoadDescription
+} from './description';
+
+import { endsOf } from './ends';
 import { describeJunction } from './node';
-import { endKey, type Joint, type Junction, type Place, type Surface } from './model';
-import { describeRoad, materialOf } from './road';
+import { endKey, type Joint, type Junction, type Place } from './model';
+import { describeRoad } from './road';
 
 // A footpath joint's disc: a polygon of this many sides drawn round the
 // circle as wide as the joint, so the footpaths' square corners, on that
@@ -23,7 +30,7 @@ function describeJoint(joint: Joint): JointDescription {
 	});
 	const faults: JointDescription['faults'] = [];
 	const shape = toRings([toPath(ring)], faults);
-	const material = materialOf(joint.surface);
+	const material = joint.material;
 	return { surfaces: [{ role: 'walk', material, shape }], markings: [], crossings: [], faults };
 }
 
@@ -31,16 +38,16 @@ function describeJoint(joint: Joint): JointDescription {
 // across its arms, each arm counting its car lanes where it meets the node.
 // It reads only lane widths and materials, so dragging a road never changes
 // it. Ties go to the first material in this order, asphalt first.
-const PAVING_ORDER: Surface[] = ['asphalt', 'pavement', 'concrete', 'dirt', 'grass', 'hatch'];
+const PAVING_ORDER: Material[] = ['asphalt', 'concrete', 'dirt', 'grass'];
 
-function pavingOf(junction: Junction, roads: Map<string, RoadGeo>) {
-	const width = new Map<Surface, number>();
+function pavingOf(junction: Junction, roads: Map<string, Road>) {
+	const width = new Map<Material, number>();
 	for (const e of junction.ends) {
-		for (const lane of roads.get(e.road)?.road.lanes ?? [])
-			if (lane.kind === 'drive')
-				width.set(lane.surface, (width.get(lane.surface) ?? 0) + lane.width);
+		for (const lane of roads.get(e.road)?.lanes ?? [])
+			if (lane.role === 'vehicle')
+				width.set(lane.material, (width.get(lane.material) ?? 0) + lane.width);
 	}
-	let best: Surface = 'asphalt';
+	let best: Material = 'asphalt';
 	for (const surface of PAVING_ORDER)
 		if ((width.get(surface) ?? 0) > (width.get(best) ?? 0)) best = surface;
 	return best;
@@ -48,16 +55,14 @@ function pavingOf(junction: Junction, roads: Map<string, RoadGeo>) {
 
 export class Drawing {
 	place: Place;
-	geos: Map<string, RoadGeo>;
+	roadsById: Map<string, Road>;
 	private roads = new Map<string, { key: string; description: RoadDescription }>();
 	private nodes = new Map<string, { key: string; description: NodeDescription }>();
 	private joints = new Map<string, { key: string; description: JointDescription }>();
 
-	// `geos` are the place's roads with their paths sampled (core/place.ts
-	// hands them over; a place read back without them samples its own).
-	constructor(place: Place, geos?: Map<string, RoadGeo>) {
+	constructor(place: Place, roadsById?: Map<string, Road>) {
 		this.place = place;
-		this.geos = geos ?? new Map(place.roads.map((r) => [r.id, { road: r, path: samplePath(r) }]));
+		this.roadsById = roadsById ?? new Map(place.roads.map((r) => [r.id, r]));
 	}
 
 	// Nodes first: each says where the paint of the roads ending at it stops.
@@ -68,7 +73,11 @@ export class Drawing {
 			live.add(j.id);
 			let node = this.nodes.get(j.id);
 			if (node?.key !== j.key) {
-				const description = describeJunction(j, endsOf(j, this.geos), pavingOf(j, this.geos));
+				const description = describeJunction(
+					j,
+					endsOf(j, this.roadsById),
+					pavingOf(j, this.roadsById)
+				);
 				node = { key: j.key, description };
 				this.nodes.set(j.id, node);
 			}
@@ -87,8 +96,7 @@ export class Drawing {
 			const known = this.roads.get(road.id);
 			if (known?.key === key) roads.set(road.id, known);
 			else {
-				const path = this.geos.get(road.id)?.path ?? samplePath(road);
-				roads.set(road.id, { key, description: describeRoad(road, path, c) });
+				roads.set(road.id, { key, description: describeRoad(road, c) });
 			}
 		}
 		this.roads = roads;

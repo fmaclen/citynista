@@ -2,11 +2,10 @@ import * as THREE from 'three';
 import { getContext, setContext, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { fromPage } from './utils';
-import { Graph } from './core/graph.svelte';
+import { Graph } from './core/graph';
 import { CityStore, loadExample } from './core/city-store';
 import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } from './core/types';
 import { cloneLanes, defaultHotbar, HOTBAR_SIZE, reverseLanes } from './core/lane-template';
-import { resolveCrossings } from './core/crossings';
 import { join, joinPlan } from './core/join';
 import { nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
@@ -137,6 +136,9 @@ export class Editor {
 	// The selected crosswalk's width handles (modes/crosswalk.ts).
 	widthRenderer!: HandleRenderer;
 	currentOffsetHandle: OffsetHandle | null = null;
+	// The footprint before this selection's consecutive lane edits. A second
+	// drag can still return to the same center or align the opposite edge.
+	offsetOrigin: { width: number; by: number } | null = null;
 	connectionRenderer!: ConnectionRenderer;
 	currentTaperHandles: SetbackHandle[] = [];
 	// The handle last lit for its state (lightHandle); null when all rest.
@@ -184,9 +186,12 @@ export class Editor {
 	selectedNodes = new SvelteSet<string>();
 	selectedSegments = new SvelteSet<string>();
 	pendingPlacement: SegmentClipboard | null = null;
+	// One change signal for UI readers. The model and preview stay plain data.
+	private graphRevision = $state(0);
 	// A single selected node that just passes through two same-section segments
 	// can be dissolved back into one road; the toolbar offers it only then.
 	joinableNodeId = $derived.by(() => {
+		void this.graphRevision;
 		if (this.selectedNodes.size !== 1 || this.selectedSegments.size !== 0) return null;
 		const nodeId = [...this.selectedNodes][0];
 		return joinPlan(this.graph, nodeId) ? nodeId : null;
@@ -194,6 +199,7 @@ export class Editor {
 	// The shared cross-section of a uniform segment selection — the config you
 	// can drop into a hotbar slot to build with it. Null for empty or mixed.
 	pickableLanes = $derived.by(() => {
+		void this.graphRevision;
 		const segments = [...this.selectedSegments]
 			.map((id) => this.graph.segments.get(id))
 			.filter((segment) => segment !== undefined);
@@ -219,13 +225,14 @@ export class Editor {
 	});
 	// The panel row under the pointer, lit on every selected road.
 	highlightedLane = $state<number | null>(null);
+	highlightedEdge = $state<number | null>(null);
 	// Draw mode only draws with lanes: an armed empty slot leaves the map inert.
 	private drawing = $derived(this.mode === 'draw' && (this.activeBrush?.lanes.length ?? 0) > 0);
 	// Building: a brush armed to draw roads or lay a ring. Loose ends are
 	// badged only then, and not looked for otherwise.
 	private building = $derived(this.drawing || this.mode === 'circle');
 	// Whether the armed brush lays car roads: a draw in progress whose brush
-	// changes kind starts over, its first click undone (core/separate.ts).
+	// changes kind starts over, its first click undone (Graph.keepKinds).
 	private drawsCar = $derived(carries(this.activeBrush?.lanes ?? []));
 
 	private modeHandlers: ModeHandlers | null = null;
@@ -241,6 +248,11 @@ export class Editor {
 	// Whether the camera was ever dragged in this browser: until then select
 	// mode at rest hints at how.
 	cameraMoved = $state(false);
+	private readonly handleKeyUp = (e: KeyboardEvent) => {
+		if (!this.modeHandlers?.onKeyUp || !fromPage(e)) return;
+		this.modeHandlers.onKeyUp(e);
+		this.handled++;
+	};
 	private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private boundHistoryKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private boundMouseUp: ((e: MouseEvent) => void) | null = null;
@@ -310,18 +322,23 @@ export class Editor {
 		this.crosswalkRenderer = new CrosswalkRenderer(scene, this.sceneManager.beforeFrame);
 		this.roadRenderer = new RoadRenderer(scene);
 		scene.background = new THREE.Color(COLOURS.ground);
-		this.selectionRenderer = new SelectionRenderer(scene, screenSized);
+		this.selectionRenderer = new SelectionRenderer(
+			scene,
+			screenSized,
+			this.sceneManager.beforeFrame
+		);
 		this.taperRenderer = new HandleRenderer(scene, screenSized, 'taper');
 		this.guideRenderer = new GuideRenderer(scene, this.sceneManager.beforeFrame);
 		this.offsetRenderer = new HandleRenderer(scene, screenSized, 'offset');
 		this.crossingRenderer = new HandleRenderer(scene, screenSized, 'crossing');
 		this.widthRenderer = new HandleRenderer(scene, screenSized, 'taper');
-		// The width handles sit a fixed distance on screen out from their
-		// crosswalk: laid out again at a new zoom.
+		// The node rings and the gap to the crosswalk width handles stay
+		// the same size on screen at every zoom.
 		let wpp = 0;
 		this.sceneManager.beforeFrame.add((now) => {
 			if (now === wpp) return;
 			wpp = now;
+			this.selectionRenderer.resizeGuides(now);
 			if (this.selectedCrosswalk) this.widthRenderer.show(widthHandles(this));
 		});
 		this.connectionRenderer = new ConnectionRenderer(scene, screenSized);
@@ -496,20 +513,7 @@ export class Editor {
 		const source = this.laneSource;
 		if (!source || source === 'mixed') return;
 		if (this.selectedSegments.size > 0) {
-			for (const id of this.selectedSegments) {
-				const segment = this.graph.segments.get(id);
-				if (!segment) continue;
-				const before = [...segment.lanes];
-				change(segment.lanes);
-				for (const lane of segment.lanes) if (!before.includes(lane)) delete lane.id;
-				segment.ensureLaneIds();
-			}
-			this.graph.keepKinds(
-				[...this.selectedSegments].flatMap((id) => this.graph.segments.get(id) ?? [])
-			);
-			this.rebuildRoads();
-			this.refreshSelectionVisuals();
-			if (!live) this.graph.save();
+			this.editSelectedLanes(change, live);
 		} else {
 			const brush = this.hotbar[this.activeSlot] ?? { name: 'Custom road', lanes: [] };
 			change(brush.lanes);
@@ -518,14 +522,35 @@ export class Editor {
 		}
 	}
 
+	// Paste can replace even a mixed selection. Both paths resize about the
+	// current center and leave any manual offset untouched.
+	editSelectedLanes(change: (lanes: Lane[]) => void, live = false) {
+		const roads = [...this.selectedSegments].flatMap((id) => this.graph.segments.get(id) ?? []);
+		const width = roads[0]?.totalWidth;
+		this.graph.editSections(roads, change);
+		if (roads.length === 1 && width !== roads[0].totalWidth && this.offsetOrigin?.by !== 0) {
+			this.offsetOrigin = { width, by: 0 };
+		}
+		this.rebuildRoads();
+		this.refreshSelectionVisuals();
+		if (!live) this.graph.save();
+	}
+
 	// Closes the lane panel: drops the selection, or leaves draw mode.
 	closeLanes() {
 		if (this.selectedSegments.size > 0) this.clearSelection();
 		else this.mode = 'select';
 	}
 
+	highlightEdge(index: number | null) {
+		if (this.highlightedEdge === index) return;
+		this.highlightedEdge = index;
+		if (index !== null) this.highlightedLane = null;
+		this.refreshSelectionVisuals();
+	}
 	highlightLane(index: number | null) {
-		if (this.highlightedLane === index) return;
+		if (this.highlightedLane === index && this.highlightedEdge === null) return;
+		this.highlightedEdge = null;
 		this.highlightedLane = index;
 		this.refreshSelectionVisuals();
 	}
@@ -863,6 +888,7 @@ export class Editor {
 	// its roads meet (rings come and go with their nodes), and, while
 	// building, a badge on each loose end.
 	rebuildRoads() {
+		this.graphRevision++;
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
@@ -922,19 +948,6 @@ export class Editor {
 		return NODE_RING_PX * this.sceneManager.worldPerPixel();
 	}
 
-	// Join the changed roads to what they pass over: a node under the road,
-	// or another road crossed mid-span, so overlapping roads become real
-	// intersections. Returns those roads as they are now: the pieces of any
-	// that were cut.
-	resolveSegmentCrossings(changed: Iterable<string>) {
-		const ids = [...changed];
-		const pieces = resolveCrossings(this.graph, this.roadRenderer.derived, ids);
-		if (!pieces) return ids;
-		this.clearSelection();
-		this.rebuildRoads();
-		return pieces;
-	}
-
 	private setupCanvasEvents() {
 		const canvas = this.sceneManager.getCanvas();
 
@@ -986,6 +999,7 @@ export class Editor {
 		}
 		if (this.boundKeyDown) {
 			window.removeEventListener('keydown', this.boundKeyDown);
+			window.removeEventListener('keyup', this.handleKeyUp);
 			this.boundKeyDown = null;
 		}
 		// Leaving the connector (Escape, a click on empty ground, another mode
@@ -1042,6 +1056,7 @@ export class Editor {
 				this.handled++;
 			};
 			window.addEventListener('keydown', this.boundKeyDown);
+			window.addEventListener('keyup', this.handleKeyUp);
 		}
 		this.handled++;
 	}
@@ -1088,12 +1103,14 @@ export class Editor {
 	selectSegment(segmentId: string) {
 		this.dropCrosswalks();
 		this.selectedSegments.add(segmentId);
+		if (this.selectedSegments.size > 1) this.offsetOrigin = null;
 		this.refreshSelectionVisuals();
 		this.refreshRevealedNodes();
 	}
 
 	deselectSegment(segmentId: string) {
 		this.selectedSegments.delete(segmentId);
+		this.offsetOrigin = null;
 		this.selectionRenderer.hideSegment(segmentId);
 		this.refreshRevealedNodes();
 		this.refreshOffsetHandle();
@@ -1102,10 +1119,12 @@ export class Editor {
 	clearSelection() {
 		if (this.selectedCrosswalk) this.selectCrosswalk(null);
 		this.highlightedLane = null;
+		this.highlightedEdge = null;
 		this.nodeRenderer.clearSelection();
 		this.selectionRenderer.clear();
 		this.selectedNodes.clear();
 		this.selectedSegments.clear();
+		this.offsetOrigin = null;
 		this.refreshRevealedNodes();
 		this.currentTaperHandles = [];
 		this.taperRenderer.clear();
@@ -1211,7 +1230,9 @@ export class Editor {
 	// A refused or cancelled move goes back: the graph as the newest undo
 	// step holds it, the selection as given, and no undo step.
 	putBack(selection: { nodes: string[]; segments: string[]; crosswalk: string | null }) {
+		const origin = this.offsetOrigin;
 		this.replaceGraph(JSON.parse(this.presentState), true);
+		this.offsetOrigin = origin;
 		for (const id of selection.nodes) this.selectNode(id);
 		for (const id of selection.segments) this.selectSegment(id);
 		if (selection.crosswalk) this.selectCrosswalk(selection.crosswalk);
@@ -1228,7 +1249,15 @@ export class Editor {
 			const ends = segmentEnds(this.graph, segment);
 			if (!startNode || !endNode || !ends) continue;
 
-			this.selectionRenderer.showSegment(segment, ends.a, ends.b, this.highlightedLane);
+			this.selectionRenderer.showSegment(
+				segment,
+				ends.a,
+				ends.b,
+				nodePoint(this.graph, startNode),
+				nodePoint(this.graph, endNode),
+				this.highlightedLane,
+				this.highlightedEdge
+			);
 		}
 	}
 
@@ -1331,6 +1360,7 @@ export class Editor {
 		}
 		if (this.boundKeyDown) {
 			window.removeEventListener('keydown', this.boundKeyDown);
+			window.removeEventListener('keyup', this.handleKeyUp);
 		}
 		window.removeEventListener('beforeunload', this.warnUnsaved);
 		if (this.boundMouseUp) window.removeEventListener('mouseup', this.boundMouseUp);

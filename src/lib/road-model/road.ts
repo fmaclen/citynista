@@ -19,7 +19,6 @@ import type {
 	EndCut,
 	Line,
 	Marking,
-	Material,
 	RoadDescription,
 	Role,
 	Sign,
@@ -34,9 +33,8 @@ import {
 	project,
 	quad,
 	ribbonOf,
-	sampleDistances,
 	type LaneSpan,
-	type PathSample
+	type RoadPath
 } from './geometry';
 import { CROSSING_DEPTH, crosswalkSigns, STOP_ROOM } from './approach';
 import { INSET, laneLines } from './lines';
@@ -48,7 +46,7 @@ import {
 	type Lane,
 	type Pt,
 	type Road,
-	type Surface
+	isHatched
 } from './model';
 import { LINE, MIN_PIECE } from './paint';
 
@@ -67,13 +65,16 @@ export interface Row {
 	spans: LaneSpan[];
 }
 
-export function roadRows(road: Road, path: PathSample, from = 0, to = path.length): Row[] {
-	const distances = sampleDistances(path.length).filter((d) => d >= from && d <= to);
-	if (distances[0] !== from) distances.unshift(from);
-	if (distances[distances.length - 1] !== to) distances.push(to);
+export function roadRows(road: Road, from = 0, to = road.path.length): Row[] {
+	const { path } = road;
+	// Preserve the road's sampling grid when drawing a clipped interval.
+	const distances = [from];
+	for (let d = 2 * (Math.floor(from / 2) + 1); d < to; d += 2) distances.push(d);
+	if (to !== from) distances.push(to);
+	const fixed = !road.lean ? crossSection(road, 0) : null;
 	return distances.map((d) => {
 		const f = frameAt(path, d);
-		return { d, p: f.p, n: f.n, t: f.t, spans: crossSection(road, d) };
+		return { d, p: f.p, n: f.n, t: f.t, spans: fixed ?? crossSection(road, d) };
 	});
 }
 
@@ -119,7 +120,7 @@ const follows = (m: Draft, k: number, o: number) => Math.abs(m.ends[k === 0 ? 0 
 // the road) and joined by the median's outline grown by the inset beyond
 // there. Lines that don't both reach that far along both sides are left be.
 function wrapNose(
-	path: PathSample,
+	path: RoadPath,
 	lines: Draft[],
 	median: LaneSpan,
 	lean: number,
@@ -239,7 +240,7 @@ function wrapNose(
 // stroke enters. A dashed piece keeps the whole line's dashes (paintLine). A
 // piece left shorter than MIN_PIECE (less the stroke held back at both its
 // cuts) is dropped.
-function cutAlong(path: PathSample, m: Draft, gaps: [number, number][]): Draft[] {
+function cutAlong(path: RoadPath, m: Draft, gaps: [number, number][]): Draft[] {
 	const [lo, hi] = [Math.min(...m.along), Math.max(...m.along)];
 	if (!gaps.some(([g0, g1]) => g1 + LINE > lo && g0 - LINE < hi)) return [m];
 	const out: Draft[] = [];
@@ -287,9 +288,6 @@ function merged(spans: [number, number][]) {
 	return out;
 }
 
-export const materialOf = (s: Surface): Material =>
-	s === 'pavement' ? 'concrete' : s === 'hatch' ? 'asphalt' : s;
-
 type Span = { lane: Lane; left: number; right: number };
 
 // What lane k of a cross-section is: a raised lane with roadway on both
@@ -307,14 +305,14 @@ export function barColour(lanes: Span[], k: number): 'white' | 'yellow' {
 	const travel = (list: Span[]) => list.find((s) => isTravel(s.lane) && s.right - s.left > 0.02);
 	const l = travel(lanes.slice(0, k).reverse());
 	const r = travel(lanes.slice(k + 1));
-	return l && r && l.lane.dir !== r.lane.dir ? 'yellow' : 'white';
+	return l && r && l.lane.direction !== r.lane.direction ? 'yellow' : 'white';
 }
 
 // One hatch bar of a lane `left` to `right` across the road at its start
 // (the cross-section moving by `lean` per metre): from 0.5 m outside its
 // left edge `d` along the road to 0.5 m outside its right edge 0.8 of its
 // width further on, 0.5 m wide. Before the road's start it runs on straight.
-export function hatchBar(path: PathSample, d: number, left: number, right: number, lean: number) {
+export function hatchBar(path: RoadPath, d: number, left: number, right: number, lean: number) {
 	const at = Math.max(0, d);
 	const here = frameAt(path, at);
 	const ahead = frameAt(path, d + (right - left) * 0.8);
@@ -324,13 +322,10 @@ export function hatchBar(path: PathSample, d: number, left: number, right: numbe
 	return toPath(quad(a, b, 0.25));
 }
 
-export function describeRoad(
-	road: Road,
-	path: PathSample,
-	cut: { start: EndCut; end: EndCut }
-): RoadDescription {
+export function describeRoad(road: Road, cut: { start: EndCut; end: EndCut }): RoadDescription {
+	const { path } = road;
 	const length = path.length;
-	const rows = roadRows(road, path);
+	const rows = roadRows(road);
 	const lanes = crossSection(road, 0);
 	const lean = road.lean ?? 0;
 	// Lane k lies between edges k and k + 1.
@@ -374,7 +369,7 @@ export function describeRoad(
 	lanes.forEach((span, k) => {
 		const lane = span.lane;
 		if (span.right - span.left < 0.02) return;
-		const material = materialOf(lane.surface);
+		const material = lane.material;
 		// A median stops short of a junction end in a rounded nose, and the
 		// road is paved up to the end.
 		const role = roleOf(lanes, k);
@@ -388,10 +383,10 @@ export function describeRoad(
 				lane: ref
 			};
 			surfaces.push(surface);
-			if (lane.surface === 'hatch') hatched.set(k, surface);
+			if (isHatched(lane)) hatched.set(k, surface);
 			if (isRoadway(lane)) roadway.push(...strip(k));
 			if (median) medians.push(...strip(k));
-			else if (!isRoadway(lane) && lane.surface !== 'asphalt') others.set(k, strip(k));
+			else if (!isRoadway(lane) && lane.material !== 'asphalt') others.set(k, strip(k));
 			return;
 		}
 		const paths = strip(k);
@@ -449,7 +444,7 @@ export function describeRoad(
 		const body = [toPath(square)];
 		// Its stripes run curb to curb along its middle, clipped to its
 		// outline, so they lie within it round a bend too.
-		const outline = crosswalkCorners(road, path, d, depth, c.whole ? undefined : c.lanes)!;
+		const outline = crosswalkCorners(road, d, depth, c.whole ? undefined : c.lanes)!;
 		const curbs = [mix(outline[0], outline[3], 0.5), mix(outline[1], outline[2], 0.5)];
 		const fresh = subtract(body, laid);
 		laid.push(...body);
@@ -460,7 +455,7 @@ export function describeRoad(
 		// The lines stop short of it at the stop line's back edge on each side
 		// it stops traffic approaching: lanes forward arrive at its start
 		// side, lanes backward at its end side.
-		const own = c.control ? crosswalkSigns(road, path, d, c.control, depth) : [];
+		const own = c.control ? crosswalkSigns(road, d, c.control, depth) : [];
 		const room = (end: 'start' | 'end') =>
 			own.some((s) => 'lanes' in s && s.lanes[0].end === end) ? STOP_ROOM : 0;
 		// A square band reaches further along on a bend's inside, never more
@@ -505,7 +500,7 @@ export function describeRoad(
 	// its place in the cross-section the whole way.
 	const from = cut.start.paint;
 	const to = length - cut.end.paint;
-	const painted = to - from < MIN_PAINTED ? [] : roadRows(road, path, from, to);
+	const painted = to - from < MIN_PAINTED ? [] : roadRows(road, from, to);
 	const lines: Draft[] = painted.length
 		? laneLines(painted[0].spans).map((m) => {
 				const o = m.o - lean * painted[0].d;
@@ -533,8 +528,8 @@ export function describeRoad(
 		if (!area.length || right - left < 1) continue;
 		// Bars every 4 m in world terms along the road's heading, so pieces of
 		// one road either side of a junction keep the same rhythm.
-		const t0 = frameAt(path, 0).t;
-		const phase = (((path.pts[0].x * t0.x + path.pts[0].y * t0.y) % 4) + 4) % 4;
+		const { p: start, t: t0 } = frameAt(path, 0);
+		const phase = (((start.x * t0.x + start.y * t0.y) % 4) + 4) % 4;
 		const kept: Paths = [];
 		for (let d = ((4 - phase) % 4) - 4; d < length; d += 4) {
 			const bar = hatchBar(path, d, left, right, lean);
@@ -569,7 +564,7 @@ export function describeRoad(
 		crossings,
 		...(signs.length && { signs }),
 		cut,
-		...(!lanes.some((s) => s.lane.kind === 'drive') && { foot: true as const }),
+		...(!lanes.some((s) => s.lane.role === 'vehicle') && { foot: true as const }),
 		faults
 	};
 }
@@ -580,13 +575,8 @@ export function describeRoad(
 // of the sidewalk it ends on: a junction's crossing runs between the two it
 // names (`lanes`), a crosswalk point's between the road's outermost ones,
 // or to the road's edge on a side with none.
-export function crosswalkCorners(
-	road: Road,
-	path: PathSample,
-	at: number,
-	depth: number,
-	lanes?: string[]
-) {
+export function crosswalkCorners(road: Road, at: number, depth: number, lanes?: string[]) {
+	const { path } = road;
 	const spans = crossSection(road, at);
 	const outer = (from: number, step: number) => {
 		for (let k = from; k >= 0 && k < spans.length; k += step) {

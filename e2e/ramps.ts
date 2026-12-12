@@ -10,7 +10,12 @@ export const RAMPS: GraphData = {
 			id: 'split-n',
 			x: 0,
 			y: -50,
-			junction: { sides: { 'entry-ramp-n-a': 'right', 'exit-ramp-n': 'left' } }
+			junction: {
+				sides: {
+					'entry-ramp-n-a': { road: 'approach-n', side: 'left' },
+					'exit-ramp-n': { road: 'approach-n', side: 'right' }
+				}
+			}
 		},
 		{ id: 'entry-mid-n', x: -5.3, y: -20.41 },
 		{ id: 'entry-n', x: -8.82, y: -12.14 },

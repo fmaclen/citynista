@@ -10,31 +10,19 @@
 // Nodes stay on the drawn lines (they are where segments meet) but show, and
 // are picked, where their roads meet (`nodePoint`).
 
-import type { Graph } from './graph.svelte';
+import type { Graph, Segment } from './graph';
 import { segmentEnds, type SegmentLike } from './attach';
 import { getTotalWidth } from './lane-template';
 import type { CrosswalkData, JoinData, JunctionCrossing, Lane } from './types';
-import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
+
 import { CROSSING_DEPTH, CROSSING_FROM_END, crossingRoom } from '../road-model/approach';
-import type { Segment } from './segment.svelte';
-import { curveOf, distanceAt, tAt } from './segment-curve';
+import { curveOf, distanceAt, nearest, station, tAt, type Shift } from '../geometry/alignment';
 
-export interface Pt {
-	x: number;
-	y: number;
-}
-
-// What the shown line needs of a segment besides its ends.
-interface Shifted {
-	controlX?: number;
-	controlY?: number;
-	offsetStart: number;
-	offsetEnd: number;
-}
+import type { Pt } from '../road-model/model';
+export type { Pt };
+type Shifted = Shift & { controlX?: number; controlY?: number };
 
 const SAMPLES = 48;
-// Steps for measuring how far along a curve a point is.
-const LENGTH_STEPS = 24;
 
 // A segment's shift at one of its ends.
 export const offsetAt = (segment: Shifted, end: 'start' | 'end') =>
@@ -46,59 +34,8 @@ export const offsetAt = (segment: Shifted, end: 'start' | 'end') =>
 export const offsetOutOf = (segment: Shifted & { startNodeId: string }, nodeId: string) =>
 	segment.startNodeId === nodeId ? segment.offsetStart : -segment.offsetEnd;
 
-// The shift a fraction f of the way along the road (by length).
-const shiftAlong = (segment: Shifted, f: number) =>
-	segment.offsetStart + (segment.offsetEnd - segment.offsetStart) * f;
-
-type Quad = { a: Pt; c: Pt; b: Pt };
-
-function quadratic(segment: Shifted, a: Pt, b: Pt): Quad {
-	const c = {
-		x: segment.controlX ?? (a.x + b.x) / 2,
-		y: segment.controlY ?? (a.y + b.y) / 2
-	};
-	return { a, c, b };
-}
-
-const pointOf = (q: Quad, t: number) =>
-	getQuadraticBezierPoint(q.a.x, q.a.y, q.c.x, q.c.y, q.b.x, q.b.y, t);
-
-function normalOf(q: Quad, t: number) {
-	const d = getQuadraticBezierTangent(q.a.x, q.a.y, q.c.x, q.c.y, q.b.x, q.b.y, t);
-	const l = Math.hypot(d.x, d.y) || 1;
-	const tangent = { x: d.x / l, y: d.y / l };
-	return { tangent, normal: { x: -tangent.y, y: tangent.x } };
-}
-
-// How far along the curve t is, as a fraction of its length.
-function lengthFraction(q: Quad, t: number) {
-	let total = 0;
-	let upTo = 0;
-	let prev = q.a;
-	for (let i = 1; i <= LENGTH_STEPS; i++) {
-		const s = i / LENGTH_STEPS;
-		const p = pointOf(q, s);
-		const l = Math.hypot(p.x - prev.x, p.y - prev.y);
-		upTo += l * Math.max(0, Math.min(1, (t - (s - 1 / LENGTH_STEPS)) * LENGTH_STEPS));
-		total += l;
-		prev = p;
-	}
-	return total > 1e-9 ? upTo / total : t;
-}
-
-// The drawn line's point and the road's point at t, with the right normal
-// (of the drawing direction) and the shift there, for a segment drawn from
-// a to b.
 export function shownAt(segment: Shifted, a: Pt, b: Pt, t: number) {
-	const q = quadratic(segment, a, b);
-	const line = pointOf(q, t);
-	const { tangent, normal } = normalOf(q, t);
-	const shift =
-		segment.offsetStart === segment.offsetEnd
-			? segment.offsetStart
-			: shiftAlong(segment, lengthFraction(q, t));
-	const point = { x: line.x + normal.x * shift, y: line.y + normal.y * shift };
-	return { line, point, tangent, normal, shift };
+	return station(segment, curveOf(segment, a, b), t);
 }
 
 // The same, for a segment of the graph (its ends as drawn).
@@ -110,21 +47,14 @@ export function roadAt(graph: Graph, segment: SegmentLike, t: number) {
 // The road's centreline from a to b, sampled, with the right normal at
 // each point.
 export function shownLine(segment: Shifted, a: Pt, b: Pt, samples = SAMPLES) {
-	const q = quadratic(segment, a, b);
-	const lines: Pt[] = [];
-	const lengths = [0];
+	const curve = curveOf(segment, a, b);
+	const points = [];
 	for (let i = 0; i <= samples; i++) {
-		const p = pointOf(q, i / samples);
-		if (i) lengths.push(lengths[i - 1] + Math.hypot(p.x - lines[i - 1].x, p.y - lines[i - 1].y));
-		lines.push(p);
-	}
-	const total = lengths[samples] || 1;
-	return lines.map((p, i) => {
 		const t = i / samples;
-		const { normal } = normalOf(q, t);
-		const shift = shiftAlong(segment, lengths[i] / total);
-		return { x: p.x + normal.x * shift, y: p.y + normal.y * shift, t, normal };
-	});
+		const { point, normal } = station(segment, curve, t);
+		points.push({ x: point.x, y: point.y, t, normal });
+	}
+	return points;
 }
 
 // The road's centreline, sampled.
@@ -136,21 +66,10 @@ export function roadLine(graph: Graph, segment: SegmentLike, samples = SAMPLES) 
 // The nearest point of the road's centreline to (x, y): where along the
 // segment (t), how far, and the point itself.
 export function closestOnRoad(graph: Graph, segment: SegmentLike, x: number, y: number) {
-	const pts = roadLine(graph, segment);
-	let best = { t: 0, distance: Infinity, x: 0, y: 0 };
-	for (let i = 1; i < pts.length; i++) {
-		const a = pts[i - 1];
-		const b = pts[i];
-		const dx = b.x - a.x;
-		const dy = b.y - a.y;
-		const l2 = dx * dx + dy * dy || 1;
-		const f = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2));
-		const px = a.x + dx * f;
-		const py = a.y + dy * f;
-		const distance = Math.hypot(px - x, py - y);
-		if (distance < best.distance) best = { t: a.t + (b.t - a.t) * f, distance, x: px, y: py };
-	}
-	return best;
+	const ends = segmentEnds(graph, segment);
+	return ends
+		? nearest(curveOf(segment, ends.a, ends.b), x, y, segment)
+		: { t: 0, distance: Infinity, x: 0, y: 0 };
 }
 
 // Where a crosswalk point (core/crosswalks.ts) shows: the middle of its band
@@ -166,7 +85,8 @@ export interface ShownCrosswalk {
 	along: number;
 }
 
-export const crosswalkKey = (c: CrosswalkData) => `${c.road}@${c.t}`;
+// Points can share a place. A point moved since the build must also miss its old place.
+export const crosswalkKey = (id: string, c: CrosswalkData) => `${id}|${c.road}@${c.t}`;
 
 // Where a road built by core/place.ts starts along its segment (`d0`), how
 // long it is, and the segment's whole length.
@@ -192,13 +112,14 @@ export interface Drawn {
 export function crosswalkAt(
 	graph: Graph,
 	drawn: Drawn | null,
-	node: { crosswalk?: CrosswalkData }
+	node: { id: string; crosswalk?: CrosswalkData } | undefined
 ) {
+	if (!node?.crosswalk) return null;
 	const c = node.crosswalk;
-	const segment = c && graph.segments.get(c.road);
+	const segment = graph.segments.get(c.road);
 	const ends = segment && segmentEnds(graph, segment);
 	if (!ends) return null;
-	const shown = drawn?.shown.get(crosswalkKey(c));
+	const shown = drawn?.shown.get(crosswalkKey(node.id, c));
 	if (shown) return shown;
 	const { point, normal } = shownAt(segment, ends.a, ends.b, c.t);
 	const half = getTotalWidth(segment.lanes) / 2;
@@ -304,7 +225,7 @@ export function joinedAt(
 	const j = node.joined;
 	if (!j) return null;
 	if ('crosswalk' in j)
-		return crosswalkAt(graph, drawn, graph.nodes.get(j.crosswalk) ?? {})?.[j.side] ?? null;
+		return crosswalkAt(graph, drawn, graph.nodes.get(j.crosswalk))?.[j.side] ?? null;
 	return sidewalkAt(graph, j, widestAt(graph, node));
 }
 

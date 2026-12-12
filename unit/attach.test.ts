@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { sideToward } from '../src/lib/core/attach';
+import { attachToEdge } from '../src/lib/core/attach';
+import { splitSegment } from '../src/lib/core/crossings';
+import { join, joinPlan } from '../src/lib/core/join';
+import { PlaceBuilder } from '../src/lib/core/place';
+import { roadAt } from '../src/lib/core/road-line';
+import { layPaste } from '../src/lib/modes/place';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import type { GraphData, Lane } from '../src/lib/core/types';
 import { inside, offset, toPath, union } from '../src/lib/road-model/clip';
@@ -38,9 +43,7 @@ function sideRoad(lanes: Lane[], { through = true, into = false, y = 0 } = {}): 
 			{ id: 'side', startNodeId: into ? 'e' : 'm', endNodeId: into ? 'm' : 'e', lanes }
 		]
 	};
-	const graph = liveShape(data);
-	const side = sideToward(graph, graph.segments.get('side')!, 'm', { x: 1, y: 0 })!;
-	data.nodes[1].junction = { sides: { side } };
+	data.nodes[1].junction = { sides: { side: { road: 'north', side: 'right' } } };
 	return data;
 }
 
@@ -125,6 +128,100 @@ test('a two-way street attached at an avenue edge has both movements with the ne
 		'south/l2 > side/l5',
 		'south/l2 > side/l6'
 	]);
+});
+
+test('a saved side road stays on the chosen carriageway as its far end swings through square', () => {
+	const data = sideRoad(preset('street'), { y: 0.01 });
+	const graph = liveShape(data);
+	for (const y of [0.01, 0, -0.01]) {
+		graph.nodes.get('e')!.y = y;
+		const saved = graph.toJSON();
+		expect(attachedEnd(saved, 'side', 'm')).toEqual({ x: 11.5, y: 0 });
+		expect(sideMoves(saved)).toEqual(['side/l1 > north/l2', 'south/l2 > side/l2']);
+	}
+});
+
+test('splitting a bent avenue far from a ramp keeps its chosen host, position and taper', () => {
+	const data = sideRoad(preset('lane'), { y: 65 });
+	data.nodes[2].x = 36;
+	data.segments.reverse();
+	const graph = liveShape(data);
+	const builder = new PlaceBuilder();
+	const ramp = graph.segments.get('side')!;
+	attachToEdge(graph, ramp, 'm', 'north', { x: 1, y: 0 });
+	const end = () => ({
+		point: roadAt(graph, ramp, 0)!.point,
+		trim: builder.build(graph).spans.get('side')!.d0
+	});
+	const before = end();
+	expect(before.point).toEqual({ x: 9.75, y: 0 });
+	const cut = graph.createNode(0, -50);
+	const halves = splitSegment(graph, null, graph.segments.get('north')!, 0.5, cut.id)!;
+	const edge = () => graph.nodes.get('m')!.junction?.sides?.side;
+	expect(edge()).toEqual({ road: halves.right.id, side: 'right' });
+	expect(end()).toEqual(before);
+	// Joining in reverse flips the road's drawing direction, keeping the edge.
+	cut.connectedSegments.reverse();
+	const merged = join(graph, null, joinPlan(graph, cut.id)!);
+	expect(edge()).toEqual({ road: merged.id, side: 'right' });
+	expect(end()).toEqual(before);
+});
+
+test('the two parts of a cut curve follow the original ramp all the way to its attached edge', () => {
+	for (const into of [false, true]) {
+		const data = sideRoad(preset('lane'), { into, y: 50 });
+		Object.assign(data.segments[2], { controlX: 35, controlY: 18, offsetStart: 2, offsetEnd: 2 });
+		const graph = liveShape(data);
+		const ramp = graph.segments.get('side')!;
+		const samples = [0, 0.2, 0.4, 0.7, 1].map((t) => ({ t, ...roadAt(graph, ramp, t)! }));
+		const { x, y } = samples[2].line;
+		const { left, right } = splitSegment(graph, null, ramp, 0.4, graph.createNode(x, y).id)!;
+		for (const { t, point } of samples) {
+			const at = t < 0.4 ? roadAt(graph, left, t / 0.4) : roadAt(graph, right, (t - 0.4) / 0.6);
+			expect(distance(at!.point, point)).toBeLessThan(1e-9);
+		}
+	}
+});
+
+test('cutting and joining an attached street keeps its curve and crosswalk in place', () => {
+	const data = sideRoad(preset('street'), { y: 50 });
+	Object.assign(data.segments[2], { controlX: 60, controlY: 15 });
+	data.nodes.push({ id: 'cw', x: 0, y: 0, crosswalk: { road: 'side', t: 0.35 } });
+	const graph = liveShape(data);
+	const builder = new PlaceBuilder();
+	const drawn = builder.build(graph);
+	const crossing = graph.nodes.get('cw')!;
+	const before = { x: crossing.x, y: crossing.y };
+	const ramp = graph.segments.get('side')!;
+	const cut = roadAt(graph, ramp, 0.5)!.line;
+	const node = graph.createNode(cut.x, cut.y);
+	splitSegment(graph, drawn, ramp, 0.5, node.id);
+	const split = builder.build(graph);
+	expect(distance(before, crossing)).toBeLessThan(0.01);
+	const merged = join(graph, split, joinPlan(graph, node.id)!);
+	builder.build(graph);
+	expect([merged.controlX, merged.controlY]).toEqual([60, 15]);
+	expect(distance(before, crossing)).toBeLessThan(0.01);
+});
+
+test('a copied side road attaches to the copied host and lets go when that host is deleted', () => {
+	const data = sideRoad(preset('lane'), { y: 10 });
+	const graph = liveShape(data);
+	const { nodeIds, segmentIds } = layPaste(
+		graph,
+		{ ...data, kind: 'segments' },
+		{
+			translation: { dx: 200, dy: 0 },
+			snap: null
+		}
+	);
+	const node = graph.nodes.get(nodeIds.get('m')!)!;
+	const copy = graph.segments.get(segmentIds.get('side')!)!;
+	const host = segmentIds.get('north')!;
+	expect(node.junction?.sides?.[copy.id]).toEqual({ road: host, side: 'right' });
+	expect(roadAt(graph, copy, 0)!.point).toEqual({ x: 209.75, y: 0 });
+	graph.deleteSegment(host);
+	expect(node.junction?.sides).toBeUndefined();
 });
 
 test('between the two lanes of a street attached at an avenue edge the ground is ground: only the lanes are paved', () => {

@@ -43,8 +43,37 @@ function run(type: number, subject: Paths, clip: Paths): Paths {
 
 export const union = (paths: Paths) =>
 	paths.length ? run(ClipperLib.ClipType.ctUnion, paths, []) : [];
-export const intersect = (a: Paths, b: Paths) =>
-	a.length && b.length ? run(ClipperLib.ClipType.ctIntersection, a, b) : [];
+// Many small line pieces are tested against the same junction. A disjoint
+// bounding box rules out a cut without constructing a polygon clipper.
+function disjoint(a: Path, b: Path) {
+	let x0 = Infinity,
+		y0 = Infinity,
+		x1 = -Infinity,
+		y1 = -Infinity;
+	for (const p of a) {
+		x0 = Math.min(x0, p.X);
+		x1 = Math.max(x1, p.X);
+		y0 = Math.min(y0, p.Y);
+		y1 = Math.max(y1, p.Y);
+	}
+	let left = true,
+		right = true,
+		above = true,
+		below = true;
+	for (const p of b) {
+		left &&= p.X < x0;
+		right &&= p.X > x1;
+		above &&= p.Y < y0;
+		below &&= p.Y > y1;
+		if (!(left || right || above || below)) return false;
+	}
+	return true;
+}
+export function intersect(a: Paths, b: Paths): Paths {
+	if (!a.length || !b.length) return [];
+	if (a.length === 1 && b.length === 1 && disjoint(a[0], b[0])) return [];
+	return run(ClipperLib.ClipType.ctIntersection, a, b);
+}
 export const subtract = (a: Paths, b: Paths) =>
 	a.length ? (b.length ? run(ClipperLib.ClipType.ctDifference, a, b) : a) : [];
 

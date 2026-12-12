@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import type { GraphData, Lane } from '../src/lib/core/types';
+import type { GraphData, JunctionData, Lane } from '../src/lib/core/types';
 import { endPlaces, placeAt, sidePlaces } from '../src/lib/modes/lane-places';
 import { check } from '../src/lib/road-model/checks';
 import { attachedEnd, buildModel, drawnCentre } from './model';
@@ -88,7 +88,11 @@ test('arriving beside a road that carries on, the places are just outside its tw
 
 // A road of one-way lanes from w east to m, and one-lane roads carrying on
 // east from m.
-const end = (lanes: number, roads: GraphData['segments'], sides = {}): GraphData => ({
+const end = (
+	lanes: number,
+	roads: GraphData['segments'],
+	sides: JunctionData['sides'] = {}
+): GraphData => ({
 	nodes: [
 		{ id: 'w', x: -100, y: 0 },
 		{ id: 'm', x: 0, y: 0, ...(Object.keys(sides).length && { junction: { sides } }) },
@@ -116,8 +120,8 @@ test("a place on a middle lane is stored as the new road's shift at that end, an
 
 test('three lanes fan off a three-lane end, one lane each: the edges as sides, the middle plain', () => {
 	const data = end(3, [lane('left', -30), lane('mid', 0), lane('right', 30)], {
-		left: 'left',
-		right: 'right'
+		left: { road: 'host', side: 'right' },
+		right: { road: 'host', side: 'left' }
 	});
 	expect(attachedEnd(data, 'left', 'm').y).toBeCloseTo(-3.5, 6);
 	expect(attachedEnd(data, 'right', 'm').y).toBeCloseTo(3.5, 6);

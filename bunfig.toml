@@ -1,3 +1,2 @@
 [test]
 root = "unit"
-preload = ["./unit/svelte.ts"]

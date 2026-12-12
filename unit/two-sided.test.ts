@@ -1,3 +1,4 @@
+import { pathEnds } from '../src/lib/geometry/alignment';
 import { expect, test } from 'bun:test';
 import type { GraphData, JunctionData, Lane } from '../src/lib/core/types';
 import { fromPath, inside, toPath, union } from '../src/lib/road-model/clip';
@@ -5,7 +6,7 @@ import { check } from '../src/lib/road-model/checks';
 import type { Description, Ring } from '../src/lib/road-model/description';
 import type { Pt } from '../src/lib/road-model/model';
 import type { Drawing } from '../src/lib/road-model/drawing';
-import { dist, project } from '../src/lib/road-model/geometry';
+import { dist } from '../src/lib/road-model/geometry';
 import { buildModel } from './model';
 
 // A node where two roads meet one to one (a bend, a road carrying on): what
@@ -134,15 +135,35 @@ test('a hatched median keeps an even rhythm from one road through a bend into th
 		const node = scene.node('m')!;
 		// The median's line from road a's start, across the node, to road z's end.
 		const pts = [
-			...scene.road('a')!.path.pts,
+			...pathEnds(scene.road('a')!.path),
 			...node.paths.find((p) => p.kind === 'buffer')!.line,
-			...scene.road('z')!.path.pts
+			...pathEnds(scene.road('z')!.path)
 		];
 		const s = [0];
 		for (let i = 1; i < pts.length; i++) s.push(s[i - 1] + dist(pts[i], pts[i - 1]));
-		const line = { pts, s, length: s.at(-1)! };
+		const alongPolyline = (p: Pt) => {
+			let best = Infinity,
+				at = 0;
+			for (let i = 1; i < pts.length; i++) {
+				const a = pts[i - 1],
+					b = pts[i],
+					length = s[i] - s[i - 1];
+				const dx = b.x - a.x,
+					dy = b.y - a.y;
+				const t = Math.max(
+					0,
+					Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (length ** 2 || 1))
+				);
+				const distance = Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
+				if (distance < best) {
+					best = distance;
+					at = s[i - 1] + length * t;
+				}
+			}
+			return at;
+		};
 		const along = allBars(scene)
-			.map((p) => project(line, p).s)
+			.map(alongPolyline)
 			.sort((p, q) => p - q);
 		const gaps = along.slice(1).map((d, i) => d - along[i]);
 		expect(gaps.length, `${angle}°`).toBeGreaterThan(40);
@@ -183,8 +204,8 @@ test('a node with every connection removed leaves ground between the two road en
 	removed[1] = { from: ref('z', 'start', 'l1'), to: ref('a', 'end', 'l1') };
 	const { scene } = buildModel(bend(0, street, { removed, added: [] }));
 	const [a, z] = [scene.road('a')!, scene.road('z')!];
-	const gap = a.path.pts.at(-1)!.x;
-	const far = z.path.pts[0].x;
+	const gap = pathEnds(a.path)[1].x;
+	const far = pathEnds(z.path)[0].x;
 	expect(far - gap).toBeGreaterThan(1);
 	// Across both lanes, halfway between the two ends: nothing drawn.
 	for (const y of [-3, -1, 1, 3]) expect(drawnAt(scene, { x: (gap + far) / 2, y })).toBe(false);
@@ -198,7 +219,7 @@ test('a lane connected to nothing ends at its node: only the lanes carrying on a
 	const { scene } = buildModel(
 		bend(0, street, { removed: [{ from: ref('a', 'end', 'l2'), to: ref('z', 'start', 'l2') }] })
 	);
-	const [gap, far] = [scene.road('a')!.path.pts.at(-1)!.x, scene.road('z')!.path.pts[0].x];
+	const [gap, far] = [pathEnds(scene.road('a')!.path)[1].x, pathEnds(scene.road('z')!.path)[0].x];
 	const mid = (gap + far) / 2;
 	// l1 lies at y -3.5..0 and l2 at 0..3.5 (y grows to the road's right).
 	expect(drawnAt(scene, { x: mid, y: -1.75 })).toBe(true);

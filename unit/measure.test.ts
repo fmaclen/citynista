@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
-import { sideToward } from '../src/lib/core/attach';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { measureRoads } from '../src/lib/core/measure';
-import type { Graph } from '../src/lib/core/graph.svelte';
+import type { Graph } from '../src/lib/core/graph';
 import type { SegmentData } from '../src/lib/core/types';
 import { liveShape } from './model';
 
@@ -79,7 +78,7 @@ test('two roads in one line read 180°, beside the node', () => {
 test('a road attached at a street’s edge is measured from that edge', () => {
 	// The side road ended on the street's south edge, 3.5 m off j: it shows
 	// from (0, 3.5) to s, shorter and nearer the street's line than j–s.
-	const side = sideToward(graph, graph.segments.get('side')!, 'j', { x: 0, y: 1 })!;
+	const side = { road: 'east', side: 'right' } as const;
 	const attached = liveShape({
 		...data,
 		nodes: data.nodes.map((n) => (n.id === 'j' ? { ...n, junction: { sides: { side } } } : n))

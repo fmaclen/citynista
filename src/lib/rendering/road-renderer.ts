@@ -4,7 +4,7 @@
 // (road-meshes.ts), rebuilt only when that description was rebuilt.
 
 import * as THREE from 'three';
-import type { Graph } from '../core/graph.svelte';
+import type { Graph } from '../core/graph';
 import { PlaceBuilder, type Derived } from '../core/place';
 import type { Description } from '../road-model/description';
 import { Drawing } from '../road-model/drawing';
@@ -50,9 +50,9 @@ export class RoadRenderer {
 	update(graph: Graph, only?: { roads: Set<string>; nodes: Set<string> }) {
 		const derived = this.builder.build(graph);
 		this.derived = derived;
-		const scene = (this.scene ??= new Drawing(derived.place, derived.geos));
+		const scene = (this.scene ??= new Drawing(derived.place, derived.roadsById));
 		scene.place = derived.place;
-		scene.geos = derived.geos;
+		scene.roadsById = derived.roadsById;
 		scene.build();
 
 		const live = new Set<string>();

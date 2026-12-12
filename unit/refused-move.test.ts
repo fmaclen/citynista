@@ -5,7 +5,7 @@ import { segmentEnds } from '../src/lib/core/attach';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { readFileSync } from 'node:fs';
 import { liveShape, readScene } from './model';
-import type { Graph } from '../src/lib/core/graph.svelte';
+import { setControlPoint, type Graph } from '../src/lib/core/graph';
 import type { Lane } from '../src/lib/core/types';
 
 // What a move is refused for (watchCrossings in core/crossings.ts). In
@@ -109,7 +109,7 @@ describe('a refused move', () => {
 		const road = graph.segments.get('segment-116')!;
 		const check = watching(graph, [road.id]);
 		const ends = segmentEnds(graph, road)!;
-		road.setControlPoint((ends.a.x + ends.b.x) / 2 - 40, (ends.a.y + ends.b.y) / 2 + 10);
+		setControlPoint(road, (ends.a.x + ends.b.x) / 2 - 40, (ends.a.y + ends.b.y) / 2 + 10);
 		expect(check()).toEqual(['segment-116', 'segment-118']);
 	});
 
@@ -174,7 +174,7 @@ describe('a refused move', () => {
 			const check = watching(graph, ['two']);
 			for (const id of ['c', 'd']) graph.nodes.get(id)!.y = y;
 			const road = graph.segments.get('two')!;
-			if (road.hasControlPoint) road.setControlPoint(50, y);
+			if (road.hasControlPoint) setControlPoint(road, 50, y);
 			return check();
 		};
 		expect(drop(pair(createLanesFrom('street'), 0), 0)).toEqual(['two']);

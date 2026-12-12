@@ -1,3 +1,4 @@
+import { pathEnds } from '../src/lib/geometry/alignment';
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { buildModel, liveShape, pieces, readScene } from './model';
@@ -5,7 +6,6 @@ import { loose } from '../src/lib/core/anchors';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { carries } from '../src/lib/core/lane-types';
 import { PlaceBuilder } from '../src/lib/core/place';
-import { keepKinds } from '../src/lib/core/separate';
 import type { GraphData } from '../src/lib/core/types';
 import { check } from '../src/lib/road-model/checks';
 import { inside, toPath } from '../src/lib/road-model/clip';
@@ -13,7 +13,7 @@ import { curveBetween } from '../src/lib/road-model/geometry';
 import { Drawing } from '../src/lib/road-model/drawing';
 
 // Footpaths (segments with no vehicle lane) are a network of their own: a
-// node holds car roads or footpaths, never both (core/separate.ts). In the
+// node holds car roads or footpaths, never both (Graph.keepKinds). In the
 // scene e2e/scenes/footpaths.json a street runs north-south through `cross`
 // and two paths cross it on a node of their own there.
 
@@ -29,16 +29,14 @@ test('a road whose lanes change kind leaves the node where the other kind remain
 	// on to another, the other path stays.
 	const east = graph.segments.get('cross-path-e')!;
 	const paths = east.startNodeId;
-	east.lanes = createLanesFrom('street');
-	keepKinds(graph, [east]);
+	graph.editSections([east], createLanesFrom('street'));
 	expect(graph.nodes.get(paths)!.connectedSegments).toEqual(['cross-path-w']);
 	expect(kindsAt(graph, east.startNodeId)).toEqual(new Set([true]));
 	// A street half made a path leaves `cross` to the street's other half,
 	// and the edits there naming it go with it: a footpath node is no junction.
 	const north = graph.segments.get('cross-street-b')!;
 	graph.nodes.get('cross')!.junction = { setbacks: { 'cross-street-a': 2, 'cross-street-b': 4 } };
-	north.lanes = createLanesFrom('path');
-	keepKinds(graph, [north]);
+	graph.editSections([north], createLanesFrom('path'));
 	expect(graph.nodes.get('cross')!.connectedSegments).toEqual(['cross-street-a']);
 	expect(graph.nodes.get('cross')!.junction).toEqual({ setbacks: { 'cross-street-a': 2 } });
 	expect(graph.nodes.get(north.startNodeId)).toMatchObject({ x: 0, y: 0 });
@@ -53,8 +51,8 @@ test('footpaths are paved node to node, and each of their nodes paves a round jo
 		const road = derived.place.roads.find((r) => r.id === s.id)!;
 		const [a, b] = [live.nodes.get(s.startNodeId)!, live.nodes.get(s.endNodeId)!];
 		// Untrimmed: the road's line runs from one node to the other.
-		expect(road.points[0]).toMatchObject({ x: a.x, y: a.y });
-		expect(road.points.at(-1)).toMatchObject({ x: b.x, y: b.y });
+		expect(pathEnds(road.path)[0]).toMatchObject({ x: a.x, y: a.y });
+		expect(pathEnds(road.path)[1]).toMatchObject({ x: b.x, y: b.y });
 		for (const n of [a, b]) {
 			expect(junctions.has(n.id)).toBe(false);
 			const joint = derived.place.joints.find((j) => j.id === n.id)!;
@@ -111,7 +109,7 @@ const graphs: [string, GraphData][] = [
 test('the car roads and junctions draw the same with and without footpaths', () => {
 	const draw = (data: GraphData) => {
 		const derived = new PlaceBuilder().build(liveShape(structuredClone(data)));
-		const drawing = new Drawing(derived.place, derived.geos);
+		const drawing = new Drawing(derived.place, derived.roadsById);
 		drawing.build();
 		const paths = new Set(
 			data.segments.filter((s) => !carries(s.lanes)).map((s) => `road:${s.id}`)
@@ -158,16 +156,18 @@ test('an end is loose where one road ends and nothing is joined to it', () => {
 	// sidewalk, whatever the other side has.
 	const street = graph.segments.get('leave-street')!;
 	const lanes = street.lanes;
-	graph.nodes.get('node-2')!.joined = { road: street.id, t: 1, side: 'left' };
+	graph.anchors.set(graph.nodes.get('node-2')!, {
+		joined: { road: street.id, t: 1, side: 'left' }
+	});
 	expect(isLoose('node-2')).toBe(false);
-	street.lanes = lanes.slice(lanes.findIndex((l) => l.role !== 'pedestrian'));
+	graph.editSections([street], lanes.slice(lanes.findIndex((l) => l.role !== 'pedestrian')));
 	expect(street.lanes.some((l) => l.role === 'pedestrian')).toBe(true);
 	expect(isLoose('node-2')).toBe(true);
-	street.lanes = lanes;
+	graph.editSections([street], lanes);
 	// Joined to a crosswalk's end it connects; the crosswalk point, holding
 	// no road, is never loose.
 	const cw = graph.createNode(220, 0);
-	cw.crosswalk = { road: street.id, t: 0.5 };
-	graph.nodes.get('node-2')!.joined = { crosswalk: cw.id, side: 'left' };
+	graph.anchors.set(cw, { crosswalk: { road: street.id, t: 0.5 } });
+	graph.anchors.set(graph.nodes.get('node-2')!, { joined: { crosswalk: cw.id, side: 'left' } });
 	expect([isLoose('node-2'), isLoose(cw.id)]).toEqual([false, false]);
 });

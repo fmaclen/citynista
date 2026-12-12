@@ -1,17 +1,15 @@
 import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
 import type { SegmentClipboard } from '../clipboard';
-import type { Graph } from '../core/graph.svelte';
-import type { NodeData } from '../core/types';
-import { cloneLanes } from '../core/lane-template';
-import { findCrossingsBetweenSegments } from '../core/crossings';
+import { setControlPoint, Graph } from '../core/graph';
+import { commitEdit, originAt, type RoadEdit } from './placement';
 import { mapJunction } from '../core/junction-data';
 import { remap } from '../core/anchors';
-import { closestOnRoad } from '../core/road-line';
+import { closestOnRoad, nodePoint, type Pt } from '../core/road-line';
 import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
 import { SELECT_COLOR } from '../rendering/editor-palette';
 import { roadGhost } from './ghost';
-import { holdsKind } from './picking';
+import { endpointAt } from './picking';
 import { carries } from '../core/lane-types';
 
 const MARKER_COLOR = SELECT_COLOR;
@@ -32,7 +30,7 @@ interface Placement {
 	snap: PlacementSnap | null;
 }
 
-const translatedNode = (node: NodeData, translation: Translation) => ({
+const translatedNode = (node: Pt, translation: Translation) => ({
 	x: node.x + translation.dx,
 	y: node.y + translation.dy
 });
@@ -48,28 +46,50 @@ const translatedNode = (node: NodeData, translation: Translation) => ({
 export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: Placement) {
 	const nodeIds = new Map<string, string>();
 	const segmentIds = new Map<string, string>();
+	const alignments = new Map<string, string>();
+	let snappedAt: Pt | undefined;
 	for (const snapshot of clipboard.nodes) {
 		if (placement.snap?.clipboardNodeId === snapshot.id) {
 			nodeIds.set(snapshot.id, placement.snap.existingNodeId);
+			snappedAt = translatedNode(snapshot, placement.translation);
 			continue;
 		}
 		const at = translatedNode(snapshot, placement.translation);
 		nodeIds.set(snapshot.id, graph.createNode(at.x, at.y).id);
 	}
+	const origin = (id: string, value?: Pt) =>
+		snappedAt && placement.snap?.clipboardNodeId === id
+			? originAt(graph.nodes.get(placement.snap.existingNodeId)!, snappedAt, value)
+			: value;
 	for (const snapshot of clipboard.segments) {
 		const startNodeId = nodeIds.get(snapshot.startNodeId);
 		const endNodeId = nodeIds.get(snapshot.endNodeId);
 		if (!startNodeId || !endNodeId || startNodeId === endNodeId) continue;
-		const segment = graph.createSegment(startNodeId, endNodeId, cloneLanes(snapshot.lanes));
+		const segment = graph.createSegment(startNodeId, endNodeId, snapshot.lanes);
 		segmentIds.set(snapshot.id, segment.id);
+		const source = snapshot.alignmentId ?? snapshot.id;
+		segment.alignmentId = alignments.get(source) ?? segment.id;
+		alignments.set(source, segment.alignmentId);
+		segment.startOrigin = origin(snapshot.startNodeId, snapshot.startOrigin);
+		segment.endOrigin = origin(snapshot.endNodeId, snapshot.endOrigin);
 		segment.offsetStart = snapshot.offsetStart ?? 0;
 		segment.offsetEnd = snapshot.offsetEnd ?? 0;
 		if (snapshot.controlX !== undefined && snapshot.controlY !== undefined) {
-			segment.setControlPoint(
+			setControlPoint(
+				segment,
 				snapshot.controlX + placement.translation.dx,
 				snapshot.controlY + placement.translation.dy
 			);
 		}
+	}
+	// Each new node keeps its junction edits on the copied roads.
+	for (const snapshot of clipboard.nodes) {
+		const node = graph.nodes.get(nodeIds.get(snapshot.id) ?? '');
+		if (!node || !snapshot.junction || placement.snap?.clipboardNodeId === snapshot.id) continue;
+		node.junction = mapJunction(snapshot.junction, (road, end) => {
+			const id = segmentIds.get(road);
+			return id ? { road: id, end } : null;
+		});
 	}
 	const ids = new Map([...nodeIds, ...segmentIds]);
 	for (const copied of clipboard.nodes) {
@@ -78,8 +98,10 @@ export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: P
 		const snapped = placement.snap?.clipboardNodeId === copied.id;
 		const road = crosswalk && graph.segments.get(crosswalk.road);
 		if (node && crosswalk && road && !snapped)
-			node.crosswalk = { ...crosswalk, t: closestOnRoad(graph, road, node.x, node.y).t };
-		if (node && joined && !(snapped && node.joined)) node.joined = joined;
+			graph.anchors.set(node, {
+				crosswalk: { ...crosswalk, t: closestOnRoad(graph, road, node.x, node.y).t }
+			});
+		if (node && joined && !(snapped && node.joined)) graph.anchors.set(node, { joined });
 	}
 	return { nodeIds, segmentIds };
 }
@@ -88,7 +110,31 @@ export function setupPlaceMode(editor: Editor) {
 	const clipboard = editor.pendingPlacement;
 	if (!clipboard) return {};
 
-	const centroid = clipboardCentroid(clipboard);
+	const source = new Graph();
+	source.fromJSON(clipboard);
+	const ends = [...source.nodes.values()]
+		.filter((node) => !node.crosswalk)
+		.map((node) => ({
+			node,
+			point: nodePoint(source, node),
+			car: node.connectedSegments.some((id) => carries(source.segments.get(id)!.lanes))
+		}));
+	// Free placement follows the copied node centroid. Only magnetic
+	// alignment uses the visible ring at each end.
+	const centroid = ends.reduce(
+		(sum, { node }) => ({ x: sum.x + node.x / ends.length, y: sum.y + node.y / ends.length }),
+		{ x: 0, y: 0 }
+	);
+	const hull: Pt[] = [...clipboard.nodes, ...ends.map((e) => e.point)];
+	let reach = 0;
+	for (const s of source.segments.values()) {
+		if (s.controlX !== undefined && s.controlY !== undefined)
+			hull.push({ x: s.controlX, y: s.controlY });
+		reach = Math.max(
+			reach,
+			s.totalWidth / 2 + Math.max(Math.abs(s.offsetStart), Math.abs(s.offsetEnd))
+		);
+	}
 	const ghost = roadGhost(editor);
 	const markerMaterial = new THREE.MeshBasicMaterial({
 		color: MARKER_COLOR,
@@ -98,58 +144,29 @@ export function setupPlaceMode(editor: Editor) {
 	// Crossing markers preview the nodes a paste makes: node rings, one shape.
 	const markerGeometry = nodeRingGeometry();
 	const crossingMarkers: THREE.Mesh[] = [];
-	let lastPlacement: Placement | null = null;
-
-	// Whether a copied node holds car roads: it snaps only onto a node of
-	// its own kind (core/separate.ts).
-	const carNode = (id: string) =>
-		clipboard.segments.some(
-			(s) => (s.startNodeId === id || s.endNodeId === id) && carries(s.lanes)
-		);
-
-	const findNodeSnap = (translation: Translation) => {
-		// A pasted node snaps inside the ring of an existing node of its kind.
-		const radius = editor.nodeRingRadius();
-		let best: (PlacementSnap & { distance: number; correction: Translation }) | null = null;
-
-		for (const clipboardNode of clipboard.nodes) {
-			if (clipboardNode.crosswalk) continue;
-			const translated = translatedNode(clipboardNode, translation);
-			const car = carNode(clipboardNode.id);
-			for (const existingNode of editor.graph.nodes.values()) {
-				if (!holdsKind(editor, existingNode, car)) continue;
-				const distance = Math.hypot(existingNode.x - translated.x, existingNode.y - translated.y);
-				if (distance >= radius) continue;
-				if (best && distance >= best.distance) continue;
-
-				best = {
-					clipboardNodeId: clipboardNode.id,
-					existingNodeId: existingNode.id,
-					distance,
-					correction: {
-						dx: existingNode.x - translated.x,
-						dy: existingNode.y - translated.y
-					}
-				};
-			}
+	const proposal = (event: MouseEvent): RoadEdit => {
+		const { x, z } = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		const base = { dx: x - centroid.x, dy: z - centroid.y };
+		let translation = base;
+		let snap: PlacementSnap | null = null;
+		let best = 1;
+		for (const end of ends) {
+			const at = translatedNode(end.point, base);
+			const { node, score } = endpointAt(editor, at, end.car);
+			if (!node || score >= best) continue;
+			const p = nodePoint(editor.graph, node);
+			best = score;
+			snap = { clipboardNodeId: end.node.id, existingNodeId: node.id };
+			translation = { dx: p.x - end.point.x, dy: p.y - end.point.y };
 		}
-
-		return best;
-	};
-
-	const resolvePlacement = (worldX: number, worldZ: number): Placement => {
-		const base = { dx: worldX - centroid.x, dy: worldZ - centroid.y };
-		const snap = findNodeSnap(base);
-		if (!snap) return { translation: base, snap: null };
-
+		editor.setHoveredNode(snap?.existingNodeId ?? null);
 		return {
-			translation: {
-				dx: base.dx + snap.correction.dx,
-				dy: base.dy + snap.correction.dy
-			},
-			snap: {
-				clipboardNodeId: snap.clipboardNodeId,
-				existingNodeId: snap.existingNodeId
+			points: hull.map((p) => translatedNode(p, translation)),
+			reach,
+			nodes: snap ? [snap.existingNodeId] : [],
+			lay(graph) {
+				const { segmentIds } = layPaste(graph, clipboard, { translation, snap });
+				return [...segmentIds.values()].map((id) => graph.segments.get(id)!);
 			}
 		};
 	};
@@ -162,15 +179,9 @@ export function setupPlaceMode(editor: Editor) {
 		crossingMarkers.length = 0;
 	};
 
-	const showCrossingMarkers = (preview: Graph) => {
+	const onMouseMove = (event: MouseEvent) => {
 		clearCrossingMarkers();
-		const crossings = findCrossingsBetweenSegments(
-			preview,
-			preview.segments.values(),
-			editor.graph,
-			editor.graph.segments.values()
-		);
-
+		const crossings = ghost.preview(proposal(event));
 		for (const crossing of crossings) {
 			const marker = new THREE.Mesh(markerGeometry, markerMaterial);
 			marker.rotation.x = -Math.PI / 2;
@@ -181,59 +192,17 @@ export function setupPlaceMode(editor: Editor) {
 		}
 	};
 
-	// The preview lays every copied node anew, the one it snaps onto included.
-	const updatePreview = (worldX: number, worldZ: number) => {
-		const placement = resolvePlacement(worldX, worldZ);
-		lastPlacement = placement;
-		editor.setHoveredNode(placement.snap?.existingNodeId ?? null);
-		ghost.show((graph) => {
-			layPaste(graph, clipboard, { ...placement, snap: null });
-			showCrossingMarkers(graph);
-		});
-	};
-
-	const commitPlacement = (placement: Placement) => {
-		const { nodeIds, segmentIds } = layPaste(editor.graph, clipboard, placement);
-		// Each new node keeps its junction edits on the copied roads.
-		for (const snapshot of clipboard.nodes) {
-			const node = editor.graph.nodes.get(nodeIds.get(snapshot.id) ?? '');
-			if (!node || !snapshot.junction || placement.snap?.clipboardNodeId === snapshot.id) continue;
-			node.junction = mapJunction(snapshot.junction, (road, end) => {
-				const id = segmentIds.get(road);
-				return id ? { road: id, end } : null;
-			});
-		}
-
-		editor.resolveSegmentCrossings(segmentIds.values());
-		editor.rebuildRoads();
-		editor.graph.save();
+	const finish = () => {
 		editor.pendingPlacement = null;
-		editor.setHoveredNode(null);
 		editor.mode = 'select';
 	};
-
-	const cancelPlacement = () => {
-		editor.pendingPlacement = null;
-		editor.setHoveredNode(null);
-		editor.mode = 'select';
-	};
-
-	const onMouseMove = (event: MouseEvent) => {
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		updatePreview(worldPos.x, worldPos.z);
-	};
-
 	const onMouseDown = (event: MouseEvent) => {
-		if (event.button !== 0) return;
-		if (event.altKey) return;
-
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		updatePreview(worldPos.x, worldPos.z);
-		if (lastPlacement) commitPlacement(lastPlacement);
+		if (event.button !== 0 || event.altKey) return;
+		commitEdit(editor, proposal(event));
+		finish();
 	};
-
 	const onKeyDown = (event: KeyboardEvent) => {
-		if (event.key === 'Escape') cancelPlacement();
+		if (event.key === 'Escape') finish();
 	};
 
 	const cleanup = () => {
@@ -245,17 +214,4 @@ export function setupPlaceMode(editor: Editor) {
 	};
 
 	return { onMouseDown, onMouseMove, onKeyDown, cleanup };
-}
-
-function clipboardCentroid(clipboard: SegmentClipboard) {
-	// Crosswalk points lie wherever along their road, so they don't move it.
-	const nodes = clipboard.nodes.filter((node) => !node.crosswalk);
-	let x = 0;
-	let y = 0;
-	for (const node of nodes) {
-		x += node.x;
-		y += node.y;
-	}
-	const count = nodes.length || 1;
-	return { x: x / count, y: y / count };
 }

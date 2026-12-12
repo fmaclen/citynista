@@ -79,6 +79,7 @@
 						loose: editor.nodeRenderer.loose,
 						handle: editor.litHandle,
 						guides: editor.guideRenderer.shown,
+						offsetGuides: editor.selectionRenderer.offsetGuides.shown,
 						selection: editor.selectionRenderer.shown,
 						refused: editor.selectionRenderer.refusedShown,
 						movements: editor.connectionRenderer.lit,
@@ -111,8 +112,8 @@
 <div class="h-screen w-screen overflow-hidden bg-[#2a2a2a]">
 	<EditorToolbar />
 	<FpsCounter />
-	<LaneEditor />
 	<CityBar />
+	<LaneEditor />
 	<ControlBadges />
 	<Readout />
 	<div bind:this={containerElement} class="h-full w-full"></div>

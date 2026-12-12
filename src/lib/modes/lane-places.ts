@@ -9,8 +9,7 @@
 // road's end holds for one road only (two such roads make the node a
 // junction).
 
-import { roadwayOf } from '../core/attach';
-import { oneWay } from '../core/lane-template';
+import { laneLayout, oneWay } from '../core/lane-template';
 import type { Lane } from '../core/types';
 
 export interface LanePlace {
@@ -28,18 +27,6 @@ export interface LanePlace {
 	flow: 'forward' | 'backward' | null;
 }
 
-// A cross-section's vehicle lanes with their spans across it.
-function vehicles(lanes: Lane[]) {
-	let x = -lanes.reduce((sum, l) => sum + l.width, 0) / 2;
-	return lanes
-		.map((lane, i) => {
-			const span = { id: lane.id ?? String(i), lo: x, hi: x + lane.width, way: lane.direction };
-			x += lane.width;
-			return { ...span, vehicle: lane.role === 'vehicle' };
-		})
-		.filter((l) => l.vehicle);
-}
-
 // Whether something lies between two of these lanes (a median, a verge).
 const parted = (lanes: { lo: number; hi: number }[]) =>
 	lanes.some((l, i) => i > 0 && Math.abs(l.lo - lanes[i - 1].hi) > 1e-6);
@@ -55,8 +42,8 @@ const flowOf = (ways: string[]) => {
 // through their node. A one-way road is turned round to run with the lanes
 // it takes, so any run going one way takes it.
 export function endPlaces(host: Lane[], brush: Lane[], sameWay: boolean) {
-	const there = vehicles(host);
-	const own = vehicles(brush);
+	const { vehicles: there, kerb: roadway } = laneLayout(host);
+	const { vehicles: own, kerb: b } = laneLayout(brush);
 	// Lane edge to lane edge: a road with a median between its own lanes fits
 	// no run of lanes.
 	if (parted(own)) return [];
@@ -67,8 +54,7 @@ export function endPlaces(host: Lane[], brush: Lane[], sameWay: boolean) {
 		: drawn.reverse().map((w) => (w === 'forward' ? 'backward' : w === 'backward' ? 'forward' : w));
 	const n = mine.length;
 	const turns = oneWay(brush) !== null;
-	const roadway = roadwayOf(host);
-	const b = roadwayOf(brush);
+
 	const half = (b.hi - b.lo) / 2;
 	const places: LanePlace[] = [];
 	for (let k = 0; n > 0 && k + n <= there.length; k++) {
@@ -92,7 +78,7 @@ export function endPlaces(host: Lane[], brush: Lane[], sameWay: boolean) {
 						? roadway.hi - half
 						: (run[0].lo + run[n - 1].hi) / 2,
 			fit,
-			lanes: run.map(({ id, lo, hi, way }) => ({ id, lo, hi, way })),
+			lanes: run,
 			flow: flowOf(ways)
 		});
 	}
@@ -103,15 +89,14 @@ export function endPlaces(host: Lane[], brush: Lane[], sameWay: boolean) {
 // it (a ramp, a slip lane): just outside either edge of its roadway, joining
 // the lane at that edge.
 export function sidePlaces(host: Lane[], brush: Lane[]): LanePlace[] {
-	const there = vehicles(host);
+	const { vehicles: there, kerb: roadway } = laneLayout(host);
 	if (!there.length) return [];
-	const roadway = roadwayOf(host);
-	const b = roadwayOf(brush);
+	const b = laneLayout(brush).kerb;
 	const half = (b.hi - b.lo) / 2;
 	const place = (fit: 'lo' | 'hi', lane: (typeof there)[number]) => ({
 		at: fit === 'lo' ? roadway.lo - half : roadway.hi + half,
 		fit,
-		lanes: [{ id: lane.id, lo: lane.lo, hi: lane.hi, way: lane.way }],
+		lanes: [lane],
 		flow: flowOf([lane.way])
 	});
 	return [place('lo', there[0]), place('hi', there[there.length - 1])];

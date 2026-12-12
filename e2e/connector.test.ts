@@ -1,3 +1,4 @@
+import { pathEnds } from '../src/lib/geometry/alignment';
 import { test, expect, type Page } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { editorLook, openGraph, openScene, liveGraph, roadModel, screenAt } from './app';
@@ -71,7 +72,7 @@ const addedAtCut = async (page: Page) =>
 // How far apart the two roads' ends at the cut are drawn.
 const gapAtCut = async (page: Page) => {
 	const xs = (await roadModel(page))!.roads
-		.flatMap((r) => [r.points[0].x, r.points[r.points.length - 1].x])
+		.flatMap((r) => pathEnds(r.path).map((p) => p.x))
 		.sort((a, b) => a - b);
 	return xs[2] - xs[1];
 };

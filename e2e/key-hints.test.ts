@@ -121,8 +121,7 @@ test('selecting shows how to select more, and a drag what Shift does to it', asy
 	};
 
 	// The curved road selected: its curve's handle, then its offset handle
-	// and the road itself, which Shift does nothing to: no road meets this
-	// one for its offset to line up with.
+	// and the road itself. The offset can snap to lanes even on a lone road.
 	const graph = await liveGraph(page);
 	const curve = { ...segmentOf(graph, 'curve'), offsetStart: 2, offsetEnd: 2 };
 	const offset = shownAt(curve, nodeOf(graph, 'a'), nodeOf(graph, 'b'), 0.25).point;
@@ -133,7 +132,7 @@ test('selecting shows how to select more, and a drag what Shift does to it', asy
 	await expect.poll(shown).toEqual(ADD);
 	await page.screenshot({ path: testInfo.outputPath('selected.png') });
 	expect(await held(toScreen(-65, -3), 20)).toEqual(['Shift: Snap the curve']);
-	expect(await held(toScreen(offset.x, offset.y))).toEqual([]);
+	expect(await held(toScreen(offset.x, offset.y))).toEqual(['Shift: Snap to lanes and edges']);
 	expect(await held(road, 20)).toEqual([]);
 
 	// Node t: pressed it still offers more selecting, dragged what Shift
@@ -175,7 +174,7 @@ test('a dead end with nothing to line up with shows no Shift', async ({ page }) 
 
 // Scene offset, at 2× zoom: `mid` runs between T junctions j1 (0, -40) and
 // j2 (0, 20), where its ends stay and Shift can centre them.
-test('an offset handle held shows Shift where the road has an end to line up', async ({ page }) => {
+test('a road between junctions offers lane snapping on the offset handle', async ({ page }) => {
 	const toScreen = screenAt(2);
 	await openScene(page, 'offset', 'topdown&model&cam=0,0,2');
 	const road = toScreen(0, -4);
@@ -184,6 +183,6 @@ test('an offset handle held shows Shift where the road has an end to line up', a
 	const handle = toScreen(0, -25);
 	await page.mouse.move(handle.x, handle.y);
 	await page.mouse.down();
-	expect(await hints(page)()).toEqual(['Shift: Snap into line']);
+	expect(await hints(page)()).toEqual(['Shift: Snap to lanes and edges']);
 	await page.mouse.up();
 });

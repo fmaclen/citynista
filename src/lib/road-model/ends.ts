@@ -12,12 +12,13 @@ import {
 	endFrame,
 	neg,
 	offsetPoint,
-	type PathSample,
 	stepsAcross,
 	TAPER
 } from './geometry';
 import {
 	endKey,
+	isRoadway,
+	isWalk,
 	type EndRef,
 	type Junction,
 	type Lane,
@@ -25,11 +26,6 @@ import {
 	type Pt,
 	type Road
 } from './model';
-
-export interface RoadGeo {
-	road: Road;
-	path: PathSample;
-}
 
 export interface LaneEnd {
 	ref: LaneRef;
@@ -43,25 +39,47 @@ export interface LaneEnd {
 export interface EndInfo {
 	ref: EndRef;
 	key: string;
-	geo: RoadGeo;
+	road: Road;
 	frame: EndFrame;
+	// Lateral origin for matching lanes across a bend.
+	centre: number;
 	lanes: LaneEnd[];
+	incoming: LaneEnd[];
+	outgoing: LaneEnd[];
+	roadway: ReturnType<typeof roadwayOf>;
+	walkLeft?: LaneEnd;
+	walkRight?: LaneEnd;
 }
 
-export function endsOf(junction: Junction, roads: Map<string, RoadGeo>): EndInfo[] {
+// The span includes raised medians. Paved width excludes them.
+function roadwayOf(lanes: LaneEnd[], counts?: (lane: LaneEnd) => boolean) {
+	let lo = Infinity,
+		hi = -Infinity,
+		width = 0;
+	for (const l of lanes) {
+		if (!isRoadway(l.lane) || (counts && !counts(l))) continue;
+		lo = Math.min(lo, l.left);
+		hi = Math.max(hi, l.right);
+		width += l.right - l.left;
+	}
+	return width ? { lo, hi, width } : null;
+}
+
+export function endsOf(junction: Junction, roads: Map<string, Road>): EndInfo[] {
 	const out: EndInfo[] = [];
 	for (const ref of junction.ends) {
-		const geo = roads.get(ref.road);
-		if (!geo) continue;
-		const frame = endFrame(geo.road, geo.path, ref.end);
+		const road = roads.get(ref.road);
+		if (!road) continue;
+		const frame = endFrame(road, ref.end);
 		const lanes = frame.spans
 			.filter((span) => span.right - span.left > 0.05)
 			.map((span) => {
 				const lane = span.lane;
 				let flow: LaneEnd['flow'] = 'none';
-				if (lane.dir === 'both') flow = 'both';
-				else if (lane.dir === 'fwd') flow = ref.end === 'end' ? 'in' : 'out';
-				else if (lane.dir === 'back') flow = ref.end === 'start' ? 'in' : 'out';
+				if (lane.role !== 'vehicle') flow = 'none';
+				else if (lane.direction === 'bidirectional') flow = 'both';
+				else if (lane.direction === 'forward') flow = ref.end === 'end' ? 'in' : 'out';
+				else if (lane.direction === 'backward') flow = ref.end === 'start' ? 'in' : 'out';
 				return {
 					ref: { ...ref, lane: lane.id },
 					lane,
@@ -71,7 +89,44 @@ export function endsOf(junction: Junction, roads: Map<string, RoadGeo>): EndInfo
 					flow
 				};
 			});
-		out.push({ ref, key: endKey(ref), geo, frame, lanes });
+		const roadway = roadwayOf(lanes);
+		const incoming: LaneEnd[] = [];
+		const outgoing: LaneEnd[] = [];
+		let walkLeft, walkRight;
+		for (const lane of lanes) {
+			if (lane.flow === 'in') incoming.push(lane);
+			if (lane.flow === 'out') outgoing.push(lane);
+			if (isWalk(lane.lane)) {
+				if (!roadway || lane.right <= roadway.lo + 0.01) walkLeft ??= lane;
+				if (!roadway || lane.left >= roadway.hi - 0.01) walkRight = lane;
+			}
+		}
+		out.push({
+			ref,
+			key: endKey(ref),
+			road,
+			frame,
+			centre: 0,
+			lanes,
+			incoming,
+			outgoing,
+			roadway,
+			walkLeft,
+			walkRight
+		});
+	}
+	// A shared axis endpoint already gives both roads a stable origin.
+	// When the axes end apart, measure from the visible joint so moving
+	// the whole bend sideways cannot count as a lane changing sides.
+	if (out.length === 2 && !junction.sides?.length && dist(out[0].frame.p, out[1].frame.p) > 1e-7) {
+		const [a, b] = out.map(({ road, frame }) =>
+			offsetPoint(frame.p, frame.n, road.offset + (road.lean ?? 0) * frame.distance)
+		);
+		const joint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+		for (const end of out) {
+			const { p, n } = end.frame;
+			end.centre = (joint.x - p.x) * n.x + (joint.y - p.y) * n.y;
+		}
 	}
 	return out;
 }
@@ -81,6 +136,13 @@ export interface Curve {
 	to: LaneEnd;
 	points: Pt[];
 	widths: number[];
+}
+
+export interface Route {
+	fromEnd: EndInfo;
+	toEnd: EndInfo;
+	curve: Curve;
+	travel: boolean;
 }
 
 export function connectionCurve(
@@ -144,16 +206,32 @@ export function crossesAny(pts: Pt[], curves: Curve[]) {
 	return false;
 }
 
-export const angleOf = (end: EndInfo, centre: Pt) =>
-	Math.atan2(end.frame.p.y - centre.y, end.frame.p.x - centre.x);
-
-export function centreOf(ends: EndInfo[]) {
-	const c = { x: 0, y: 0 };
-	for (const end of ends) {
-		c.x += end.frame.p.x / ends.length;
-		c.y += end.frame.p.y / ends.length;
+// One cyclic order and one orientation for both curbs and sidewalks.
+// For a taper only lanes physically connected to the opposite end count.
+export function perimeter(ends: EndInfo[], counts?: (lane: LaneEnd) => boolean) {
+	const mouths = ends.flatMap((end) => {
+		const span = counts ? roadwayOf(end.lanes, counts) : end.roadway;
+		return span ? [{ end, ...span }] : [];
+	});
+	const centre = { x: 0, y: 0 };
+	for (const { end } of mouths) {
+		centre.x += end.frame.p.x / mouths.length;
+		centre.y += end.frame.p.y / mouths.length;
 	}
-	return c;
+	const angle = (p: Pt) => Math.atan2(p.y - centre.y, p.x - centre.x);
+	return mouths
+		.map(({ end, lo, hi }) => {
+			const { p, n } = end.frame;
+			const direction = angle(p);
+			const relative = (edge: Pt) => {
+				const d = angle(edge) - direction;
+				return d > Math.PI ? d - 2 * Math.PI : d <= -Math.PI ? d + 2 * Math.PI : d;
+			};
+			const left = offsetPoint(p, n, lo),
+				right = offsetPoint(p, n, hi);
+			return { end, lo, hi, left, right, direction, rightLeads: relative(right) > relative(left) };
+		})
+		.sort((a, b) => a.direction - b.direction || a.end.key.localeCompare(b.end.key));
 }
 
 export function laneEndOf(ends: EndInfo[], ref: LaneRef) {
