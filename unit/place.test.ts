@@ -35,6 +35,27 @@ function trimsAt(builder: PlaceBuilder, graph: Live, nodeId: string) {
 	});
 }
 
+test('deleting a road drops its junction edits before another road can reuse its id', () => {
+	const graph = liveShape({ nodes: [], segments: [] });
+	const a = graph.createNode(0, 0);
+	const b = graph.createNode(100, 0);
+	const c = graph.createNode(200, 0);
+	const kept = graph.createSegment(a.id, b.id, createLanesFrom('street'));
+	const onward = graph.createSegment(c.id, graph.createNode(300, 0).id, createLanesFrom('street'));
+	const gone = graph.createSegment(b.id, c.id, createLanesFrom('street'));
+	b.junction = {
+		control: { [kept.id + ':end']: 'yield', [gone.id + ':start']: 'stop' },
+		setbacks: { [gone.id]: 19 }
+	};
+	c.junction = { sides: { [gone.id]: { road: onward.id, side: 'left' } } };
+	graph.deleteSegment(gone.id);
+
+	const reopened = liveShape(graph.toJSON());
+	reopened.createSegment(b.id, c.id, createLanesFrom('street'));
+	expect(reopened.nodes.get(b.id)!.junction).toEqual({ control: { [kept.id + ':end']: 'yield' } });
+	expect(reopened.nodes.get(c.id)!.junction).toBeUndefined();
+});
+
 test('a crossing stored on a node no road ends at is not drawn, before or after it goes', () => {
 	// A hand-edited city: a node with no roads holds a crossing for a street.
 	// Only a road's own end can hold one, so a cached build has seen every
@@ -92,13 +113,21 @@ test('a node dragged to a place directly or by a detour draws the same there', (
 	expect(viaDirect).toEqual(fresh(direct));
 });
 
+// Here the ramp meets the east edge from the west, crossing the freeway
+// close to the node before it turns back towards its far end.
+function sharpRamp() {
+	const data = readScene('attached-ramp');
+	nodeOf(data, 'm').junction = { sides: { ramp: { road: 'north', side: 'right' } } };
+	Object.assign(nodeOf(data, 'r'), { x: -60, y: -60 });
+	Object.assign(segmentOf(data, 'ramp'), { controlX: -10, controlY: 5 });
+	return data;
+}
+
 test('a ramp bent sharply into the road it joins goes with one side of the node, for its connections and its drawing alike', () => {
 	// The ramp's far end brought close and the ramp bent through a point
 	// beside the node: it heads one way at the node and another a few metres
 	// out, where it is trimmed back to.
-	const data = readScene('attached-ramp');
-	Object.assign(nodeOf(data, 'r'), { x: -60, y: -60 });
-	Object.assign(segmentOf(data, 'ramp'), { controlX: -10, controlY: 5 });
+	const data = sharpRamp();
 	const { derived, scene } = buildModel(data);
 	// It goes with the road from the north, so its lane carries on into the
 	// road south, and is drawn doing so.
@@ -111,9 +140,7 @@ test('a ramp bent sharply into the road it joins goes with one side of the node,
 });
 
 test('a ramp bent into the road it joins goes with the same side when the whole place is drawn four times the size', () => {
-	const data = readScene('attached-ramp');
-	Object.assign(nodeOf(data, 'r'), { x: -60, y: -60 });
-	Object.assign(segmentOf(data, 'ramp'), { controlX: -10, controlY: 5 });
+	const data = sharpRamp();
 	// Every coordinate, lane width and shift, times four.
 	for (const n of data.nodes) Object.assign(n, { x: n.x * 4, y: n.y * 4 });
 	for (const s of data.segments) {

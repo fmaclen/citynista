@@ -150,10 +150,6 @@ exclusion.
 - **later** — A marquee never picks a crosswalk: one goes with its street
   when the street is deleted or copied, but a crosswalk alone is selected
   only by clicking it.
-- **later** — The zebra a junction draws where its corner sidewalk crosses
-  the mouth of a road with no sidewalks of its own, or one attached at an
-  edge (12 in the neighbourhood example), looks like a crosswalk but is not
-  one: a click there selects the road or the node.
 - **later** — A junction crossing whose node loses its other roads stays
   drawn at the dead end it leaves, and once switched off there (Delete) the
   connector, which a dead end does not open, cannot bring it back.
@@ -183,10 +179,6 @@ exclusion.
   (dragging between two sidewalk dots) in favour of the Crosswalk tool, so
   a crosswalk is added one way: about 80 lines out and a schema bump, as a
   stored one would vanish.
-- **later** — Two crosswalks stored at the same place on one road (one
-  dragged to where it can last be drawn, at a road end where a wider one was
-  asked for) share one drawn answer (`crosswalkKey` is road and place, not
-  node), so the wider one's joined ends and depth read the other's.
 - **later** — A paste whose copied crosswalk then moves (deepened by a
   wider path its end snapped onto, or near a road's end with the copy laid
   across a street close by) moves the snapped path node after the paste
@@ -195,10 +187,8 @@ exclusion.
 - **later** — The paste preview lays the copy without its junction edits, so
   near a junction whose setbacks were shortened a copied crosswalk shows
   elsewhere in the preview than where the paste lays it.
-- **later** — Copying a road with one attached at its edge drops the
-  attachment (`sides`, not carried by `mapJunction`), so the copy draws the
-  two roads meeting there instead, and on a street attached at a slant a
-  crosswalk near that end lands a few metres off.
+- **later** — Check a crosswalk copied near a slanted attachment. Paste
+  projects the crosswalk before applying the copied junction’s sides.
 - **later** — A footpath end joined to a road's side is copied as far along
   the road's curve as it was (`joined.t`); on a street attached at an
   edge, whose curve on the copy starts elsewhere, it lands off its place.
@@ -415,9 +405,7 @@ exclusion.
 - **later** — Dragging a loose footpath node spends 2.4 ms a frame in
   `footJoinAt`, whose road hit test (`segmentHitAt`, `closestOnRoad`) samples
   every road's line; the build is 2.2 ms of a 7.4 ms frame.
-- **idea** — Pedestrian lanes need a pass of their own: how they connect,
-  end and cross does not work well yet. Until then they connect only where
-  the user makes the connection (see `docs/road-model.md`, attached roads).
+- **idea** — Revisit how sidewalks connect, end and cross at attached roads.
 - **idea** — The graph as plain data with one change counter instead of
   Svelte rune classes. Only the lane panel and one toolbar button need the
   reactivity, tests fake the graph with casts, and the example city has to be

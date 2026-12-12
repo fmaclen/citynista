@@ -1,7 +1,6 @@
 // Default connections and controls. They are worked out afresh on every
 // build (core/place.ts), and the user's edits at the node (connections
-// added or removed, controls set by hand) are applied on top; nothing here
-// looks at angles beyond the order in which roads leave a node. Five rules:
+// added or removed, controls set by hand) are applied on top. Five rules:
 //
 // 1. Kind. A lane connects only to lanes of its own kind (car, median or
 //    other buffer, grass, sidewalk); travel lanes run from where
@@ -14,7 +13,8 @@
 //    so an added turn lane branches off its neighbour. Other lanes pair up
 //    in order across.
 // 3. Turns beside straight on. At a node of three or more roads an
-//    approach's travel lanes go into the exit most nearly ahead as by rule 2.
+//    approach's travel lanes continue along their alignment, or into the
+//    exit most nearly ahead, as by rule 2.
 //    Lanes left over left of those take every exit to the left, and those
 //    on the kerb side every exit to the right; with none left over on a
 //    side, the outermost straight-on lane on that side does. A turn goes
@@ -38,6 +38,24 @@ import { laneKey, type Connection, type Control, type Lane, type Pt, isTravel } 
 
 // A road with at least this many travel lanes is busy.
 const BUSY = 4;
+
+// Lane ids are local to a road. They mean the same thing either side of a
+// cut, but two unrelated roads can both have an l0.
+export function sameAlignment(a: EndInfo, b: EndInfo) {
+	const id = a.geo.road.alignmentId;
+	return id !== undefined && id === b.geo.road.alignmentId;
+}
+
+// Positive turns go right (y grows downward).
+export function turnFrom(from: EndInfo, to: EndInfo) {
+	const a = from.frame.out;
+	const b = to.frame.out;
+	return Math.atan2(a.y * b.x - a.x * b.y, -a.x * b.x - a.y * b.y);
+}
+
+// At a balanced fork, prefer the left exit within one degree of straightest.
+// A small move or a change of insertion order should not swap all the lanes.
+export const TURN_TIE = Math.PI / 180;
 
 // Lanes of one kind connect only to each other.
 export function kindOf(lane: Lane) {
@@ -88,10 +106,9 @@ function pairInOrder<T>(a: T[], b: T[], pa: (x: T) => number, pb: (x: T) => numb
 const nearest = <T>(pool: T[], to: number, at: (x: T) => number) =>
 	pool.reduce((best, x) => (Math.abs(at(x) - to) < Math.abs(at(best) - to) ? x : best));
 
-// Straight-on pairs between an approach's lanes and an exit's. A lane goes
-// on into the lane with its own id where the exit has one: the same lane,
-// where one road was cut from the other (a lane added to the piece later
-// has a new id, so a pocket's turn lane is the one left over). The rest
+// Straight-on pairs between an approach's lanes and an exit's. Across a cut
+// a lane goes on into the lane with its own id (a lane added to one piece
+// later has a new id, so a pocket's turn lane is the one left over). The rest
 // pair in order with the run of the other side's lanes that lines up best
 // across the node (each measured to the driver's right of the line the
 // roads meet on), nearest the kerb where runs tie.
@@ -103,8 +120,9 @@ function pairStraight(from: EndInfo, ins: LaneEnd[], to: EndInfo, outs: LaneEnd[
 	const pairs: [LaneEnd, LaneEnd][] = [];
 	const used = new Set<LaneEnd>();
 	const restIns: LaneEnd[] = [];
+	const aligned = sameAlignment(from, to);
 	for (const a of ins) {
-		const b = outs.find((o) => !used.has(o) && o.ref.lane === a.ref.lane);
+		const b = aligned && outs.find((o) => !used.has(o) && o.ref.lane === a.ref.lane);
 		if (b) {
 			pairs.push([a, b]);
 			used.add(b);
@@ -178,21 +196,20 @@ export function defaultConnections(ends: EndInfo[]): Connection[] {
 		const pi = (l: LaneEnd) => lateral(from, l, true);
 		const ins = travel(from, 'in').sort((x, y) => pi(x) - pi(y));
 		if (ins.length === 0) continue;
-		const heading = { x: -from.frame.out.x, y: -from.frame.out.y };
-		// Exits by how far they turn: negative to the left, positive to the
-		// right (y grows downward, so a positive cross product is a right).
 		const exits = ends
 			.filter((e) => e !== from && travel(e, 'out').length > 0)
 			.map((e) => ({
 				e,
-				turn: Math.atan2(
-					heading.x * e.frame.out.y - heading.y * e.frame.out.x,
-					heading.x * e.frame.out.x + heading.y * e.frame.out.y
-				),
+				turn: turnFrom(from, e),
 				outs: travel(e, 'out').sort((x, y) => lateral(e, x, false) - lateral(e, y, false))
 			}));
 		if (exits.length === 0) continue;
-		const ahead = exits.reduce((best, x) => (Math.abs(x.turn) < Math.abs(best.turn) ? x : best));
+		const aligned = exits.filter((x) => sameAlignment(from, x.e));
+		const possible = aligned.length ? aligned : exits;
+		const least = Math.min(...possible.map((x) => Math.abs(x.turn)));
+		const ahead = possible
+			.filter((x) => Math.abs(x.turn) <= least + TURN_TIE)
+			.sort((a, b) => a.turn - b.turn || a.e.key.localeCompare(b.e.key))[0];
 		const { pairs, restA, restB, ki, ko } = pairStraight(from, ins, ahead.e, ahead.outs);
 		for (const [x, y] of pairs) out.push({ from: x.ref, to: y.ref });
 		for (const y of restB) out.push({ from: nearest(ins, ko(y), ki).ref, to: y.ref });

@@ -1,4 +1,4 @@
-import type { Brush, Lane, LaneMaterial, LaneRole, LaneTemplate } from './types';
+import type { Brush, Lane, LaneMaterial, LanePaint, LaneRole, LaneTemplate } from './types';
 import { MATERIAL_COLOR } from './lane-types';
 
 export function laneSwatchColor(lane: { role: LaneRole; material: LaneMaterial }) {
@@ -108,10 +108,30 @@ export function oneWay(lanes: Lane[]) {
 	return dir ?? null;
 }
 
+// Boundary i is just before lane i, with one more after the last lane.
+// Keep a curb's paint on the roadway, so replacing a sidewalk keeps it.
+export function paintable(lane?: Lane) {
+	return lane?.role === 'vehicle' || (lane?.role === 'buffer' && lane.material === 'asphalt');
+}
+
+export function setBoundaryPaint(lanes: Lane[], i: number, paint?: LanePaint) {
+	const left = lanes[i - 1];
+	const right = lanes[i];
+	if (left) delete left.rightPaint;
+	if (right) delete right.leftPaint;
+	if (!paint) return;
+	if (paintable(right)) right.leftPaint = paint;
+	else if (paintable(left)) left.rightPaint = paint;
+}
+
 export function serializeLanes(lanes: Lane[]): string {
-	return lanes
+	const section = lanes
 		.map((lane) => `${lane.role}:${lane.material}:${lane.width}:${lane.direction}`)
 		.join(',');
+	if (!lanes.some((l) => l.leftPaint || l.rightPaint)) return section;
+	const paint = lanes.map((l, i) => l.leftPaint ?? lanes[i - 1]?.rightPaint);
+	paint.push(lanes.at(-1)?.rightPaint);
+	return `${section}|${paint.join(',')}`;
 }
 
 // The same cross-section read end-to-end the other way: lane order reverses and
@@ -121,8 +141,12 @@ export function reverseLanes(lanes: Lane[]): Lane[] {
 	return lanes
 		.slice()
 		.reverse()
-		.map((lane) => ({
+		.map(({ leftPaint, rightPaint, ...lane }, i, reversed) => ({
 			...lane,
+			// A reorder can bring two painted edges together. Keep the
+			// same visible line (the original right lane's) after the flip.
+			...(rightPaint && !reversed[i - 1]?.leftPaint && { leftPaint: rightPaint }),
+			...(leftPaint && { rightPaint: leftPaint }),
 			direction:
 				lane.direction === 'forward'
 					? 'backward'

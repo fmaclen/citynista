@@ -48,6 +48,7 @@ const translatedNode = (node: NodeData, translation: Translation) => ({
 export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: Placement) {
 	const nodeIds = new Map<string, string>();
 	const segmentIds = new Map<string, string>();
+	const alignments = new Map<string, string>();
 	for (const snapshot of clipboard.nodes) {
 		if (placement.snap?.clipboardNodeId === snapshot.id) {
 			nodeIds.set(snapshot.id, placement.snap.existingNodeId);
@@ -62,6 +63,11 @@ export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: P
 		if (!startNodeId || !endNodeId || startNodeId === endNodeId) continue;
 		const segment = graph.createSegment(startNodeId, endNodeId, cloneLanes(snapshot.lanes));
 		segmentIds.set(snapshot.id, segment.id);
+		const source = snapshot.alignmentId ?? snapshot.id;
+		segment.alignmentId = alignments.get(source) ?? segment.id;
+		alignments.set(source, segment.alignmentId);
+		segment.startOrigin = snapshot.startOrigin;
+		segment.endOrigin = snapshot.endOrigin;
 		segment.offsetStart = snapshot.offsetStart ?? 0;
 		segment.offsetEnd = snapshot.offsetEnd ?? 0;
 		if (snapshot.controlX !== undefined && snapshot.controlY !== undefined) {
@@ -70,6 +76,15 @@ export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: P
 				snapshot.controlY + placement.translation.dy
 			);
 		}
+	}
+	// Each new node keeps its junction edits on the copied roads.
+	for (const snapshot of clipboard.nodes) {
+		const node = graph.nodes.get(nodeIds.get(snapshot.id) ?? '');
+		if (!node || !snapshot.junction || placement.snap?.clipboardNodeId === snapshot.id) continue;
+		node.junction = mapJunction(snapshot.junction, (road, end) => {
+			const id = segmentIds.get(road);
+			return id ? { road: id, end } : null;
+		});
 	}
 	const ids = new Map([...nodeIds, ...segmentIds]);
 	for (const copied of clipboard.nodes) {
@@ -193,17 +208,7 @@ export function setupPlaceMode(editor: Editor) {
 	};
 
 	const commitPlacement = (placement: Placement) => {
-		const { nodeIds, segmentIds } = layPaste(editor.graph, clipboard, placement);
-		// Each new node keeps its junction edits on the copied roads.
-		for (const snapshot of clipboard.nodes) {
-			const node = editor.graph.nodes.get(nodeIds.get(snapshot.id) ?? '');
-			if (!node || !snapshot.junction || placement.snap?.clipboardNodeId === snapshot.id) continue;
-			node.junction = mapJunction(snapshot.junction, (road, end) => {
-				const id = segmentIds.get(road);
-				return id ? { road: id, end } : null;
-			});
-		}
-
+		const { segmentIds } = layPaste(editor.graph, clipboard, placement);
 		editor.resolveSegmentCrossings(segmentIds.values());
 		editor.rebuildRoads();
 		editor.graph.save();

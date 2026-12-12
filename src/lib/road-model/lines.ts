@@ -26,6 +26,7 @@
 
 import { curveBetween, offsetPoint, segmentsCross, TAPER, within } from './geometry';
 import type { Curve, EndInfo } from './ends';
+import type { LanePaint } from '../core/types';
 import { laneEdges } from './outline';
 import { type Lane, type Pt, isTravel } from './model';
 import type { Mark } from './road';
@@ -61,6 +62,9 @@ interface RowMark {
 	key?: string;
 }
 
+type SlotMark<S extends Slot> = RowMark & { of: S[]; side: -1 | 0 | 1; outer?: boolean };
+
+const car = (s?: Slot) => s?.kind === 'travel' || s?.kind === 'both';
 const wide = (s: Slot, least: number) => s.hi - s.lo >= least - SLACK;
 // Rule 0: whether a slot counts.
 const counts = (s: Slot) =>
@@ -77,8 +81,7 @@ export function linesAcross<S extends Slot>(
 	walks: Slot[] = []
 ) {
 	const slots = all.filter(counts);
-	const marks: (RowMark & { of: S[]; side: -1 | 0 | 1; outer?: boolean })[] = [];
-	const car = (s?: Slot) => s?.kind === 'travel' || s?.kind === 'both';
+	const marks: SlotMark<S>[] = [];
 	// Where paths that cross each other overlap, nothing is painted between
 	// any of the paths overlapping there.
 	const crossing = new Set<S>();
@@ -148,20 +151,119 @@ export function linesAcross<S extends Slot>(
 	return marks;
 }
 
-// The lines across a road's lanes, laid side by side.
-export const laneLines = (spans: { lane: Lane; left: number; right: number }[]) =>
-	linesAcross(
-		spans.map(({ lane, left: lo, right: hi }): Slot => {
-			if (lane.kind === 'drive' && lane.dir === 'both') return { lo, hi, kind: 'both' };
-			if (lane.kind === 'drive' && lane.dir !== 'none')
-				return { lo, hi, kind: 'travel', way: lane.dir === 'fwd' ? 1 : -1 };
-			return {
-				lo,
-				hi,
-				kind: lane.surface === 'hatch' ? 'hatch' : lane.kind === 'walk' ? 'walk' : 'other'
-			};
-		})
+// The lines across a road's lanes, laid side by side. Hand-set lines replace
+// just the automatic marks on their boundary, including both halves of a
+// double yellow. A two-way lane's own centre line has no boundary.
+type LaneSpan = { lane: Lane; left: number; right: number };
+export function laneLines(spans: LaneSpan[]) {
+	return sectionLines(spans).marks;
+}
+
+function sectionLines(spans: LaneSpan[]) {
+	const slots = spans.map(({ lane, left: lo, right: hi }): Slot => {
+		if (lane.kind === 'drive' && lane.dir === 'both') return { lo, hi, kind: 'both' };
+		if (lane.kind === 'drive' && lane.dir !== 'none')
+			return { lo, hi, kind: 'travel', way: lane.dir === 'fwd' ? 1 : -1 };
+		return {
+			lo,
+			hi,
+			kind: lane.surface === 'hatch' ? 'hatch' : lane.kind === 'walk' ? 'walk' : 'other'
+		};
+	});
+	let marks = linesAcross(slots);
+	for (let i = 0; i <= spans.length; i++) {
+		const paint = spans[i]?.lane.leftPaint ?? spans[i - 1]?.lane.rightPaint;
+		if (!paint) continue;
+		marks = overridePaint(marks, slots[i - 1], slots[i], paint);
+	}
+	return { marks, slots };
+}
+
+// The lane editor uses the same marks as the map, grouped by the boundary
+// they follow. A centre stripe inside one two-way lane has no boundary.
+export function boundaryLines(lanes: Lane[]) {
+	let at = 0;
+	const { marks, slots } = sectionLines(
+		lanes.map((lane) => ({ lane, left: at, right: (at += lane.width) }))
 	);
+	const edges = Array.from({ length: lanes.length + 1 }, () => [] as RowMark[]);
+	for (const mark of marks) {
+		if (mark.side === 0 && mark.of.length === 1) continue;
+		const i = slots.indexOf(mark.of[0]) + (mark.side === -1 ? 0 : 1);
+		edges[i].push(mark);
+	}
+	return edges;
+}
+
+function overridePaint<S extends Slot>(
+	marks: SlotMark<S>[],
+	a: S | undefined,
+	b: S | undefined,
+	paint: LanePaint
+) {
+	const edges = marks.filter((m) => {
+		if (m.side === 1) return m.of[0] === a;
+		if (m.side === -1) return m.of[0] === b;
+		return m.of.length === 2 && m.of[0] === a && m.of[1] === b;
+	});
+	marks = marks.filter((m) => !edges.includes(m));
+	if (paint === 'none') return marks;
+	// At a curb keep both strokes on the paved side. Between traffic
+	// lanes a double straddles the boundary and a single sits on it.
+	const shared = a && b && ((car(a) && car(b)) || (a.kind === 'hatch' && b.kind === 'hatch'));
+	const side = shared ? 0 : car(a) || (!car(b) && a?.kind === 'hatch') ? 1 : -1;
+	const own = side === 1 ? a : b;
+	if (!own || (!car(own) && own.kind !== 'hatch')) return marks;
+	const colour = edges[0]?.colour ?? (shared && a.way !== b.way ? 'yellow' : 'white');
+	const edge = shared ? (a.hi + b.lo) / 2 : side === 1 ? own.hi : own.lo;
+	const add = (o: number) =>
+		marks.push({
+			o,
+			colour,
+			dashed: paint === 'dashed',
+			side,
+			of: shared ? [a, b] : [own]
+		});
+	if (paint !== 'double') add(edge - side * INSET);
+	else if (shared) {
+		add(edge - INSET);
+		add(edge + INSET);
+	} else {
+		const inset = Math.min(INSET, (own.hi - own.lo) / 4);
+		add(edge - side * inset);
+		add(edge - side * 3 * inset);
+	}
+	return marks;
+}
+
+// A marking carries around an ordinary bend if the lanes connect in order
+// and the same boundary is painted the same way on both roads. Read both
+// ends across the bend from a to b, regardless of their drawing directions.
+function throughPaint(a: EndInfo, b: EndInfo, cars: { curve: Curve }[]) {
+	if (!a.lanes.some(({ lane }) => lane.leftPaint || lane.rightPaint)) return [];
+	const across = (e: EndInfo, flip: boolean) => {
+		const lanes = flip ? [...e.lanes].reverse() : e.lanes;
+		const path = lanes.map((l) =>
+			cars.findIndex(({ curve }) => curve.from === l || curve.to === l)
+		);
+		const paint = (i: number) =>
+			flip
+				? (lanes[i - 1]?.lane.leftPaint ?? lanes[i]?.lane.rightPaint)
+				: (lanes[i]?.lane.leftPaint ?? lanes[i - 1]?.lane.rightPaint);
+		return { path, paint };
+	};
+	const from = across(a, a.ref.end === 'start');
+	const to = across(b, b.ref.end === 'end');
+	if (from.path.length !== to.path.length || from.path.some((p, i) => p !== to.path[i])) return [];
+	if (from.path.filter((p) => p >= 0).length !== cars.length) return [];
+	const edits = [];
+	for (let i = 0; i <= from.path.length; i++) {
+		const paint = from.paint(i);
+		if (paint && paint === to.paint(i))
+			edits.push({ left: from.path[i - 1], right: from.path[i], paint });
+	}
+	return edits;
+}
 
 // ---- Across a node.
 
@@ -411,21 +513,25 @@ export function pathLines(
 	const kerbs = paths.length && smooth ? { lo: kerb('lo'), hi: kerb('hi') } : null;
 	// STATIONS steps, evenly spaced along the node's middle however long it is.
 	const step = (lengthOf(left) + lengthOf(right)) / 2 / STATIONS || 1;
+	const edits = smooth ? throughPaint(a, b, cars) : [];
 	const stations = rows.map((row, k) => {
 		// Paths on top of each other go in the order they part.
-		const here = row.slots.sort((x, y) => x.lo + x.hi - (y.lo + y.hi) || x.path.part - y.path.part);
-		const marks = linesAcross(here, (p, q) => swap(p.path, q.path), row.walking).map(
-			(m): RowMark => {
-				const { colour, dashed } = m;
-				if (m.outer && kerbs) {
-					const curb = row.project(along(m.side === 1 ? kerbs.hi : kerbs.lo, row.u));
-					return { o: curb - m.side * INSET, colour, dashed };
-				}
-				const [p, q = p] = m.of.map((s) => s.on(m.o));
-				const key = m.side ? `${m.of[0].path.id}:${m.side}` : m.of.map((s) => s.path.id).join(':');
-				return { o: m.o, colour, dashed, p: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, key };
+		const here = edits.length ? [...row.slots] : row.slots;
+		here.sort((x, y) => x.lo + x.hi - (y.lo + y.hi) || x.path.part - y.path.part);
+		let lines = linesAcross(here, (p, q) => swap(p.path, q.path), row.walking);
+		for (const edit of edits) {
+			lines = overridePaint(lines, row.slots[edit.left], row.slots[edit.right], edit.paint);
+		}
+		const marks = lines.map((m): RowMark => {
+			const { colour, dashed } = m;
+			if (m.outer && kerbs) {
+				const curb = row.project(along(m.side === 1 ? kerbs.hi : kerbs.lo, row.u));
+				return { o: curb - m.side * INSET, colour, dashed };
 			}
-		);
+			const [p, q = p] = m.of.map((s) => s.on(m.o));
+			const key = m.side ? `${m.of[0].path.id}:${m.side}` : m.of.map((s) => s.path.id).join(':');
+			return { o: m.o, colour, dashed, p: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, key };
+		});
 		return { d: k * step, marks, lo: row.lo, across: row.across };
 	});
 	// However short the node, its lines join the roads' either side.

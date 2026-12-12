@@ -4,9 +4,10 @@
 
 import type { Graph } from './graph.svelte';
 import { cloneLanes, reverseLanes, serializeLanes } from './lane-template';
-import { mapJunction } from './junction-data';
+import { replacingRoads } from './junction-data';
 import { offsetOutOf, type Drawn } from './road-line';
 import { rehome } from './anchors';
+import { segmentEnds } from './attach';
 
 // What joining a node would do, or null when it can't be joined: the two
 // segments and their far nodes, and each segment's lanes read in the flow
@@ -40,17 +41,11 @@ export function join(
 	{ node, segA, segB, farA, farB, flowA, flowB }: JoinPlan
 ) {
 	const merged = graph.createSegment(farA.id, farB.id, cloneLanes(flowA));
+	if (segA.alignmentId === segB.alignmentId) merged.alignmentId = segA.alignmentId;
+	merged.startOrigin = segA.startNodeId === farA.id ? segA.startOrigin : segA.endOrigin;
+	merged.endOrigin = segB.endNodeId === farB.id ? segB.endOrigin : segB.startOrigin;
 	merged.offsetStart = offsetOutOf(segA, farA.id);
 	merged.offsetEnd = -offsetOutOf(segB, farB.id);
-	// Keep the shape: bow the merged road through where the node sat unless the
-	// three points were already collinear, in which case it stays straight.
-	const ax = farB.x - farA.x;
-	const ay = farB.y - farA.y;
-	const cross = ax * (node.y - farA.y) - ay * (node.x - farA.x);
-	const lengthSq = ax * ax + ay * ay;
-	if (lengthSq > 1e-6 && (cross * cross) / lengthSq > 0.25) {
-		merged.setControlPoint(2 * node.x - (farA.x + farB.x) / 2, 2 * node.y - (farA.y + farB.y) / 2);
-	}
 
 	// The far nodes' junction edits move onto the merged road: A's end at
 	// its far node is the merged start, B's the merged end, and B's lanes
@@ -72,7 +67,17 @@ export function join(
 	const laneOnMerged = (road: string, lane: string) =>
 		road === segB.id ? (laneOfB[lane] ?? null) : lane;
 	for (const far of [farA, farB]) {
-		if (far.junction) far.junction = mapJunction(far.junction, onMerged, laneOnMerged);
+		if (far.junction) far.junction = replacingRoads(far.junction, onMerged, laneOnMerged);
+	}
+	// Keep the shape: bow the merged road through where the node sat unless the
+	// three points were already collinear, in which case it stays straight.
+	const { a, b } = segmentEnds(graph, merged)!;
+	const ax = b.x - a.x;
+	const ay = b.y - a.y;
+	const cross = ax * (node.y - a.y) - ay * (node.x - a.x);
+	const lengthSq = ax * ax + ay * ay;
+	if (lengthSq > 1e-6 && (cross * cross) / lengthSq > 0.25) {
+		merged.setControlPoint(2 * node.x - (a.x + b.x) / 2, 2 * node.y - (a.y + b.y) / 2);
 	}
 	// Crossings kept on the joined node move to the merged road's start,
 	// measured from there.

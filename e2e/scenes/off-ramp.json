@@ -11,7 +11,7 @@
 			"y": 0,
 			"junction": {
 				"sides": {
-					"ramp": "right"
+					"ramp": { "road": "south", "side": "left" }
 				},
 				"setbacks": { "south": 20, "north": 20 }
 			}

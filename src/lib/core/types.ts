@@ -1,5 +1,6 @@
 export type LaneRole = 'vehicle' | 'pedestrian' | 'buffer';
 export type LaneMaterial = 'asphalt' | 'concrete' | 'grass' | 'dirt';
+export type LanePaint = 'none' | 'dashed' | 'solid' | 'double';
 type LaneDirection = 'forward' | 'backward' | 'bidirectional';
 
 export interface Lane {
@@ -11,6 +12,9 @@ export interface Lane {
 	width: number;
 	// Direction of travel; only meaningful for vehicle lanes (others are bidirectional).
 	direction: LaneDirection;
+	// Only hand-set lines. A shared boundary is stored on one neighbour.
+	leftPaint?: LanePaint;
+	rightPaint?: LanePaint;
 }
 
 export interface Brush {
@@ -56,6 +60,13 @@ export interface JunctionConnection {
 	to: JunctionLaneRef;
 }
 
+// The edge of a host road, looking out of this node along the host. A road
+// joined in the reverse direction still leaves the same edge on that side.
+export interface RoadEdge {
+	road: string;
+	side: 'left' | 'right';
+}
+
 // What a node stores about the junction its segment ends form: the user's
 // edits only. Its lane connections are worked out on every build from the
 // defaults plus connections `added` by hand, less default ones `removed` by
@@ -74,10 +85,8 @@ export interface JunctionData {
 	// Each approach's control set by hand (keyed by road end), over the
 	// default.
 	control?: Record<string, Control>;
-	// Roads attached at the edge of the others here (by segment id), and which
-	// way they sit off them, looking out of the node along the attached road
-	// (see core/attach.ts).
-	sides?: Record<string, 'left' | 'right'>;
+	// Attached road id to the edge it joins (core/attach.ts).
+	sides?: Record<string, RoadEdge>;
 }
 
 export type Control = 'none' | 'stop' | 'yield' | 'signal';
@@ -111,6 +120,11 @@ export interface NodeData {
 }
 
 export interface SegmentData {
+	// At a crossing, each alignment can pass beside the shared node.
+	// These vectors run from the node to the original axis at the cut.
+	startOrigin?: { x: number; y: number };
+	endOrigin?: { x: number; y: number };
+	alignmentId?: string;
 	id: string;
 	startNodeId: string;
 	endNodeId: string;

@@ -1,10 +1,10 @@
-// The map model that gets drawn (docs/road-model.md). A road is a line with
-// one cross-section along it; a junction is a group of road ends with stored
+// A road is a line with one cross-section along it.
+// A junction is a group of road ends with stored
 // connections, walkways and approach controls. Nothing here names a kind of
 // road or junction: the drawing only ever sees lanes, connections and the
 // gaps between them.
 
-import type { Control, JunctionConnection, JunctionLaneRef } from '../core/types';
+import type { Control, JunctionConnection, JunctionLaneRef, LanePaint } from '../core/types';
 
 export type { Control };
 
@@ -26,6 +26,8 @@ export interface Lane {
 	width: number;
 	dir: Dir;
 	surface: Surface;
+	leftPaint?: LanePaint;
+	rightPaint?: LanePaint;
 }
 
 export const isTravel = (lane: Lane) =>
@@ -45,6 +47,8 @@ export interface PathPoint extends Pt {
 
 export interface Road {
 	id: string;
+	// Pieces split from the same road retain their lane identities.
+	alignmentId?: string;
 	points: PathPoint[];
 	// Left to right, looking along the drawing direction, centred on the
 	// drawn line.

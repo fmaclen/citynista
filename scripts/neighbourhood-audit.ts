@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { segmentEnds } from '../src/lib/core/attach';
+import type { JunctionData } from '../src/lib/core/types';
 
 // Sanity check for the Neighbourhood example's drawing, run at the end of
 // scripts/build-neighbourhood.ts (or `bun scripts/neighbourhood-audit.ts
@@ -25,7 +26,7 @@ interface AuditGraph {
 		id: string;
 		x: number;
 		y: number;
-		junction?: { sides?: Record<string, string> };
+		junction?: JunctionData;
 		joined?: unknown;
 	}[];
 	segments: {

@@ -150,16 +150,12 @@ export const TAPER = {
 	// Metres along for each metre the lane that moves furthest shifts
 	// sideways: higher draws a longer, gentler taper.
 	ALONG_PER_SHIFT: 6,
-	// Metres: the shortest taper worth drawing.
-	SHORTEST: 8,
 	// Metres along per metre of shift: a taper set by hand is never steeper.
 	LEAST_ALONG_PER_SHIFT: 4,
 	// The same two where only sidewalks ease sideways (no car lane runs on
 	// across the node), which they do more steeply, as steep as 1:1.
 	WALK_ALONG_PER_SHIFT: 3,
 	LEAST_WALK_ALONG_PER_SHIFT: 1,
-	// Metres: a shift smaller than this needs no taper at all.
-	NO_SHIFT: 0.05,
 	// Metres each road stops short of a node where it carries straight on,
 	// so the node has a little length to draw.
 	THROUGH_GAP: 0.6,

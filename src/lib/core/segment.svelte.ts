@@ -3,6 +3,10 @@ import { getTotalWidth, serializeLanes } from './lane-template';
 
 export class Segment {
 	id: string;
+	// A section cut does not create an unrelated road.
+	alignmentId: string;
+	startOrigin?: SegmentData['startOrigin'];
+	endOrigin?: SegmentData['endOrigin'];
 	startNodeId: string;
 	endNodeId: string;
 	controlX = $state<number | undefined>(undefined);
@@ -19,6 +23,7 @@ export class Segment {
 
 	constructor(id: string, startNodeId: string, endNodeId: string, lanes: Lane[]) {
 		this.id = id;
+		this.alignmentId = id;
 		this.startNodeId = startNodeId;
 		this.endNodeId = endNodeId;
 		this.lanes = lanes;
@@ -35,6 +40,13 @@ export class Segment {
 			lane.id = `l${n}`;
 			used.push(lane.id);
 		}
+	}
+
+	editSection(change: (lanes: Lane[]) => void) {
+		const before = [...this.lanes];
+		change(this.lanes);
+		for (const lane of this.lanes) if (!before.includes(lane)) delete lane.id;
+		this.ensureLaneIds();
 	}
 
 	get hasControlPoint() {
@@ -64,6 +76,9 @@ export class Segment {
 			controlY: this.controlY,
 			lanes: this.cloneLanes()
 		};
+		if (this.startOrigin) data.startOrigin = { ...this.startOrigin };
+		if (this.endOrigin) data.endOrigin = { ...this.endOrigin };
+		if (this.alignmentId !== this.id) data.alignmentId = this.alignmentId;
 		if (this.offsetStart) data.offsetStart = this.offsetStart;
 		if (this.offsetEnd) data.offsetEnd = this.offsetEnd;
 		return data;
@@ -75,6 +90,9 @@ export class Segment {
 		if (data.controlX !== undefined && data.controlY !== undefined) {
 			segment.setControlPoint(data.controlX, data.controlY);
 		}
+		segment.startOrigin = data.startOrigin;
+		segment.endOrigin = data.endOrigin;
+		segment.alignmentId = data.alignmentId ?? data.id;
 		segment.offsetStart = data.offsetStart ?? 0;
 		segment.offsetEnd = data.offsetEnd ?? 0;
 		return segment;

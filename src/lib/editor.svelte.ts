@@ -18,6 +18,7 @@ import { NodeRenderer, type NodeTone } from './rendering/node-renderer';
 import { CrosswalkRenderer } from './rendering/crosswalk-renderer';
 import { widthHandles } from './modes/crosswalk';
 import {
+	crossStreets,
 	drawnCrosswalks,
 	mouthZebras,
 	removeCrosswalk,
@@ -927,11 +928,11 @@ export class Editor {
 	// intersections. Returns those roads as they are now: the pieces of any
 	// that were cut.
 	resolveSegmentCrossings(changed: Iterable<string>) {
-		const ids = [...changed];
-		const pieces = resolveCrossings(this.graph, this.roadRenderer.derived, ids);
+		const drawn = this.roadRenderer.derived;
+		const ids = [...changed].flatMap((id) => crossStreets(this.graph, drawn, id));
+		const pieces = resolveCrossings(this.graph, drawn, ids);
 		if (!pieces) return ids;
 		this.clearSelection();
-		this.rebuildRoads();
 		return pieces;
 	}
 

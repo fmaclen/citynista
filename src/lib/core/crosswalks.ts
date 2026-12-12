@@ -65,7 +65,7 @@ export function crosswalkNear(
 	});
 }
 
-// A footpath just laid in draw mode (`pathId`) across car roads. Wherever
+// A newly drawn or pasted footpath (`pathId`) across car roads. Wherever
 // it crosses a car road's line a crosswalk point is added, or the one
 // already there (crosswalkNear) is used. The footpath is cut to its pieces
 // outside the road: each piece ends on a footpath node joined to the

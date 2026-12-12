@@ -1,6 +1,5 @@
-// The editor's graph read as the road model the drawing runs on (src/lib/road-model,
-// docs/road-model.md): every segment is a road with one cross-section, every
-// node two or more segments meet at is a junction of their ends. Roads stop short of
+// Each segment becomes a road with one cross-section. Two or more car
+// roads meeting at a node form a junction. Roads stop short of
 // their junctions by a setback worked out here, so the junction has room for
 // its curb corners or for lanes to find their way across; the junction's
 // connections are the defaults plus the user's edits stored on the node.
@@ -41,7 +40,7 @@ import { roadwayOf, segmentEnds } from './attach';
 
 import type { Graph } from './graph.svelte';
 import { carries } from './lane-types';
-import { crossingPlace, crosswalkAt, crosswalkKey, joinedAt, offsetAt } from './road-line';
+import { crossingPlace, crosswalkAt, crosswalkKey, joinedAt, offsetAt, shownAt } from './road-line';
 import type { Drawn, ShownCrosswalk, Span } from './road-line';
 import {
 	type Curve,
@@ -63,6 +62,10 @@ import type { Control, JunctionCrossing, JunctionData, Lane as EditorLane } from
 // median, concrete or grass a raised one.
 export function modelLane(lane: EditorLane, fallbackId: string): Lane {
 	const id = lane.id ?? fallbackId;
+	const paint = {
+		...(lane.leftPaint && { leftPaint: lane.leftPaint }),
+		...(lane.rightPaint && { rightPaint: lane.rightPaint })
+	};
 	const buffer = lane.role === 'buffer';
 	const surface =
 		lane.material === 'asphalt'
@@ -77,12 +80,12 @@ export function modelLane(lane: EditorLane, fallbackId: string): Lane {
 	if (lane.role === 'vehicle') {
 		const dir =
 			lane.direction === 'forward' ? 'fwd' : lane.direction === 'backward' ? 'back' : 'both';
-		return { id, kind: 'drive', width: lane.width, dir, surface };
+		return { ...paint, id, kind: 'drive', width: lane.width, dir, surface };
 	}
 	if (lane.role === 'pedestrian') {
-		return { id, kind: 'walk', width: lane.width, dir: 'none', surface };
+		return { ...paint, id, kind: 'walk', width: lane.width, dir: 'none', surface };
 	}
-	return { id, kind: 'buffer', width: lane.width, dir: 'none', surface };
+	return { ...paint, id, kind: 'buffer', width: lane.width, dir: 'none', surface };
 }
 
 // A segment's road from d0 past its start to d1 short of its end. The shift
@@ -92,6 +95,7 @@ function roadOf(segment: Segment, curve: Curve, d0: number, d1: number) {
 	const lean = (segment.offsetEnd - segment.offsetStart) / (curve.length || 1);
 	const road: Road = {
 		id: segment.id,
+		alignmentId: segment.alignmentId,
 		points: piece(curve, d0, curve.length - d1),
 		lanes: segment.lanes.map((l, i) => modelLane(l, `l${i}`)),
 		offset: segment.offsetStart + lean * d0
@@ -198,7 +202,7 @@ function wayOf(arm: Arm, lead: Arm, hosts: Arm[]) {
 // a car lane comes first and a sidewalk carries on as a crossing
 // (road-model/node.ts); two roads' own surfaces never lie over each other
 // beyond it. A road that never gets clear counts whole.
-function clearOf(groups: [Arm[], Arm[]], attached: Record<string, string>) {
+function clearOf(groups: [Arm[], Arm[]], attached: NonNullable<JunctionData['sides']>) {
 	const hosts = groups.flat().filter((a) => !attached[a.segment.id]);
 	if (!groups.every((g) => g.some((a) => hosts.includes(a)))) return [0, 0];
 	return groups.map((group) => {
@@ -228,9 +232,7 @@ function clearOf(groups: [Arm[], Arm[]], attached: Record<string, string>) {
 			};
 			// How far along it from the node a fraction u of it is.
 			const distance = (u: number) => {
-				const t = (end === 'start' ? u : 1 - u) * STEPS;
-				const k = Math.min(STEPS - 1, Math.floor(t));
-				const d = curve.arc[k] + (curve.arc[k + 1] - curve.arc[k]) * (t - k);
+				const d = distanceAt(curve, end === 'start' ? u : 1 - u);
 				return end === 'start' ? d : curve.length - d;
 			};
 			// Its sampled points from the node on: the first that lies over a
@@ -263,7 +265,16 @@ function clearOf(groups: [Arm[], Arm[]], attached: Record<string, string>) {
 // its way. Each side is led by a road not attached at an edge where there is
 // one. This is the one place the sides are decided: the junction carries
 // them (`Junction.link`) to its connections and its drawing.
-function linkGroups(arms: Arm[], sides: Record<string, string> | undefined): [Arm[], Arm[]] | null {
+function linkGroups(arms: Arm[], sides: JunctionData['sides']): [Arm[], Arm[]] | null {
+	// Connections and setbacks measure across the leading road. Keep the
+	// chosen host first even when splitting it changes the arm order.
+	if (sides) {
+		const edge = Object.values(sides)[0];
+		if (edge) {
+			const rank = (a: Arm) => (a.segment.id === edge.road ? 0 : sides[a.segment.id] ? 2 : 1);
+			arms.sort((a, b) => rank(a) - rank(b));
+		}
+	}
 	if (arms.length === 2) return [[arms[0]], [arms[1]]];
 	const attached = (a: Arm) => !!sides?.[a.segment.id];
 	if (!arms.some(attached)) return null;
@@ -575,7 +586,7 @@ export class PlaceBuilder {
 			}
 			curves.set(segment.id, cached.curve);
 			const ids = segment.lanes.map((l) => l.id).join();
-			const made = `${key}|${segment.offsetStart},${segment.offsetEnd}|${segment.lanesKey}|${ids}`;
+			const made = `${key}|${segment.alignmentId}|${segment.offsetStart},${segment.offsetEnd}|${segment.lanesKey}|${ids}`;
 			madeOf.set(segment.id, made);
 			inputs.push(segment, segment.startNodeId, segment.endNodeId, made);
 		}
@@ -653,16 +664,16 @@ export class PlaceBuilder {
 				if (!segment || !curve) continue;
 				const end: End = segment.startNodeId === node.id ? 'start' : 'end';
 				const section = this.section(segment, sections);
-				const off = offsetAt(segment, end);
-				const out = outward(curve, end);
-				// The drawing direction leaves the start and arrives at the end.
-				const along = end === 'start' ? out : { x: -out.x, y: -out.y };
+				const origin = end === 'start' ? segment.startOrigin : segment.endOrigin;
+				const at = shownAt(segment, curve.a, curve.b, end === 'start' ? 0 : 1);
+				const off = at.shift + (origin ? dot(origin, at.normal) : 0);
+				const out = end === 'start' ? at.tangent : { x: -at.tangent.x, y: -at.tangent.y };
 				arms.push({
 					segment,
 					curve,
 					end,
 					out,
-					n: { x: -along.y, y: along.x },
+					n: at.normal,
 					full: { lo: -section.total / 2 + off, hi: section.total / 2 + off },
 					roadway: { lo: section.lo + off, hi: section.hi + off },
 					half: section.total / 2 + Math.abs(off),
@@ -935,7 +946,7 @@ export class PlaceBuilder {
 			const at = crossingPlace({ end: 'start', at: distanceAt(curve, c.t) }, span, room);
 			const here = crosswalkShown(shape, span, at, depth);
 			if (!here) continue;
-			shown.set(crosswalkKey(c), here);
+			shown.set(crosswalkKey(node.id, c), here);
 			bands.push({ node: node.id, road: c.road, at, depth, control: c.control });
 		}
 		const drawn = { shown, spans: cars.spans };

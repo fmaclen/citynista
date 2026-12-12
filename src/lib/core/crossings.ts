@@ -1,10 +1,10 @@
 import type { Graph } from './graph.svelte';
 import type { Segment } from './segment.svelte';
 import type { Node } from './node.svelte';
-import { getQuadraticBezierPoint, getQuadraticBezierTangent } from '../geometry/bezier';
 import { closestOnRoad, nodePoint, roadAt, roadLine, type Drawn, type Pt } from './road-line';
 import { rehome } from './anchors';
-import { mapJunction } from './junction-data';
+import { segmentEnds } from './attach';
+import { replacingRoads } from './junction-data';
 import { getTotalWidth } from './lane-template';
 import { carries } from './lane-types';
 import type { Derived } from './place';
@@ -28,7 +28,7 @@ export interface Crossing {
 // (and behave) as real intersections. A changed road that passes over a node
 // of other roads (the node shows within the road's half width) is split there
 // and joined to it. Then changed roads that cross another road mid-span are both
-// split at a new shared node, placed where the two segments' lines meet so
+// split at a new shared node, placed where the two visible roads meet so
 // both roads stay exactly where they were. Crossings near a road's end are
 // left out of that second pass, so the node pass reaches at least that far
 // even past a narrow road's edge, and so are crossings of two roads near a
@@ -41,8 +41,8 @@ export interface Crossing {
 export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Iterable<string>) {
 	const scope = new Set(changed);
 	const scoped = () => [...scope].flatMap((id) => graph.segments.get(id) ?? []);
-	const split = (segment: Segment, t: number, nodeId: string) => {
-		const halves = splitSegment(graph, drawn, segment, t, nodeId);
+	const split = (segment: Segment, t: number, nodeId: string, preserveAxis = false) => {
+		const halves = splitSegment(graph, drawn, segment, t, nodeId, preserveAxis);
 		if (!halves || !scope.delete(segment.id)) return;
 		scope.add(halves.left.id);
 		scope.add(halves.right.id);
@@ -71,8 +71,8 @@ export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Ite
 
 		const { tA, tB, at } = nodeFor(graph, crossing);
 		const node = graph.createNode(at.x, at.y);
-		split(crossing.segmentA, tA, node.id);
-		split(crossing.segmentB, tB, node.id);
+		split(crossing.segmentA, tA, node.id, true);
+		split(crossing.segmentB, tB, node.id, true);
 		changedGraph = true;
 	}
 
@@ -328,45 +328,35 @@ const spotsOf = (graph: Graph, nodes: Iterable<Node>) =>
 const reachOf = (segment: Segment) =>
 	Math.max(getTotalWidth(segment.lanes) / 2, ENDPOINT_EXCLUSION);
 
-// The segment's line (a quadratic between its nodes) at t, and its
-// derivative there.
-function drawnAt(graph: Graph, segment: Segment, t: number) {
-	const a = graph.nodes.get(segment.startNodeId)!;
-	const b = graph.nodes.get(segment.endNodeId)!;
-	const cx = segment.controlX ?? (a.x + b.x) / 2;
-	const cy = segment.controlY ?? (a.y + b.y) / 2;
-	return {
-		p: getQuadraticBezierPoint(a.x, a.y, cx, cy, b.x, b.y, t),
-		d: getQuadraticBezierTangent(a.x, a.y, cx, cy, b.x, b.y, t)
-	};
-}
-
-// Where to put the node for a crossing of two roads: where their segments'
-// lines meet (Newton's method from the roads' crossing), when that is inside
-// both; otherwise on the first segment's line where the roads cross.
+// Refine the sampled crossing on the visible roads. Their two underlying
+// axes need never intersect, even when both roads are perfectly straight.
 function nodeFor(graph: Graph, c: Crossing) {
-	let tA = c.tA;
-	let tB = c.tB;
-	for (let k = 0; k < 8; k++) {
-		const A = drawnAt(graph, c.segmentA, tA);
-		const B = drawnAt(graph, c.segmentB, tB);
-		const fx = A.p.x - B.p.x;
-		const fy = A.p.y - B.p.y;
-		// Solve [dA, -dB] [δa, δb] = -f.
-		const det = -A.d.x * B.d.y + A.d.y * B.d.x;
+	let { tA, tB } = c;
+	let a = roadAt(graph, c.segmentA, tA)!;
+	let b = roadAt(graph, c.segmentB, tB)!;
+	for (let i = 0; i < 6; i++) {
+		const dx = b.point.x - a.point.x,
+			dy = b.point.y - a.point.y;
+		if (Math.hypot(dx, dy) < 1e-8) break;
+		const u = a.tangent,
+			v = b.tangent;
+		const det = u.x * v.y - u.y * v.x;
 		if (Math.abs(det) < 1e-9) break;
-		tA += (-fx * -B.d.y - -fy * -B.d.x) / det;
-		tB += (A.d.x * -fy - A.d.y * -fx) / det;
+		const nextA = tA + (dx * v.y - dy * v.x) / (det * a.speed);
+		const nextB = tB + (dx * u.y - dy * u.x) / (det * b.speed);
+		if (!(nextA > 0 && nextA < 1 && nextB > 0 && nextB < 1)) break;
+		const left = roadAt(graph, c.segmentA, nextA)!;
+		const right = roadAt(graph, c.segmentB, nextB)!;
+		if (
+			Math.hypot(left.point.x - right.point.x, left.point.y - right.point.y) >= Math.hypot(dx, dy)
+		)
+			break;
+		tA = nextA;
+		tB = nextB;
+		a = left;
+		b = right;
 	}
-	const inside = (t: number) => t > 0.01 && t < 0.99;
-	const meet = drawnAt(graph, c.segmentA, tA).p;
-	const close =
-		Math.hypot(
-			meet.x - drawnAt(graph, c.segmentB, tB).p.x,
-			meet.y - drawnAt(graph, c.segmentB, tB).p.y
-		) < 0.01;
-	if (inside(tA) && inside(tB) && close) return { tA, tB, at: meet };
-	return { tA: c.tA, tB: c.tB, at: drawnAt(graph, c.segmentA, c.tA).p };
+	return { tA, tB, at: { x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2 } };
 }
 
 export function findCrossingsBetweenSegments(
@@ -557,28 +547,32 @@ export function splitSegment(
 	drawn: Drawn | null,
 	segment: Segment,
 	t: number,
-	nodeId: string
+	nodeId: string,
+	preserveAxis = false
 ) {
 	const startNode = graph.nodes.get(segment.startNodeId);
 	const endNode = graph.nodes.get(segment.endNodeId);
 	if (!startNode || !endNode) return;
 
 	// The shift where it is cut, so both halves show where the road did.
-	const cut = roadAt(graph, segment, t)?.shift ?? segment.offsetStart;
+	const station = roadAt(graph, segment, t)!;
+	const cut = station.shift;
 	const hadControl = segment.hasControlPoint;
 	let leftControl: { x: number; y: number } | null = null;
 	let rightControl: { x: number; y: number } | null = null;
 
 	if (hadControl) {
+		// The curve starts and ends at its attached edges, off the nodes.
+		const { a, b } = segmentEnds(graph, segment)!;
 		const cx = segment.controlX!;
 		const cy = segment.controlY!;
 		leftControl = {
-			x: startNode.x + (cx - startNode.x) * t,
-			y: startNode.y + (cy - startNode.y) * t
+			x: a.x + (cx - a.x) * t,
+			y: a.y + (cy - a.y) * t
 		};
 		rightControl = {
-			x: cx + (endNode.x - cx) * t,
-			y: cy + (endNode.y - cy) * t
+			x: cx + (b.x - cx) * t,
+			y: cy + (b.y - cy) * t
 		};
 	}
 
@@ -595,6 +589,17 @@ export function splitSegment(
 	left.offsetStart = segment.offsetStart;
 	left.offsetEnd = cut;
 	const right = graph.createSegment(nodeId, endNodeId, rightLanes);
+	for (const section of [left, right]) {
+		section.alignmentId = segment.alignmentId;
+	}
+	left.startOrigin = segment.startOrigin;
+	right.endOrigin = segment.endOrigin;
+	if (preserveAxis) {
+		const node = graph.nodes.get(nodeId)!;
+		const x = station.line.x - node.x,
+			y = station.line.y - node.y;
+		if (Math.hypot(x, y) > 1e-7) left.endOrigin = right.startOrigin = { x, y };
+	}
 	right.offsetStart = cut;
 	right.offsetEnd = segment.offsetEnd;
 	if (rightControl) {
@@ -605,7 +610,7 @@ export function splitSegment(
 		[endNode, right]
 	] as const)
 		if (node.junction)
-			node.junction = mapJunction(node.junction, (road, end) => ({
+			node.junction = replacingRoads(node.junction, (road, end) => ({
 				road: road === segment.id ? half.id : road,
 				end
 			}));

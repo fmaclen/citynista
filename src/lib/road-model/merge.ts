@@ -4,11 +4,18 @@
 // through, and the road itself isn't drawn. Pulled apart, they are two again.
 // Nothing is stored; the stored junctions stay as they are.
 
-import { fromPath, intersect, offset, toPath, union } from './clip';
+import { intersect, offset, toPath, union, type Paths } from './clip';
 import { defaultWalkways } from './defaults';
 import { endsOf, type RoadGeo } from './ends';
 import { outlineOf } from './outline';
-import { laneKey, type Connection, type Junction, type Road } from './model';
+import {
+	isTravel,
+	laneKey,
+	type Connection,
+	type Junction,
+	type LaneRef,
+	type Road
+} from './model';
 
 const MERGE_GAP = 2.5;
 
@@ -30,12 +37,15 @@ export function effectiveJunctions(
 	// touch; worked out only for junctions that have one. Each keeps its box
 	// grown by as much as the outline is (a round-join offset stays inside
 	// it), so two whose boxes miss are told apart without growing either.
-	const outlines = new Map<string, { paths: ReturnType<typeof union>; box: number[] }>();
+	const outlines = new Map<string, { expanded: () => Paths; box: number[] }>();
 	const outline = (j: Junction) => {
 		let o = outlines.get(j.id);
 		if (!o) {
-			const paths = union([toPath(outlineOf(endsOf(j, geos)).polygon)]);
-			const pts = paths.flatMap(fromPath);
+			const pts = outlineOf(endsOf(j, geos)).polygon;
+			// A union can only shrink the box. Clip and expand only after two
+			// boxes overlap, once per junction even when it has several neighbours.
+			let grown: Paths | undefined;
+			const expanded = () => (grown ??= offset(union([toPath(pts)]), MERGE_GAP / 2));
 			const r = MERGE_GAP / 2 + 0.01;
 			const [xs, ys] = [pts.map((p) => p.x), pts.map((p) => p.y)];
 			const box = [
@@ -44,7 +54,7 @@ export function effectiveJunctions(
 				Math.min(...ys) - r,
 				Math.max(...ys) + r
 			];
-			o = { paths, box };
+			o = { expanded, box };
 			outlines.set(j.id, o);
 		}
 		return o;
@@ -59,17 +69,13 @@ export function effectiveJunctions(
 		if (!a || !b || a === b) continue;
 		const length = geos.get(road.id)?.path.length ?? Infinity;
 		const touching =
+			length >= MERGE_GAP &&
 			length < 30 &&
 			memo(
 				road.id,
 				a,
 				b,
-				() =>
-					near(a, b) &&
-					intersect(
-						offset(outline(a).paths, MERGE_GAP / 2),
-						offset(outline(b).paths, MERGE_GAP / 2)
-					).length > 0
+				() => near(a, b) && intersect(outline(a).expanded(), outline(b).expanded()).length > 0
 			);
 		if (length >= MERGE_GAP && !touching) continue;
 
@@ -96,34 +102,38 @@ function merged(members: Junction[], hidden: Set<string>, geos: Map<string, Road
 	const ends = members.flatMap((j) => j.ends).filter((e) => !hidden.has(e.road));
 	const all = members.flatMap((j) => j.connections);
 	const kept = all.filter((c) => !hidden.has(c.from.road) && !hidden.has(c.to.road));
-	// A connection into a hidden road chains on to whatever leaves the same
-	// lane at its other end.
+	// Index every way out of a hidden lane by the end where it was entered.
+	// A sidewalk or buffer can be followed in either direction.
+	const entries: Connection[] = [];
+	const exits = new Map<string, LaneRef[]>();
+	const link = (from: LaneRef, to: LaneRef) => {
+		if (!hidden.has(from.road)) {
+			entries.push({ from, to });
+			return;
+		}
+		const key = laneKey({ ...from, end: from.end === 'start' ? 'end' : 'start' });
+		const next = exits.get(key) ?? [];
+		next.push(to);
+		exits.set(key, next);
+	};
+	for (const { from, to } of all) {
+		if (!hidden.has(from.road) && !hidden.has(to.road)) continue;
+		link(from, to);
+		const lane = geos.get(from.road)?.road.lanes.find((l) => l.id === from.lane);
+		if (lane && !isTravel(lane)) link(to, from);
+	}
+	// A merged junction can contain forks and loops. Follow every branch,
+	// visiting each lane end at most once per entry.
 	const chained: Connection[] = [];
-	for (const c of all) {
-		if (hidden.has(c.from.road) || !hidden.has(c.to.road)) continue;
-		let at = {
-			road: c.to.road,
-			end: c.to.end === 'start' ? 'end' : 'start',
-			lane: c.to.lane
-		} as Connection['to'];
-		for (let guard = 0; guard < 4; guard++) {
-			// A connection has a direction only for traffic: one into the same
-			// lane from the far side (a sidewalk's) carries on as well, turned
-			// round.
-			const next = all
-				.filter((d) => d !== c)
-				.flatMap((d) =>
-					laneKey(d.from) === laneKey(at)
-						? [d]
-						: laneKey(d.to) === laneKey(at) && !hidden.has(d.from.road)
-							? [{ from: d.to, to: d.from }]
-							: []
-				);
-			const done = next.filter((d) => !hidden.has(d.to.road));
-			for (const d of done) chained.push({ from: c.from, to: d.to });
-			const on = next.find((d) => hidden.has(d.to.road));
-			if (!on) break;
-			at = { road: on.to.road, end: on.to.end === 'start' ? 'end' : 'start', lane: on.to.lane };
+	for (const { from, to } of entries) {
+		const visited = new Set<string>();
+		const pending = [to];
+		for (const at of pending) {
+			const key = laneKey(at);
+			if (visited.has(key)) continue;
+			visited.add(key);
+			if (hidden.has(at.road)) pending.push(...(exits.get(key) ?? []));
+			else if (key !== laneKey(from)) chained.push({ from, to: at });
 		}
 	}
 	// A sidewalk carried across from both sides is one connection.

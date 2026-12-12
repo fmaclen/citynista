@@ -1,4 +1,5 @@
 import { hostsOf, type Anchors } from './anchors';
+import { mapJunction } from './junction-data';
 import type { CrosswalkData, JoinData, JunctionData, NodeData } from './types';
 
 export class Node {
@@ -13,8 +14,8 @@ export class Node {
 	// on a footpath end joined to a crosswalk's end or to a car road's side.
 	// Each is replaced whole, never changed in place, so the graph's index
 	// (`anchors`, core/anchors.ts) follows it.
-	#crosswalk = $state<CrosswalkData | undefined>(undefined);
-	#joined = $state<JoinData | undefined>(undefined);
+	#crosswalk = $state<Readonly<CrosswalkData> | undefined>(undefined);
+	#joined = $state<Readonly<JoinData> | undefined>(undefined);
 	anchors?: Anchors;
 
 	get crosswalk() {
@@ -48,9 +49,13 @@ export class Node {
 
 	removeSegment(segmentId: string) {
 		const index = this.connectedSegments.indexOf(segmentId);
-		if (index !== -1) {
-			this.connectedSegments.splice(index, 1);
-		}
+		if (index === -1) return;
+		this.connectedSegments.splice(index, 1);
+		// A deleted road's id can be reused after reloading the city.
+		if (this.junction)
+			this.junction = mapJunction(this.junction, (road, end) =>
+				road === segmentId ? null : { road, end }
+			);
 	}
 
 	toJSON(): NodeData {

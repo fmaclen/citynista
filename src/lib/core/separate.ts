@@ -7,7 +7,6 @@
 import type { Graph } from './graph.svelte';
 import { carries } from './lane-types';
 import type { Segment } from './segment.svelte';
-import type { JunctionData } from './types';
 
 // Where the segments just added or given new lanes (`changed`) leave a node
 // holding both kinds, the roads of the kind that only changed roads have
@@ -30,25 +29,6 @@ export function keepKinds(graph: Graph, changed: Iterable<Segment>) {
 		const go = walksGo ? walks : cars;
 		const own = graph.createNode(node.x, node.y);
 		for (const s of go) graph.reattach(s.id, nodeId, own.id);
-		if (node.junction)
-			node.junction = walksGo ? without(node.junction, new Set(go.map((s) => s.id))) : undefined;
+		if (!walksGo) node.junction = undefined;
 	}
-}
-
-// A node's edits less every one naming a road in `gone`.
-function without(data: JunctionData, gone: Set<string>): JunctionData | undefined {
-	const keep = (road: string) => !gone.has(road);
-	const entries = (record?: Record<string, unknown>) =>
-		record && Object.fromEntries(Object.entries(record).filter(([k]) => keep(k.split(':')[0])));
-	const kept: JunctionData = {
-		added: data.added?.filter((c) => keep(c.from.road) && keep(c.to.road)),
-		removed: data.removed?.filter((c) => keep(c.from.road) && keep(c.to.road)),
-		crossings: data.crossings?.filter((c) => keep(c.road)),
-		setbacks: entries(data.setbacks) as JunctionData['setbacks'],
-		control: entries(data.control) as JunctionData['control'],
-		sides: entries(data.sides) as JunctionData['sides']
-	};
-	for (const [key, value] of Object.entries(kept))
-		if (!value || !Object.keys(value).length) delete kept[key as keyof JunctionData];
-	return Object.keys(kept).length ? kept : undefined;
 }

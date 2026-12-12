@@ -3,7 +3,14 @@
 // controls.
 
 import { facingOf } from './carry';
-import { defaultConnections, defaultControl, sideConnections } from './connect';
+import {
+	defaultConnections,
+	defaultControl,
+	sameAlignment,
+	sideConnections,
+	TURN_TIE,
+	turnFrom
+} from './connect';
 import {
 	angleOf,
 	centreOf,
@@ -65,27 +72,41 @@ export function continuingPairs(ends: EndInfo[], connections: Connection[]) {
 					c.to.road === a.ref.road &&
 					c.to.end === a.ref.end)
 		);
-	// Each end carries on into at most one other: a road continuing with the
-	// same lanes first, then the most nearly straight.
+	// Prefer the drawn alignment, then matching lanes, then the least turn.
+	// Eligible turns are less than 90°, so these three ranks never overlap.
 	const candidates: { pair: [EndInfo, EndInfo]; score: number }[] = [];
 	for (let i = 0; i < ends.length; i++) {
 		for (let j = i + 1; j < ends.length; j++) {
 			const d = dot(ends[i].frame.out, ends[j].frame.out);
 			if (d < -0.2 && linked(ends[i], ends[j])) {
-				candidates.push({
-					pair: [ends[i], ends[j]],
-					score: d - (sameLanes(ends[i], ends[j]) ? 2 : 0)
-				});
+				const a = ends[i];
+				const b = ends[j];
+				const rank = sameAlignment(a, b) ? 0 : sameLanes(a, b) ? 1 : 2;
+				candidates.push({ pair: [a, b], score: rank * Math.PI + Math.abs(turnFrom(a, b)) });
 			}
 		}
 	}
-	const used = new Set<EndInfo>();
+	// Resolve balanced forks from the common approach just as the lanes do.
+	// If several forks tie, take the first approach in stable key order.
 	const pairs: [EndInfo, EndInfo][] = [];
-	for (const { pair } of candidates.sort((a, b) => a.score - b.score)) {
-		if (used.has(pair[0]) || used.has(pair[1])) continue;
-		used.add(pair[0]);
-		used.add(pair[1]);
+	let available = candidates.sort((a, b) => a.score - b.score);
+	while (available.length) {
+		const tied = available.filter((c) => c.score <= available[0].score + TURN_TIE);
+		let pair = tied[0].pair;
+		if (tied.length > 1) {
+			const fork = ends
+				.filter((e) => tied.filter((c) => c.pair.includes(e)).length > 1)
+				.sort((a, b) => a.key.localeCompare(b.key))[0];
+			if (fork) {
+				const exits = tied.flatMap(({ pair: [a, b] }) =>
+					a === fork ? [b] : b === fork ? [a] : []
+				);
+				exits.sort((a, b) => turnFrom(fork, a) - turnFrom(fork, b) || a.key.localeCompare(b.key));
+				pair = [fork, exits[0]];
+			}
+		}
 		pairs.push(pair);
+		available = available.filter((c) => !c.pair.some((e) => pair.includes(e)));
 	}
 	const far = (e: EndInfo) => offsetPoint(e.frame.p, e.frame.out, 30);
 	const weight = (pair: [EndInfo, EndInfo]) =>

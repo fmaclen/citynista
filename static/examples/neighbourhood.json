@@ -1,5 +1,5 @@
 {
-	"version": 4,
+	"version": 5,
 	"graph": {
 		"nodes": [
 			{
@@ -8,8 +8,8 @@
 				"y": 0,
 				"junction": {
 					"sides": {
-						"segment-102": "right",
-						"segment-104": "left"
+						"segment-102": { "road": "segment-55", "side": "left" },
+						"segment-104": { "road": "segment-55", "side": "right" }
 					}
 				}
 			},
@@ -405,7 +405,7 @@
 				"y": -150.03736351896112,
 				"junction": {
 					"sides": {
-						"segment-115": "right"
+						"segment-115": { "road": "segment-112", "side": "right" }
 					}
 				}
 			},
@@ -420,7 +420,7 @@
 				"y": 149.96280501099636,
 				"junction": {
 					"sides": {
-						"segment-118": "left"
+						"segment-118": { "road": "segment-116", "side": "left" }
 					}
 				}
 			},

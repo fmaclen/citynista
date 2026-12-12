@@ -21,6 +21,8 @@ interface Pt {
 }
 
 export interface SegmentLike {
+	startOrigin?: Pt;
+	endOrigin?: Pt;
 	id: string;
 	startNodeId: string;
 	endNodeId: string;
@@ -52,30 +54,30 @@ export function roadwayOf(lanes: Lane[]) {
 	return lo > hi ? { lo: -total / 2, hi: total / 2 } : { lo, hi };
 }
 
-// The unit direction a segment's drawn line leaves `nodeId` in. Null only
-// where there is no direction at all (the node within a nanometre of its
-// control point or far node). Not the shared `outOf` in segment-curve.ts,
-// which gives up within 0.1 mm: here a null drops an attached road's shift
-// to zero (attachShift), jumping its end onto the node, so any direction
-// that can be read is kept. It also takes any `SegmentLike`, reading its
-// controlX/controlY, where the shared one needs a Segment's
-// `hasControlPoint`.
-function outOf(graph: Graph, segment: SegmentLike, nodeId: string) {
+// The leg from a node toward the segment's handle, or its far node.
+function legAt(graph: Graph, segment: SegmentLike, nodeId: string) {
 	const a = graph.nodes.get(segment.startNodeId);
 	const b = graph.nodes.get(segment.endNodeId);
 	if (!a || !b) return null;
 	const atStart = segment.startNodeId === nodeId;
-	const from = atStart ? a : b;
+	const origin = (node: Pt, v?: Pt) => (v ? { x: node.x + v.x, y: node.y + v.y } : node);
+	const from = atStart ? origin(a, segment.startOrigin) : origin(b, segment.endOrigin);
 	const toward =
 		segment.controlX !== undefined && segment.controlY !== undefined
 			? { x: segment.controlX, y: segment.controlY }
 			: atStart
-				? b
-				: a;
-	const dx = toward.x - from.x;
-	const dy = toward.y - from.y;
-	const l = Math.hypot(dx, dy);
-	return l > 1e-9 ? { x: dx / l, y: dy / l } : null;
+				? origin(b, segment.endOrigin)
+				: origin(a, segment.startOrigin);
+	return { x: toward.x - from.x, y: toward.y - from.y };
+}
+
+// Even a very short handle gives a direction here. Discarding it would
+// move a ramp all the way to the centre of its host.
+function outOf(graph: Graph, segment: SegmentLike, nodeId: string) {
+	const leg = legAt(graph, segment, nodeId);
+	if (!leg) return null;
+	const l = Math.hypot(leg.x, leg.y);
+	return l > 1e-9 ? { x: leg.x / l, y: leg.y / l } : null;
 }
 
 // The right normal of a segment's drawing direction at one of its nodes.
@@ -83,7 +85,7 @@ function normalAt(graph: Graph, segment: SegmentLike, nodeId: string) {
 	const out = outOf(graph, segment, nodeId);
 	if (!out) return null;
 	const along = segment.startNodeId === nodeId ? out : { x: -out.x, y: -out.y };
-	return { out, n: { x: -along.y, y: along.x } };
+	return { x: -along.y, y: along.x };
 }
 
 // The roads at a node that a segment there would attach beside: every other
@@ -99,50 +101,67 @@ function mainsAt(graph: Graph, segment: SegmentLike, nodeId: string) {
 		});
 }
 
-// Whether a road's right, looking out of the node along it, lies the way the
-// normal of the road it joins points. A road leaving square to that road has
-// its right along it, neither way: sideToward and attachShift read that one
-// way here, so the side one records is the side the other moves to.
-const rightward = (own: { out: Pt }, host: { n: Pt }) =>
-	host.n.x * -own.out.y + host.n.y * own.out.x >= 0;
-
-// The side to record for a segment attached at `nodeId` so that its end
-// moves toward `across` (the way from the road it joins to the edge picked).
-// attachShift reads the side against the segment's own direction out of the
-// node, curve and all, so this must be asked once that is final.
-export function sideToward(graph: Graph, segment: SegmentLike, nodeId: string, across: Pt) {
-	const mains = mainsAt(graph, segment, nodeId);
-	const own = normalAt(graph, segment, nodeId);
-	const host = mains.length ? normalAt(graph, mains[0], nodeId) : null;
-	if (!own || !host) return null;
-	const wanted = host.n.x * across.x + host.n.y * across.y >= 0;
-	return wanted === rightward(own, host) ? 'right' : 'left';
+// A picked road may already have been cut at the snap. Of its two halves
+// choose the one leading away from the ramp, as at an existing through node.
+function hostAt(graph: Graph, segment: SegmentLike, nodeId: string, picked: string) {
+	const own = outOf(graph, segment, nodeId);
+	let best;
+	let score = Infinity;
+	for (const main of mainsAt(graph, segment, nodeId)) {
+		const out = outOf(graph, main, nodeId);
+		if (!out) continue;
+		const road = main.id;
+		if (road === picked) return { road, out };
+		const along = own ? own.x * out.x + own.y * out.y : 0;
+		if (along < score || (along === score && best && road < best.road)) {
+			best = { road, out };
+			score = along;
+		}
+	}
+	return best;
 }
 
-// How far a segment's end at `nodeId` is moved off the node: zero unless the
-// node attaches it at an edge of the other roads there.
+// Store the side in the host's frame. The ramp can swing through a right
+// angle without changing which carriageway it touches.
+export function attachToEdge(
+	graph: Graph,
+	segment: SegmentLike,
+	nodeId: string,
+	picked: string,
+	across: Pt
+) {
+	const node = graph.nodes.get(nodeId);
+	const host = hostAt(graph, segment, nodeId, picked);
+	if (!node || !host) return;
+	const right = host.out.x * across.y - host.out.y * across.x >= 0;
+	node.junction = {
+		...node.junction,
+		sides: {
+			...node.junction?.sides,
+			[segment.id]: { road: host.road, side: right ? 'right' : 'left' }
+		}
+	};
+}
+
+// Where this alignment meets the junction, relative to the shared node.
 export function attachShift(graph: Graph, segment: SegmentLike, nodeId: string): Pt {
 	const zero = { x: 0, y: 0 };
-	const node = graph.nodes.get(nodeId);
-	const side = node?.junction?.sides?.[segment.id];
-	if (!node || !side) return zero;
+	const edgeAt = graph.nodes.get(nodeId)?.junction?.sides?.[segment.id];
+	if (!edgeAt)
+		return (nodeId === segment.startNodeId ? segment.startOrigin : segment.endOrigin) ?? zero;
 	const mains = mainsAt(graph, segment, nodeId);
-	const own = normalAt(graph, segment, nodeId);
-	if (!mains.length || !own) return zero;
-	// The side it is on: to its own right (looking out of the node along it)
-	// for 'right', its left for 'left'. It moves straight across the road it
-	// joins, toward that side.
-	const host = normalAt(graph, mains[0], nodeId);
+	const main = mains.find((s) => s.id === edgeAt.road);
+	const host = main && outOf(graph, main, nodeId);
 	if (!host) return zero;
-	const k0 = (side === 'right') === rightward(own, host) ? 1 : -1;
-	const d = { x: host.n.x * k0, y: host.n.y * k0 };
+	const k0 = edgeAt.side === 'right' ? 1 : -1;
+	const d = { x: -host.y * k0, y: host.x * k0 };
 	// The other roads' roadway edge that way, the innermost of them.
 	let edge = Infinity;
 	for (const main of mains) {
-		const m = normalAt(graph, main, nodeId);
-		if (!m) continue;
+		const n = normalAt(graph, main, nodeId);
+		if (!n) continue;
 		const r = roadwayOf(main.lanes);
-		const k = m.n.x * d.x + m.n.y * d.y;
+		const k = n.x * d.x + n.y * d.y;
 		const off = shiftAt(main, nodeId);
 		edge = Math.min(edge, k >= 0 ? r.hi + off : -(r.lo + off));
 	}
@@ -154,9 +173,25 @@ export function attachShift(graph: Graph, segment: SegmentLike, nodeId: string):
 	const reach = edge + (beside ? half : -half);
 	// Its drawn end goes where that puts its roadway's middle.
 	const middle = (mine.lo + mine.hi) / 2 + shiftAt(segment, nodeId);
-	// (Its own normal leans by the angle it joins at.)
-	const lean = own.n.x * d.x + own.n.y * d.y;
-	const along = reach - lean * middle;
+	// The shift acts along the ramp's own normal. Moving the end changes
+	// that normal, so measure it from the moved end to the handle. Bisect
+	// within the largest possible shift to put the roadway at `reach`.
+	let along = reach;
+	const leg = middle && legAt(graph, segment, nodeId);
+	if (leg) {
+		const toward = leg.x * d.x + leg.y * d.y;
+		const across = (leg.x * d.y - leg.y * d.x) * (segment.startNodeId === nodeId ? 1 : -1);
+		let lo = reach - Math.abs(middle);
+		let hi = reach + Math.abs(middle);
+		for (let i = 0; i < 40; i++) {
+			along = (lo + hi) / 2;
+			const lean = across / (Math.hypot(across, toward - along) || 1);
+			const error = along + lean * middle - reach;
+			if (Math.abs(error) < 1e-10) break;
+			if (error > 0) hi = along;
+			else lo = along;
+		}
+	}
 	return { x: d.x * along, y: d.y * along };
 }
 

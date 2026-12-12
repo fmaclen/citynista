@@ -11,35 +11,59 @@ export interface Curve {
 	a: Pt;
 	c: Pt | null;
 	b: Pt;
-	// Cumulative length at t = i / STEPS.
+	// Cumulative lengths at equal t intervals. Only the endpoints for a straight road.
 	arc: number[];
 	length: number;
 }
 
 export const STEPS = 64;
 
-export function curveOf(segment: Segment, a: Pt, b: Pt): Curve {
-	const c = segment.hasControlPoint ? { x: segment.controlX!, y: segment.controlY! } : null;
+type Shape = { controlX?: number; controlY?: number };
+const measured = new WeakMap<Shape, Curve>();
+
+export function curveOf(segment: Shape, start: Pt, end: Pt): Curve {
+	const { controlX, controlY } = segment;
+	const prior = measured.get(segment);
+	if (
+		prior &&
+		prior.a.x === start.x &&
+		prior.a.y === start.y &&
+		prior.b.x === end.x &&
+		prior.b.y === end.y &&
+		prior.c?.x === controlX &&
+		prior.c?.y === controlY
+	)
+		return prior;
+	// Snapshot the coordinates. During a drag the same node objects move in place.
+	const a = { x: start.x, y: start.y },
+		b = { x: end.x, y: end.y };
+	const c = controlX !== undefined && controlY !== undefined ? { x: controlX, y: controlY } : null;
 	const arc = [0];
-	let prev = a;
-	for (let i = 1; i <= STEPS; i++) {
-		const p = c
-			? getQuadraticBezierPoint(a.x, a.y, c.x, c.y, b.x, b.y, i / STEPS)
-			: { x: a.x + ((b.x - a.x) * i) / STEPS, y: a.y + ((b.y - a.y) * i) / STEPS };
-		arc.push(arc[i - 1] + Math.hypot(p.x - prev.x, p.y - prev.y));
-		prev = p;
-	}
-	return { a, c, b, arc, length: arc[STEPS] };
+	let length = Math.hypot(b.x - a.x, b.y - a.y);
+	if (c) {
+		let prev = a;
+		for (let i = 1; i <= STEPS; i++) {
+			const p = getQuadraticBezierPoint(a.x, a.y, c.x, c.y, b.x, b.y, i / STEPS);
+			arc.push(arc[i - 1] + Math.hypot(p.x - prev.x, p.y - prev.y));
+			prev = p;
+		}
+		length = arc[STEPS];
+	} else arc.push(length);
+	const curve = { a, c, b, arc, length };
+	measured.set(segment, curve);
+	return curve;
 }
 
 // How far along the curve t is, and the t that far along.
 export function distanceAt(curve: Curve, t: number) {
+	if (!curve.c) return curve.length * t;
 	const k = Math.min(STEPS - 1, Math.floor(t * STEPS));
 	return curve.arc[k] + (curve.arc[k + 1] - curve.arc[k]) * (t * STEPS - k);
 }
 
 export function tAt(curve: Curve, distance: number) {
 	const d = Math.max(0, Math.min(curve.length, distance));
+	if (!curve.c) return curve.length ? d / curve.length : 0;
 	let i = 1;
 	while (i < STEPS && curve.arc[i] < d) i++;
 	const span = curve.arc[i] - curve.arc[i - 1];

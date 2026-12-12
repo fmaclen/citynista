@@ -6,11 +6,9 @@ import type { Graph } from '../core/graph.svelte';
 import type { GraphData, JoinData, Lane } from '../core/types';
 import { cloneLanes, getTotalWidth, oneWay, reverseLanes } from '../core/lane-template';
 import { splitSegment } from '../core/crossings';
-import { outOf } from '../core/segment-curve';
 import { CORNER_PX, measureRoads, type Measure } from '../core/measure';
 import { closestOnRoad, nodePoint, roadAt } from '../core/road-line';
-import { crossStreets } from '../core/crosswalks';
-import { attachShift, roadwayOf, sideToward } from '../core/attach';
+import { attachShift, roadwayOf, attachToEdge } from '../core/attach';
 import { ghostCursor, joinMarks, roadGhost, type Arrow, type Join } from './ghost';
 import { endPlaces, placeAt, sidePlaces } from './lane-places';
 import { footJoinAt, holdsKind, nodeHitAt } from './picking';
@@ -240,7 +238,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		let bestDot = Infinity;
 		for (const segmentId of node.connectedSegments) {
 			const adjacent = editor.graph.segments.get(segmentId);
-			const out = adjacent && outOf(editor.graph, adjacent, nodeId);
+			const out = adjacent && outOfNode(adjacent, nodeId);
 			if (!out) continue;
 			const dot = out.x * chordX + out.y * chordY;
 			if (dot < bestDot) {
@@ -568,10 +566,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			else segment.offsetEnd = shift;
 			return;
 		}
-		const side = sideToward(graph, segment, nodeId, edge.across);
-		if (!side) return;
-		const sides = { ...(node.junction?.sides ?? {}), [segment.id]: side } as const;
-		node.junction = { ...node.junction, sides };
+		attachToEdge(graph, segment, nodeId, edge.lit.road, edge.across);
 	};
 
 	// The way a node asks a one-way road joining it to run there: away from
@@ -872,11 +867,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				lanes,
 				turned
 			);
-			// A footpath across car roads makes their crosswalks.
-			const laid = segment
-				? crossStreets(editor.graph, editor.roadRenderer.derived, segment.id)
-				: [];
-			const pieces = laid.length ? editor.resolveSegmentCrossings(laid) : [];
+			const pieces = segment ? editor.resolveSegmentCrossings([segment.id]) : [];
 
 			editor.rebuildRoads();
 			editor.graph.save();

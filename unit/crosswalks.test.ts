@@ -30,7 +30,6 @@ import { MIN_PIECE, STOP_LINE, YIELD_HEIGHT } from '../src/lib/road-model/paint'
 import { footJoinAt } from '../src/lib/modes/picking';
 import { layPaste } from '../src/lib/modes/place';
 import { hostsOf } from '../src/lib/core/anchors';
-import { sideToward } from '../src/lib/core/attach';
 import type { Pt } from '../src/lib/road-model/model';
 
 // Crosswalk points (core/crosswalks.ts): a node on a car road that cuts
@@ -390,7 +389,7 @@ test('a junction’s edits, its crossings and attached roads’ sides, stay with
 	const data = readScene('handles');
 	// The east arm's crossing, and the arm as if attached at an edge.
 	const j = nodeOf(data, 'j');
-	j.junction = { ...j.junction, sides: { je: 'left' } };
+	j.junction = { ...j.junction, sides: { je: { road: 'jw', side: 'right' } } };
 	const graph = liveShape(data);
 	const edits = (road: string) => {
 		const junction = graph.nodes.get('j')!.junction!;
@@ -399,10 +398,10 @@ test('a junction’s edits, its crossings and attached roads’ sides, stay with
 	};
 	const cut = graph.createNode(85, -30);
 	const halves = splitSegment(graph, null, graph.segments.get('je')!, 0.5, cut.id)!;
-	expect(edits(halves.left.id)).toEqual({ on: true, side: 'left' });
+	expect(edits(halves.left.id)).toEqual({ on: true, side: { road: 'jw', side: 'right' } });
 	expect(edits('je')).toEqual({ on: undefined, side: undefined });
 	const joined = join(graph, null, joinPlan(graph, cut.id)!);
-	expect(edits(joined.id)).toEqual({ on: true, side: 'left' });
+	expect(edits(joined.id)).toEqual({ on: true, side: { road: 'jw', side: 'right' } });
 });
 
 test('sliding a crosswalk along its street redraws the street, not the junctions at its ends', () => {
@@ -826,6 +825,24 @@ test('a build stores a crosswalk and its joined ends where they are drawn', () =
 	for (const end of joinedEnds(g)) expect(gap(end, at[end.joined!.side])).toBeLessThan(1e-9);
 });
 
+test('crosswalks stored at the same place keep their own depths and joined ends', () => {
+	const g = new Graph();
+	const street = make(g, 0, 0, 100, 0);
+	const deep = addCrosswalk(g, street, 0.01);
+	const shallow = addCrosswalk(g, street, 0.01);
+	const path = make(g, 1, -5, 1, -30, 'path');
+	path.lanes[0].width = 6;
+	const end = g.nodes.get(path.startNodeId)!;
+	end.joined = { crosswalk: deep.id, side: 'left' };
+
+	const derived = new PlaceBuilder().build(g);
+	expect(crosswalkAt(g, derived, deep)!.depth).toBe(6);
+	expect(crosswalkAt(g, derived, shallow)!.depth).toBe(CROSSING_DEPTH);
+	expect(deep.x).toBeCloseTo(3.5);
+	expect(shallow.x).toBeCloseTo(2);
+	expect(end.x).toBeCloseTo(deep.x);
+});
+
 test('a footpath edit rebuilds no car road, and a street edit no footpath whose ends stay put', () => {
 	const g = new Graph();
 	const street = make(g, -50, 0, 50, 0);
@@ -920,10 +937,7 @@ test('a pasted street shows its crosswalk where the original is drawn', () => {
 			{ id: 'street', startNodeId: 'a', endNodeId: 'b', lanes: street }
 		]
 	};
-	const live = liveShape(side);
-	side.nodes[1].junction = {
-		sides: { street: sideToward(live, live.segments.get('street')!, 'a', { x: 1, y: 0 })! }
-	};
+	side.nodes[1].junction = { sides: { street: { road: 'north', side: 'right' } } };
 	for (const data of [tee, side]) {
 		const g = liveShape(data);
 		const builder = new PlaceBuilder();

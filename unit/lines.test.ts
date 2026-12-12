@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 // First: the drawing's modules import each other, lines.ts among them.
-import { buildModel } from './model';
+import { buildModel, editorDrawing, liveShape } from './model';
+import {
+	cloneLanes,
+	createLanesFrom,
+	reverseLanes,
+	serializeLanes,
+	setBoundaryPaint
+} from '../src/lib/core/lane-template';
 import type { Lane as EditorLane } from '../src/lib/core/types';
 import type { Description } from '../src/lib/road-model/description';
 import { laneLines, linesAcross, type Slot } from '../src/lib/road-model/lines';
@@ -61,6 +68,76 @@ test('a lane exactly 2 m wide gets its dashes wherever the road sits', () => {
 	expect(show(laneLines(spans))).toBe('ys0.3 wd2.1 ws3.9');
 });
 
+function twoRoads(lanes: EditorLane[]) {
+	return {
+		nodes: [
+			{ id: 'a', x: -50, y: 0 },
+			{ id: 'm', x: 0, y: 0 },
+			{ id: 'b', x: 50, y: 0 }
+		],
+		segments: [
+			{ id: 'one', startNodeId: 'a', endNodeId: 'm', lanes },
+			{ id: 'two', startNodeId: 'm', endNodeId: 'b', lanes }
+		]
+	};
+}
+
+test('a boundary edit replaces both yellow lines, and Auto restores them only on that road', () => {
+	const graph = liveShape(twoRoads(createLanesFrom('street')));
+	const draw = editorDrawing();
+	const centre = (road: string) =>
+		draw(graph)
+			.road(road)!
+			.markings.filter((m) => m.colour === 'yellow')
+			.map((m) => [m.line[0].y, m.dashed]);
+	const initial = centre('one');
+	expect(initial).toEqual([
+		[-0.2, false],
+		[0.2, false]
+	]);
+	const lanes = graph.segments.get('one')!.lanes;
+	setBoundaryPaint(lanes, 2, 'dashed');
+	expect(centre('one')).toEqual([[0, true]]);
+	expect(centre('two')).toEqual(initial);
+	const saved = graph.toJSON();
+	setBoundaryPaint(lanes, 2, 'none');
+	expect(centre('one')).toEqual([]);
+	setBoundaryPaint(lanes, 2);
+	expect(centre('one')).toEqual(initial);
+	expect(lanes).toEqual(graph.segments.get('two')!.lanes);
+	graph.fromJSON(saved);
+	expect(centre('one')).toEqual([[0, true]]);
+	setBoundaryPaint(graph.segments.get('two')!.lanes, 2, 'dashed');
+	const link = draw(graph)
+		.node('m')!
+		.markings.filter((m) => m.colour === 'yellow');
+	expect(link.map((m) => [m.line[0].y, m.dashed])).toEqual([[0, true]]);
+});
+
+test('a custom double stays on the road at the curb and straddles a shared boundary', () => {
+	const spans = lanes('F3.5 F3.5 W2');
+	const lane: Lane = spans[1].lane;
+	lane.leftPaint = 'double';
+	lane.rightPaint = 'double';
+	expect(show(laneLines(spans))).toBe('ys0.2 ws3.3 ws3.7 ws6.4 ws6.8');
+	lane.leftPaint = 'solid';
+	expect(show(laneLines(spans))).toBe('ys0.2 ws3.5 ws6.4 ws6.8');
+});
+
+test('reversing a copied road mirrors its paint and leaves the original independent', () => {
+	const street = createLanesFrom('street');
+	setBoundaryPaint(street, 1, 'none');
+	setBoundaryPaint(street, 2, 'dashed');
+	const copy = cloneLanes(street);
+	const reversed = reverseLanes(copy);
+	expect(reversed[2].rightPaint).toBe('none');
+	expect(reversed[1].rightPaint).toBe('dashed');
+	expect(reverseLanes(reversed)).toEqual(street);
+	setBoundaryPaint(copy, 1);
+	expect(serializeLanes(street)).not.toBe(serializeLanes(copy));
+	expect(serializeLanes(reverseLanes(copy))).toBe(serializeLanes(copy));
+});
+
 // Car paths across a node at one station: they overlap or stand apart.
 const path = (lo: number, way: 1 | -1): Slot => ({ lo, hi: lo + 3.5, kind: 'travel', way });
 const NODES: [string, Slot[], string][] = [
@@ -92,17 +169,7 @@ function straightOn(section: string) {
 		width: Number(code.slice(1)),
 		direction: code[0] === 'W' ? 'bidirectional' : 'forward'
 	}));
-	const { scene } = buildModel({
-		nodes: [
-			{ id: 'a', x: -50, y: 0 },
-			{ id: 'm', x: 0, y: 0 },
-			{ id: 'b', x: 50, y: 0 }
-		],
-		segments: [
-			{ id: 'one', startNodeId: 'a', endNodeId: 'm', lanes },
-			{ id: 'two', startNodeId: 'm', endNodeId: 'b', lanes }
-		]
-	});
+	const { scene } = buildModel(twoRoads(lanes));
 	const show = (d: Description, end: 'first' | 'last') =>
 		d.markings
 			.map((m) => ({ m, p: end === 'first' ? m.line[0] : m.line[m.line.length - 1] }))
