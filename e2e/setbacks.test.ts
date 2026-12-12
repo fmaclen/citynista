@@ -1,3 +1,4 @@
+import { pathEnds } from '../src/lib/geometry/alignment';
 import { expect, test, type Page } from '@playwright/test';
 import { editorLook, openScene, roadModel, screenAt, type Pt, PX_PER_M } from './app';
 
@@ -13,7 +14,7 @@ const roadEnds = async (page: Page) =>
 	Object.fromEntries(
 		((await roadModel(page))?.roads ?? []).map((r) => [
 			r.id,
-			{ first: r.points[0], last: r.points.at(-1)! }
+			{ first: pathEnds(r.path)[0], last: pathEnds(r.path)[1] }
 		])
 	);
 

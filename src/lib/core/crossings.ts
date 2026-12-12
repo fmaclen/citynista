@@ -1,28 +1,15 @@
-import type { Graph } from './graph.svelte';
-import type { Segment } from './segment.svelte';
-import type { Node } from './node.svelte';
-import { closestOnRoad, nodePoint, roadAt, roadLine, type Drawn, type Pt } from './road-line';
+import { chords, curveOf, frameAt } from '../geometry/alignment';
+import { setControlPoint, type Graph, type Segment, type Node } from './graph';
+import { closestOnRoad, nodePoint, roadAt, type Drawn, type Pt } from './road-line';
 import { rehome } from './anchors';
 import { segmentEnds } from './attach';
 import { replacingRoads } from './junction-data';
-import { getTotalWidth } from './lane-template';
+
 import { carries } from './lane-types';
 import type { Derived } from './place';
 
-const SAMPLES = 50;
 // Crossings this close to an existing endpoint are already junctions.
 export const ENDPOINT_EXCLUSION = 6;
-const MAX_SPLITS = 50;
-
-export interface Crossing {
-	segmentA: Segment;
-	segmentB: Segment;
-	tA: number;
-	tB: number;
-	// Where the roads cross, as they show.
-	x: number;
-	y: number;
-}
 
 // Make the changed roads meet the others where they show, so overlaps render
 // (and behave) as real intersections. A changed road that passes over a node
@@ -36,43 +23,38 @@ export interface Crossing {
 // Only the changed roads (and the pieces they split into) are looked at, so an
 // edit never rewires roads elsewhere, and each meets only roads of its own
 // kind: a footpath lying across a car road shares nothing with it
-// (core/separate.ts). Returns the changed roads as they are now, pieces and
+// (Graph.keepKinds). Returns the changed roads as they are now, pieces and
 // all, or null where the graph did not change.
 export function resolveCrossings(graph: Graph, drawn: Drawn | null, changed: Iterable<string>) {
 	const scope = new Set(changed);
-	const scoped = () => [...scope].flatMap((id) => graph.segments.get(id) ?? []);
-	const split = (segment: Segment, t: number, nodeId: string, preserveAxis = false) => {
-		const halves = splitSegment(graph, drawn, segment, t, nodeId, preserveAxis);
-		if (!halves || !scope.delete(segment.id)) return;
+	const split = (segment: Segment, t: number, nodeId: string, target: Pt) => {
+		const halves = splitSegment(graph, drawn, segment, t, nodeId, target);
+		if (!halves) throw new Error('Cannot split a road without both endpoints');
+		if (!scope.delete(segment.id)) return;
 		scope.add(halves.left.id);
 		scope.add(halves.right.id);
 	};
 	let changedGraph = false;
 
-	for (let i = 0; i < MAX_SPLITS; i++) {
-		const pass = nodePasses(
-			graph,
-			linesOf(graph, scoped()),
-			spotsOf(graph, graph.nodes.values())
-		).next().value;
+	// Each cut consumes a previously unconnected interior crossing. Re-read
+	// the resulting ends before looking for the next one, including in a grid
+	// where a single stroke can cross dozens of streets.
+	for (;;) {
+		const lines = linesOf(graph, graph.segments.values());
+		const changed = lines.filter((l) => scope.has(l.segment.id));
+		const pass = nodePasses(graph, changed, spotsOf(graph, graph.nodes.values())).next().value;
 		if (pass) {
-			split(pass.segment, pass.t, pass.nodeId);
+			split(pass.segment, pass.t, pass.nodeId, pass.p);
 			changedGraph = true;
 			continue;
 		}
 
-		const crossing = findCrossingsBetweenSegments(
-			graph,
-			scoped(),
-			graph,
-			graph.segments.values()
-		)[0];
+		const crossing = crossingsAmong(graph, changed, lines).next().value;
 		if (!crossing) break;
-
-		const { tA, tB, at } = nodeFor(graph, crossing);
+		const { tA, tB, at } = crossing;
 		const node = graph.createNode(at.x, at.y);
-		split(crossing.segmentA, tA, node.id, true);
-		split(crossing.segmentB, tB, node.id, true);
+		split(crossing.segmentA, tA, node.id, at);
+		split(crossing.segmentB, tB, node.id, at);
 		changedGraph = true;
 	}
 
@@ -122,7 +104,7 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 		[...graph.nodes.values()].filter((node) => !ends.has(node.id))
 	);
 	const stillBoxes = still.map(({ segment, box }) => {
-		const w = getTotalWidth(segment.lanes) / 2;
+		const w = segment.totalWidth / 2;
 		return { segment, box: { x0: box.x0 - w, y0: box.y0 - w, x1: box.x1 + w, y1: box.y1 + w } };
 	});
 
@@ -131,7 +113,7 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 	// that road's first, and the reason. Which road it was is kept: a road
 	// that stays put, passing over the end of one that moves, excuses nothing
 	// that road then crosses.
-	const crossing = (from?: Map<Segment, PolylinePoint[]>, joining?: string[]) => {
+	const crossing = (from?: Map<Segment, Pt[]>, joining?: string[]) => {
 		const build = built();
 		const pairs = new Set<string>();
 		const lines = linesOf(graph, watched);
@@ -153,7 +135,7 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 		for (const pass of nodePasses(graph, moved, nodes))
 			for (const other of graph.nodes.get(pass.nodeId)?.connectedSegments ?? [])
 				pairs.add(`${pass.segment.id} ${other} across`);
-		for (const c of crossingsAmong(graph, moved, graph, [...still, ...lines]))
+		for (const c of crossingsAmong(graph, moved, [...still, ...lines]))
 			pairs.add(`${c.segmentA.id} ${c.segmentB.id} across`);
 		const changed = new Set(moved.map((l) => l.segment));
 		const mine = bodiesOf(build, watched);
@@ -200,10 +182,10 @@ const RUN = 16;
 function bodiesOf(build: Derived, roads: Segment[]) {
 	const shown = new Set(build.place.roads);
 	return roads.flatMap((segment) => {
-		const geo = build.geos.get(segment.id);
-		if (!geo || !shown.has(geo.road)) return [];
+		const geo = build.roadsById.get(segment.id);
+		if (!geo || !shown.has(geo)) return [];
 		// Where its edges lie across its line, a distance along it.
-		const { lanes, offset, lean = 0 } = geo.road;
+		const { lanes, offset, lean = 0 } = geo;
 		const total = lanes.reduce((sum, l) => sum + l.width, 0);
 		const edges = (d: number) => {
 			const lo = offset + lean * d - total / 2;
@@ -214,18 +196,15 @@ function bodiesOf(build: Derived, roads: Segment[]) {
 			const { x0, y0, x1, y1 } = boxOf(pts);
 			return { x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach };
 		};
-		const { pts, s, length: whole } = geo.path;
-		const pieces = pts.slice(1).flatMap((end, i) => {
-			const span = s[i + 1] - s[i];
-			const t = { x: (end.x - pts[i].x) / (span || 1), y: (end.y - pts[i].y) / (span || 1) };
-			const cuts = Math.max(1, Math.ceil(span / PIECE));
-			const length = span / cuts;
-			return Array.from({ length: cuts }, (_, k) => {
-				const at = (d: number) => ({ x: pts[i].x + t.x * d, y: pts[i].y + t.y * d });
-				const [p0, p1] = [at(length * k), at(length * (k + 1))];
-				const [from, n] = [s[i] + length * k, { x: -t.y, y: t.x }];
-				return { p0, p1, from, length, t, n, box: grown([p0, p1]) };
-			});
+		const { length: whole, curve } = geo.path;
+		const count = Math.max(1, Math.ceil(whole / (curve.c ? 0.75 : PIECE)));
+		const step = whole / count;
+		const pts = Array.from({ length: count + 1 }, (_, i) => frameAt(geo.path, step * i).p);
+		const pieces = pts.slice(1).map((p1, i) => {
+			const p0 = pts[i];
+			const length = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+			const t = { x: (p1.x - p0.x) / (length || 1), y: (p1.y - p0.y) / (length || 1) };
+			return { p0, p1, from: i * step, length, t, n: { x: -t.y, y: t.x }, box: grown([p0, p1]) };
 		});
 		const runs = [];
 		for (let i = 0; i < pieces.length; i += RUN) {
@@ -307,7 +286,7 @@ function* nodePasses(graph: Graph, lines: Line[], nodes: Iterable<Spot>) {
 			if (p.y < box.y0 - reach || p.y > box.y1 + reach) continue;
 			const near = closestOnRoad(graph, segment, p.x, p.y);
 			if (near.distance >= reach || isNearSegmentEndpoint(graph, segment, near)) continue;
-			yield { segment, t: near.t, nodeId: node.id };
+			yield { segment, t: near.t, nodeId: node.id, p };
 		}
 	}
 }
@@ -325,15 +304,13 @@ const spotsOf = (graph: Graph, nodes: Iterable<Node>) =>
 	});
 
 // How far from a road a node of another lies on it.
-const reachOf = (segment: Segment) =>
-	Math.max(getTotalWidth(segment.lanes) / 2, ENDPOINT_EXCLUSION);
+const reachOf = (segment: Segment) => Math.max(segment.totalWidth / 2, ENDPOINT_EXCLUSION);
 
 // Refine the sampled crossing on the visible roads. Their two underlying
 // axes need never intersect, even when both roads are perfectly straight.
-function nodeFor(graph: Graph, c: Crossing) {
-	let { tA, tB } = c;
-	let a = roadAt(graph, c.segmentA, tA)!;
-	let b = roadAt(graph, c.segmentB, tB)!;
+function refine(graph: Graph, segmentA: Segment, segmentB: Segment, tA: number, tB: number) {
+	let a = roadAt(graph, segmentA, tA)!;
+	let b = roadAt(graph, segmentB, tB)!;
 	for (let i = 0; i < 6; i++) {
 		const dx = b.point.x - a.point.x,
 			dy = b.point.y - a.point.y;
@@ -345,8 +322,8 @@ function nodeFor(graph: Graph, c: Crossing) {
 		const nextA = tA + (dx * v.y - dy * v.x) / (det * a.speed);
 		const nextB = tB + (dx * u.y - dy * u.x) / (det * b.speed);
 		if (!(nextA > 0 && nextA < 1 && nextB > 0 && nextB < 1)) break;
-		const left = roadAt(graph, c.segmentA, nextA)!;
-		const right = roadAt(graph, c.segmentB, nextB)!;
+		const left = roadAt(graph, segmentA, nextA)!;
+		const right = roadAt(graph, segmentB, nextB)!;
 		if (
 			Math.hypot(left.point.x - right.point.x, left.point.y - right.point.y) >= Math.hypot(dx, dy)
 		)
@@ -359,60 +336,63 @@ function nodeFor(graph: Graph, c: Crossing) {
 	return { tA, tB, at: { x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2 } };
 }
 
-export function findCrossingsBetweenSegments(
-	graphA: Graph,
-	segmentsA: Iterable<Segment>,
-	graphB: Graph,
-	segmentsB: Iterable<Segment>
-) {
-	const a = linesOf(graphA, segmentsA);
-	const b = segmentsA === segmentsB ? a : linesOf(graphB, segmentsB);
-	return crossingsAmong(graphA, a, graphB, b);
-}
-
-// Each road's line as it shows, sampled, the box around it, and whether it
-// is a car road.
+// Both junctions and crosswalks start with the same visible intersection.
+// A walkway may cross at a road end, where another street would snap instead.
 interface Line {
 	segment: Segment;
-	line: PolylinePoint[];
+	line: Pt[];
 	box: Box;
 	car: boolean;
 }
 
-const linesOf = (graph: Graph, list: Iterable<Segment>) =>
-	Array.from(list).flatMap((segment): Line[] => {
-		const line = sampleRoad(graph, segment);
-		return line ? [{ segment, line, box: boxOf(line), car: carries(segment.lanes) }] : [];
-	});
-
-// Where roads of `a` cross roads of `b` of their kind mid-span.
-function crossingsAmong(graphA: Graph, a: Line[], graphB: Graph, b: Line[]) {
-	const crossings: Crossing[] = [];
-	for (const [i, la] of a.entries()) {
-		for (const [j, lb] of b.entries()) {
-			// Each pair once, and never a segment against itself.
-			if (la.segment === lb.segment || (b === a && j <= i)) continue;
-			if (la.car !== lb.car) continue;
-			if (!overlaps(la.box, lb.box)) continue;
-			crossings.push(
-				...findPolylineCrossingsBetween(graphA, la.segment, la.line, graphB, lb.segment, lb.line)
-			);
-		}
+function linesOf(graph: Graph, segments: Iterable<Segment>) {
+	const lines: Line[] = [];
+	for (const segment of segments) {
+		const ends = segmentEnds(graph, segment);
+		if (!ends) continue;
+		const line = chords(curveOf(segment, ends.a, ends.b), segment);
+		lines.push({ segment, line, box: boxOf(line), car: carries(segment.lanes) });
 	}
-
-	return crossings;
+	return lines;
 }
 
-interface PolylinePoint {
-	x: number;
-	y: number;
-	t: number;
+export function streetCrossings(graph: Graph, paths: Segment[]) {
+	const walks = linesOf(graph, paths);
+	const streets = linesOf(
+		graph,
+		Array.from(graph.segments.values()).filter((s) => carries(s.lanes))
+	);
+	return Map.groupBy(crossingsAmong(graph, walks, streets, true), (hit) => hit.segmentA);
 }
 
-// The road as it shows (its segment's line moved by its shift), sampled.
-function sampleRoad(graph: Graph, segment: Segment): PolylinePoint[] | null {
-	const line = roadLine(graph, segment, segment.hasControlPoint ? SAMPLES : 1);
-	return line.length >= 2 ? line : null;
+function* crossingsAmong(graph: Graph, a: Line[], b: Line[], crosswalk = false) {
+	for (const la of a)
+		for (const lb of b) {
+			const { segment: segmentA, line: u } = la,
+				{ segment: segmentB, line: v } = lb;
+			if (segmentA === segmentB || !overlaps(la.box, lb.box)) continue;
+			if (!crosswalk && la.car !== lb.car) continue;
+			for (let i = 1; i < u.length; i++)
+				for (let j = 1; j < v.length; j++) {
+					const hit = intersectLineSegments(u[i - 1], u[i], v[j - 1], v[j]);
+					if (!hit) continue;
+					const result = refine(
+						graph,
+						segmentA,
+						segmentB,
+						(i - 1 + hit.u) / (u.length - 1),
+						(j - 1 + hit.v) / (v.length - 1)
+					);
+					if (
+						!crosswalk &&
+						(isNearSegmentEndpoint(graph, segmentA, result.at) ||
+							isNearSegmentEndpoint(graph, segmentB, result.at) ||
+							nearSharedNode(graph, segmentA, segmentB, result.at))
+					)
+						continue;
+					yield { segmentA, segmentB, ...result };
+				}
+		}
 }
 
 type Box = ReturnType<typeof boxOf>;
@@ -423,51 +403,10 @@ function boxOf(line: { x: number; y: number }[]) {
 	return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
 }
 
-const overlaps = (p: Box, q: Box) => p.x0 <= q.x1 && q.x0 <= p.x1 && p.y0 <= q.y1 && q.y0 <= p.y1;
-
-function findPolylineCrossingsBetween(
-	graphA: Graph,
-	segmentA: Segment,
-	polylineA: PolylinePoint[],
-	graphB: Graph,
-	segmentB: Segment,
-	polylineB: PolylinePoint[]
-) {
-	const crossings: Crossing[] = [];
-	for (let i = 0; i < polylineA.length - 1; i++) {
-		for (let j = 0; j < polylineB.length - 1; j++) {
-			const hit = intersectLineSegments(
-				polylineA[i],
-				polylineA[i + 1],
-				polylineB[j],
-				polylineB[j + 1]
-			);
-			if (!hit) continue;
-
-			if (
-				isNearSegmentEndpoint(graphA, segmentA, hit) ||
-				isNearSegmentEndpoint(graphB, segmentB, hit) ||
-				(graphA === graphB && nearSharedNode(graphA, segmentA, segmentB, hit))
-			) {
-				continue;
-			}
-
-			const crossing = {
-				segmentA,
-				segmentB,
-				tA: polylineA[i].t + (polylineA[i + 1].t - polylineA[i].t) * hit.u,
-				tB: polylineB[j].t + (polylineB[j + 1].t - polylineB[j].t) * hit.v,
-				x: hit.x,
-				y: hit.y
-			};
-			if (!crossings.some((existing) => Math.hypot(existing.x - hit.x, existing.y - hit.y) < 0.5)) {
-				crossings.push(crossing);
-			}
-		}
-	}
-
-	return crossings;
-}
+// Keep endpoint contacts even when trigonometry leaves a tiny gap.
+const EPS = 1e-10;
+const overlaps = (p: Box, q: Box) =>
+	p.x0 <= q.x1 + EPS && q.x0 <= p.x1 + EPS && p.y0 <= q.y1 + EPS && q.y0 <= p.y1 + EPS;
 
 // Whether a point is close to where one of the segment's ends shows.
 function isNearSegmentEndpoint(graph: Graph, segment: Segment, point: { x: number; y: number }) {
@@ -500,7 +439,7 @@ function sharedReach(graph: Graph, a: Segment, b: Segment, joining: string[] = [
 		[0, 1].flatMap((t) => {
 			const node = graph.nodes.get(t ? s.endNodeId : s.startNodeId);
 			const at = roadAt(graph, s, t);
-			const half = getTotalWidth(s.lanes) / 2 + (shifted ? Math.abs(at?.shift ?? 0) : 0);
+			const half = s.totalWidth / 2 + (shifted ? Math.abs(at?.shift ?? 0) : 0);
 			return node && at ? [{ node, tangent: at.tangent, half }] : [];
 		});
 	return ends(a).flatMap(({ node, tangent: ta, half }) =>
@@ -514,12 +453,12 @@ function sharedReach(graph: Graph, a: Segment, b: Segment, joining: string[] = [
 	);
 }
 
-export function intersectLineSegments(
+function intersectLineSegments(
 	p1: { x: number; y: number },
 	p2: { x: number; y: number },
 	p3: { x: number; y: number },
 	p4: { x: number; y: number }
-): { x: number; y: number; u: number; v: number } | null {
+): { u: number; v: number } | null {
 	const d1x = p2.x - p1.x;
 	const d1y = p2.y - p1.y;
 	const d2x = p4.x - p3.x;
@@ -531,9 +470,9 @@ export function intersectLineSegments(
 	const u = ((p3.x - p1.x) * d2y - (p3.y - p1.y) * d2x) / denominator;
 	const v = ((p3.x - p1.x) * d1y - (p3.y - p1.y) * d1x) / denominator;
 
-	if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+	if (u < -EPS || u > 1 + EPS || v < -EPS || v > 1 + EPS) return null;
 
-	return { x: p1.x + d1x * u, y: p1.y + d1y * u, u, v };
+	return { u: Math.max(0, Math.min(1, u)), v: Math.max(0, Math.min(1, v)) };
 }
 
 // Split a segment at parameter t through an existing node. Curved segments
@@ -548,7 +487,7 @@ export function splitSegment(
 	segment: Segment,
 	t: number,
 	nodeId: string,
-	preserveAxis = false
+	target?: Pt
 ) {
 	const startNode = graph.nodes.get(segment.startNodeId);
 	const endNode = graph.nodes.get(segment.endNodeId);
@@ -578,32 +517,32 @@ export function splitSegment(
 
 	const startNodeId = segment.startNodeId;
 	const endNodeId = segment.endNodeId;
-	const leftLanes = segment.cloneLanes();
-	const rightLanes = segment.cloneLanes();
 
-	const left = graph.createSegment(startNodeId, nodeId, leftLanes);
+	const left = graph.createSegment(startNodeId, nodeId, segment.lanes);
 	if (leftControl) {
-		left.setControlPoint(leftControl.x, leftControl.y);
+		setControlPoint(left, leftControl.x, leftControl.y);
 	}
 
 	left.offsetStart = segment.offsetStart;
 	left.offsetEnd = cut;
-	const right = graph.createSegment(nodeId, endNodeId, rightLanes);
+	const right = graph.createSegment(nodeId, endNodeId, segment.lanes);
 	for (const section of [left, right]) {
 		section.alignmentId = segment.alignmentId;
 	}
 	left.startOrigin = segment.startOrigin;
 	right.endOrigin = segment.endOrigin;
-	if (preserveAxis) {
+	if (target) {
 		const node = graph.nodes.get(nodeId)!;
-		const x = station.line.x - node.x,
-			y = station.line.y - node.y;
+		// A pass through a displaced ring must land on its visible centre.
+
+		const x = target.x - station.normal.x * cut - node.x,
+			y = target.y - station.normal.y * cut - node.y;
 		if (Math.hypot(x, y) > 1e-7) left.endOrigin = right.startOrigin = { x, y };
 	}
 	right.offsetStart = cut;
 	right.offsetEnd = segment.offsetEnd;
 	if (rightControl) {
-		right.setControlPoint(rightControl.x, rightControl.y);
+		setControlPoint(right, rightControl.x, rightControl.y);
 	}
 	for (const [node, half] of [
 		[startNode, left],

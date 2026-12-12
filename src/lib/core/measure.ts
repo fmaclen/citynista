@@ -3,11 +3,10 @@
 // middle, an angle in the corner it reads, a ring's radius on the ring.
 // Lengths are rounded to 0.1 m, angles to 1°.
 
-import type { Graph } from './graph.svelte';
-import type { Segment } from './segment.svelte';
+import type { Graph, Segment } from './graph';
 import type { End } from '../road-model/model';
 import { roadAt, roadLine } from './road-line';
-import { STEPS } from './segment-curve';
+import { STEPS } from '../geometry/alignment';
 
 export interface Measure {
 	kind: 'length' | 'angle' | 'radius' | 'offset';
@@ -26,17 +25,11 @@ export const metres = (m: number) => Math.round(m * 10) / 10;
 // at another road's edge lies at that edge, not on its node, and an offset
 // moves the whole line sideways.
 
-// Where a road shows at `t` and the way it runs from there toward `to`, read
-// a step along the line short enough to hold on a curve whose handle lies
-// close by its end. Null for a road with no length to read it off.
-const STEP = 1e-5;
 function heading(graph: Graph, segment: Segment, t: number, to: number) {
-	const at = roadAt(graph, segment, t)?.point;
-	const next = roadAt(graph, segment, t + Math.sign(to - t) * STEP)?.point;
-	const l = at && next ? Math.hypot(next.x - at.x, next.y - at.y) : 0;
-	return at && next && l > 1e-12
-		? { at, out: { x: (next.x - at.x) / l, y: (next.y - at.y) / l } }
-		: null;
+	const at = roadAt(graph, segment, t);
+	if (!at || (!at.tangent.x && !at.tangent.y) || t === to) return null;
+	const k = Math.sign(to - t);
+	return { at: at.point, out: { x: k * at.tangent.x, y: k * at.tangent.y } };
 }
 
 // Where a road's end shows and the way the road leaves it.

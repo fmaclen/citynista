@@ -2,11 +2,10 @@ import * as THREE from 'three';
 import { getContext, setContext, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { fromPage } from './utils';
-import { Graph } from './core/graph.svelte';
+import { Graph } from './core/graph';
 import { CityStore, loadExample } from './core/city-store';
 import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } from './core/types';
 import { cloneLanes, defaultHotbar, HOTBAR_SIZE, reverseLanes } from './core/lane-template';
-import { resolveCrossings } from './core/crossings';
 import { join, joinPlan } from './core/join';
 import { nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
@@ -18,7 +17,6 @@ import { NodeRenderer, type NodeTone } from './rendering/node-renderer';
 import { CrosswalkRenderer } from './rendering/crosswalk-renderer';
 import { widthHandles } from './modes/crosswalk';
 import {
-	crossStreets,
 	drawnCrosswalks,
 	mouthZebras,
 	removeCrosswalk,
@@ -188,9 +186,12 @@ export class Editor {
 	selectedNodes = new SvelteSet<string>();
 	selectedSegments = new SvelteSet<string>();
 	pendingPlacement: SegmentClipboard | null = null;
+	// One change signal for UI readers. The model and preview stay plain data.
+	private graphRevision = $state(0);
 	// A single selected node that just passes through two same-section segments
 	// can be dissolved back into one road; the toolbar offers it only then.
 	joinableNodeId = $derived.by(() => {
+		void this.graphRevision;
 		if (this.selectedNodes.size !== 1 || this.selectedSegments.size !== 0) return null;
 		const nodeId = [...this.selectedNodes][0];
 		return joinPlan(this.graph, nodeId) ? nodeId : null;
@@ -198,6 +199,7 @@ export class Editor {
 	// The shared cross-section of a uniform segment selection — the config you
 	// can drop into a hotbar slot to build with it. Null for empty or mixed.
 	pickableLanes = $derived.by(() => {
+		void this.graphRevision;
 		const segments = [...this.selectedSegments]
 			.map((id) => this.graph.segments.get(id))
 			.filter((segment) => segment !== undefined);
@@ -230,7 +232,7 @@ export class Editor {
 	// badged only then, and not looked for otherwise.
 	private building = $derived(this.drawing || this.mode === 'circle');
 	// Whether the armed brush lays car roads: a draw in progress whose brush
-	// changes kind starts over, its first click undone (core/separate.ts).
+	// changes kind starts over, its first click undone (Graph.keepKinds).
 	private drawsCar = $derived(carries(this.activeBrush?.lanes ?? []));
 
 	private modeHandlers: ModeHandlers | null = null;
@@ -524,14 +526,11 @@ export class Editor {
 	// current center and leave any manual offset untouched.
 	editSelectedLanes(change: (lanes: Lane[]) => void, live = false) {
 		const roads = [...this.selectedSegments].flatMap((id) => this.graph.segments.get(id) ?? []);
-		for (const road of roads) {
-			const width = road.totalWidth;
-			road.editSection(change);
-			if (roads.length === 1 && width !== road.totalWidth && this.offsetOrigin?.by !== 0) {
-				this.offsetOrigin = { width, by: 0 };
-			}
+		const width = roads[0]?.totalWidth;
+		this.graph.editSections(roads, change);
+		if (roads.length === 1 && width !== roads[0].totalWidth && this.offsetOrigin?.by !== 0) {
+			this.offsetOrigin = { width, by: 0 };
 		}
-		this.graph.keepKinds(roads);
 		this.rebuildRoads();
 		this.refreshSelectionVisuals();
 		if (!live) this.graph.save();
@@ -889,6 +888,7 @@ export class Editor {
 	// its roads meet (rings come and go with their nodes), and, while
 	// building, a badge on each loose end.
 	rebuildRoads() {
+		this.graphRevision++;
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
@@ -946,19 +946,6 @@ export class Editor {
 	// you see is the area you click.
 	nodeRingRadius() {
 		return NODE_RING_PX * this.sceneManager.worldPerPixel();
-	}
-
-	// Join the changed roads to what they pass over: a node under the road,
-	// or another road crossed mid-span, so overlapping roads become real
-	// intersections. Returns those roads as they are now: the pieces of any
-	// that were cut.
-	resolveSegmentCrossings(changed: Iterable<string>) {
-		const drawn = this.roadRenderer.derived;
-		const ids = [...changed].flatMap((id) => crossStreets(this.graph, drawn, id));
-		const pieces = resolveCrossings(this.graph, drawn, ids);
-		if (!pieces) return ids;
-		this.clearSelection();
-		return pieces;
 	}
 
 	private setupCanvasEvents() {

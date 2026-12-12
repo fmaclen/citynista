@@ -1,9 +1,6 @@
-import type * as THREE from 'three';
 import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
-import type { Graph } from '../core/graph.svelte';
-import type { Segment } from '../core/segment.svelte';
-import type { Lane } from '../core/types';
+import { setControlPoint, type Graph, type Segment } from '../core/graph';
 import {
 	cloneLanes,
 	getTotalWidth,
@@ -11,10 +8,12 @@ import {
 	reverseLanes,
 	serializeLanes
 } from '../core/lane-template';
-import { nodePoint } from '../core/road-line';
+import { nodePoint, type Pt } from '../core/road-line';
 import { ENDPOINT_EXCLUSION, splitSegment } from '../core/crossings';
-import { getQuadraticBezierPoint } from '../geometry/bezier';
-import { DIRECTION_HANDLE, disposeHandleObject, handleObject } from '../rendering/handle-shapes';
+import { segmentEnds } from '../core/attach';
+import { circleIntersections, curveOf } from '../geometry/alignment';
+import { drawIndex } from './draw-index';
+import { commitEdit, originAt, type RoadEdit } from './placement';
 import { nodeHitAt } from './picking';
 import { carries } from '../core/lane-types';
 import { metres } from '../core/measure';
@@ -30,22 +29,11 @@ import { ghostCursor, roadGhost } from './ghost';
 const SEGMENTS = 8;
 const TAU = Math.PI * 2;
 const STEP = TAU / SEGMENTS;
-const CROSSING_SAMPLES = 32;
-const ARROW_Y = 0.32;
-const ARROW_ORDER = 8;
 
-interface Pt {
-	x: number;
-	y: number;
-}
-
-// A road the ring crosses: where (on the circle, at `t` along the road's
-// drawn line), and the road's own end node when that is close enough to
-// take the crossing instead.
 interface Crossing {
 	angle: number;
 	point: Pt;
-	segment: Segment;
+	road: string;
 	t: number;
 	endNodeId: string | null;
 }
@@ -65,23 +53,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 	const ghost = roadGhost(editor);
 	const cursor = ghostCursor(editor);
-	let arrow: THREE.Object3D | null = null;
-
-	const hideArrow = () => {
-		if (!arrow) return;
-		editor.sceneManager.screenSized.delete(arrow);
-		editor.sceneManager.scene.remove(arrow);
-		disposeHandleObject(arrow);
-		arrow = null;
-	};
-
-	const showArrow = (at: Pt, dir: Pt) => {
-		hideArrow();
-		arrow = handleObject(DIRECTION_HANDLE, at, dir, ARROW_Y, ARROW_ORDER);
-		editor.sceneManager.screenSized.set(arrow, Infinity);
-		editor.sceneManager.scene.add(arrow);
-	};
-
 	// The armed preset laid along the ring. A one-way road whose traffic runs
 	// backward is turned round, so traffic always runs the ring's way.
 	const ringLanes = () => {
@@ -111,58 +82,33 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		return d || TAU;
 	};
 
-	// Where the roads already there meet the circle. Nodes live on drawn
-	// lines, so a road is cut where its drawn line meets the circle (an offset
-	// road's paint crosses a little to one side), and that point is on the
-	// circle. A road whose own end is within ENDPOINT_EXCLUSION of the
-	// crossing is not cut into a sliver: that end node moves onto the circle
-	// there and becomes the ring's node. Only roads of the ring's own kind
-	// (`car`) are met.
+	// Only same-kind roads become ring nodes. A path crossing a street
+	// gets a crosswalk during placement, just as a straight path does.
 	const crossingsOf = (c: Pt, r: number, car: boolean) => {
 		const found: Crossing[] = [];
-		for (const segment of editor.graph.segments.values()) {
+		const { graph } = editor;
+		for (const segment of drawIndex(editor).segments(c.x, c.y, r)) {
 			if (carries(segment.lanes) !== car) continue;
-			const a = editor.graph.nodes.get(segment.startNodeId);
-			const b = editor.graph.nodes.get(segment.endNodeId);
-			if (!a || !b) continue;
-			const cx = segment.controlX ?? (a.x + b.x) / 2;
-			const cy = segment.controlY ?? (a.y + b.y) / 2;
-			// The curve stays inside its points' box: skip roads nowhere near.
-			if (
-				Math.max(a.x, b.x, cx) < c.x - r ||
-				Math.min(a.x, b.x, cx) > c.x + r ||
-				Math.max(a.y, b.y, cy) < c.y - r ||
-				Math.min(a.y, b.y, cy) > c.y + r
-			) {
-				continue;
-			}
-			const at = (t: number) => getQuadraticBezierPoint(a.x, a.y, cx, cy, b.x, b.y, t);
-			const outside = (t: number) => {
-				const p = at(t);
-				return Math.hypot(p.x - c.x, p.y - c.y) > r;
-			};
-			for (let i = 0; i < CROSSING_SAMPLES; i++) {
-				let lo = i / CROSSING_SAMPLES;
-				let hi = (i + 1) / CROSSING_SAMPLES;
-				const out = outside(lo);
-				if (out === outside(hi)) continue;
-				for (let k = 0; k < 30; k++) {
-					const mid = (lo + hi) / 2;
-					if (outside(mid) === out) lo = mid;
-					else hi = mid;
+			const ends = segmentEnds(graph, segment);
+			if (!ends) continue;
+			const curve = curveOf(segment, ends.a, ends.b);
+			for (const { point, t } of circleIntersections(curve, segment, c, r)) {
+				let distance = ENDPOINT_EXCLUSION;
+				let endNodeId: string | null = null;
+				for (const id of [segment.startNodeId, segment.endNodeId]) {
+					const p = nodePoint(graph, graph.nodes.get(id)!);
+					const d = Math.hypot(p.x - point.x, p.y - point.y);
+					if (d < distance) {
+						distance = d;
+						endNodeId = id;
+					}
 				}
-				const t = (lo + hi) / 2;
-				const point = at(t);
-				const near = [a, b]
-					.map((node) => ({ node, d: Math.hypot(node.x - point.x, node.y - point.y) }))
-					.filter((e) => e.d < ENDPOINT_EXCLUSION)
-					.sort((p, q) => p.d - q.d)[0];
 				found.push({
 					angle: Math.atan2(point.y - c.y, point.x - c.x),
 					point,
-					segment,
+					road: segment.id,
 					t,
-					endNodeId: near?.node.id ?? null
+					endNodeId
 				});
 			}
 		}
@@ -203,51 +149,32 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		});
 	};
 
-	// Segments chained start to end in the ring's direction, each bulged to
-	// the circle by a control point on its middle radius, pushed out so the
-	// quadratic touches the circle there.
-	const lay = (
-		graph: Graph,
-		c: Pt,
-		r: number,
-		points: RingPoint[],
-		lanes: Lane[],
-		nodeFor: (point: RingPoint) => string
-	) => {
-		const ids = points.map(nodeFor);
-		points.forEach((point, k) => {
-			const next = (k + 1) % points.length;
-			const sweep = ahead(point.angle, points[next].angle);
-			const segment = graph.createSegment(ids[k], ids[next], cloneLanes(lanes));
-			const control = onRing(c, r / Math.cos(sweep / 2), point.angle + (turn() * sweep) / 2);
-			segment.setControlPoint(control.x, control.y);
-		});
-	};
-
 	// Cut each crossed road through a new ring node, or move its near end onto
 	// the circle. A road's later crossings are cut first, so its earlier ones
 	// still lie on the piece that keeps its start.
-	const cut = (crossings: Crossing[]) => {
+	const cut = (graph: Graph, crossings: Crossing[]) => {
 		const ids = new Map<Crossing, string>();
-		const kept = new Map<Segment, { piece: Segment; span: number }>();
+		const kept = new Map<string, { piece: Segment; span: number }>();
 		for (const x of [...crossings].sort((p, q) => q.t - p.t)) {
-			const end = x.endNodeId ? editor.graph.nodes.get(x.endNodeId) : undefined;
+			const end = x.endNodeId && graph.nodes.get(x.endNodeId);
 			if (end) {
-				end.x = x.point.x;
-				end.y = x.point.y;
+				const at = nodePoint(graph, end);
+				end.x += x.point.x - at.x;
+				end.y += x.point.y - at.y;
 				ids.set(x, end.id);
 				continue;
 			}
-			const { piece, span } = kept.get(x.segment) ?? { piece: x.segment, span: 1 };
-			const node = editor.graph.createNode(x.point.x, x.point.y);
+			const { piece, span } = kept.get(x.road) ?? { piece: graph.segments.get(x.road)!, span: 1 };
+			const node = graph.createNode(x.point.x, x.point.y);
 			const halves = splitSegment(
-				editor.graph,
+				graph,
 				editor.roadRenderer.derived,
 				piece,
 				x.t / span,
-				node.id
+				node.id,
+				x.point
 			);
-			if (halves) kept.set(x.segment, { piece: halves.left, span: x.t });
+			if (halves) kept.set(x.road, { piece: halves.left, span: x.t });
 			ids.set(x, node.id);
 		}
 		return ids;
@@ -257,7 +184,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 	// else onto the grid. Cmd (Ctrl elsewhere) held: no snapping.
 	const centreAt = (x: number, y: number) => {
 		if (freeHeld) return { at: { x, y }, snapped: false };
-		const node = nodeHitAt(editor, x, y).node;
+		const node = nodeHitAt(editor, x, y, undefined, drawIndex(editor)).node;
 		if (node) return { at: nodePoint(editor.graph, node), snapped: true };
 		return { at: editor.gridPoint(x, y), snapped: false };
 	};
@@ -276,9 +203,38 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		const r = editor.gridEnabled && !freeHeld ? Math.round(reach / g) * g : reach;
 		if (r < Math.max(getTotalWidth(lanes), ENDPOINT_EXCLUSION * 1.5)) return null;
 		const angle = Math.atan2(y - centre.y, x - centre.x);
-		const crossings = crossingsOf(centre, r, carries(lanes));
-		const points = ringPoints(crossings, angle);
-		return { c: centre, r, angle, lanes, oneWay, crossings, points };
+		const c = centre;
+		const crossings = crossingsOf(c, r, carries(lanes));
+		const ring = ringPoints(crossings, angle);
+		const points = ring.map((p) => onRing(c, r, p.angle));
+		const edit: RoadEdit = {
+			points: [
+				{ x: c.x - r, y: c.y - r },
+				{ x: c.x + r, y: c.y + r }
+			],
+			reach: getTotalWidth(lanes) / 2,
+			roads: crossings.map((x) => x.road),
+			joins: 'ring',
+			lay(graph) {
+				const cuts = cut(graph, crossings);
+				const nodes = ring.map(({ crossing }, i) =>
+					crossing
+						? graph.nodes.get(cuts.get(crossing)!)!
+						: graph.createNode(points[i].x, points[i].y)
+				);
+				return ring.map((point, i) => {
+					const j = (i + 1) % ring.length;
+					const sweep = ahead(point.angle, ring[j].angle);
+					const segment = graph.createSegment(nodes[i].id, nodes[j].id, lanes);
+					segment.startOrigin = originAt(nodes[i], points[i]);
+					segment.endOrigin = originAt(nodes[j], points[j]);
+					const control = onRing(c, r / Math.cos(sweep / 2), point.angle + (turn() * sweep) / 2);
+					setControlPoint(segment, control.x, control.y);
+					return segment;
+				});
+			}
+		};
+		return { c, r, angle, oneWay, edit };
 	};
 
 	const updatePreview = (x: number, y: number) => {
@@ -290,33 +246,30 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		const ring = pendingRing(x, y);
 		if (!ring) {
 			ghost.clear();
-			hideArrow();
 			return;
 		}
-		ghost.show((graph) =>
-			lay(graph, ring.c, ring.r, ring.points, ring.lanes, (point) => {
-				const p = onRing(ring.c, ring.r, point.angle);
-				return graph.createNode(p.x, p.y).id;
-			})
-		);
+		ghost.preview(ring.edit);
 		// The radius, on the ring across from the cursor.
 		const across = onRing(ring.c, ring.r, ring.angle + Math.PI);
 		editor.readout = [{ kind: 'radius', value: metres(ring.r), ...across }];
-		if (!ring.oneWay) {
-			hideArrow();
-			return;
-		}
-		const s = turn();
-		showArrow(onRing(ring.c, ring.r, ring.angle), {
-			x: -Math.sin(ring.angle) * s,
-			y: Math.cos(ring.angle) * s
-		});
+		ghost.point(
+			ring.oneWay
+				? [
+						{
+							at: onRing(ring.c, ring.r, ring.angle),
+							dir: {
+								x: -Math.sin(ring.angle) * turn(),
+								y: Math.cos(ring.angle) * turn()
+							}
+						}
+					]
+				: []
+		);
 	};
 
 	const cancel = () => {
 		centre = null;
 		ghost.clear();
-		hideArrow();
 	};
 
 	const onMouseDown = (event: MouseEvent) => {
@@ -333,16 +286,8 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 		const ring = pendingRing(world.x, world.z);
 		if (!ring) return;
-		const ids = cut(ring.crossings);
-		lay(editor.graph, ring.c, ring.r, ring.points, ring.lanes, (point) => {
-			const id = point.crossing && ids.get(point.crossing);
-			if (id) return id;
-			const p = onRing(ring.c, ring.r, point.angle);
-			return editor.graph.createNode(p.x, p.y).id;
-		});
 		editor.clearSelection();
-		editor.rebuildRoads();
-		editor.graph.save();
+		commitEdit(editor, ring.edit);
 		cancel();
 		updatePreview(world.x, world.z);
 	};

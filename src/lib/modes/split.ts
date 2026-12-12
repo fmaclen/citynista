@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
-import type { Segment } from '../core/segment.svelte';
+import type { Segment } from '../core/graph';
 import type { ModeHandlers } from './types';
-import { crosswalkHitAt, nodeHitAt, segmentHitAt } from './picking';
+import { drawIndex, crosswalkHitAt, nodeHitAt, segmentHitAt } from './picking';
 import { splitSegment } from '../core/crossings';
 import {
 	addCrosswalk,
@@ -74,9 +74,9 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 
 	const updateTarget = (worldX: number, worldZ: number) => {
 		clear();
-
+		const index = drawIndex(editor);
 		if (crosswalk) {
-			const ring = nodeHitAt(editor, worldX, worldZ, (n) => !!n.crosswalk).node;
+			const ring = nodeHitAt(editor, worldX, worldZ, (n) => !!n.crosswalk, index).node;
 			const on = !ring && crosswalkHitAt(editor, worldX, worldZ);
 			editor.setHoveredNode(ring?.id ?? null);
 			editor.setHoveredCrosswalk(on ? on.key : null);
@@ -86,13 +86,10 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			editor,
 			worldX,
 			worldZ,
-			crosswalk ? (s) => carries(s.lanes) : undefined
+			crosswalk ? (s) => carries(s.lanes) : undefined,
+			index
 		);
 		if (!segment || score >= 1) return;
-		const startNode = editor.graph.nodes.get(segment.startNodeId);
-		const endNode = editor.graph.nodes.get(segment.endNodeId);
-		if (!startNode || !endNode) return;
-
 		// Where along the road the pointer is (the road as drawn, offset and
 		// all); the cut itself lands on the segment's line, where nodes live.
 		const on = roadAt(editor.graph, segment, near.t);
@@ -100,7 +97,7 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		if (crosswalk) {
 			editor.setHoveredSegment(segment.id);
 			const derived = editor.roadRenderer.derived;
-			const geo = derived?.geos.get(segment.id);
+			const geo = derived?.roadsById.get(segment.id);
 			const span = derived?.spans.get(segment.id);
 			// As deep as it will be drawn, with no footpath joined yet.
 			const depth = crosswalkDepth(leastDepth(metWidths(editor.graph, segment)));
@@ -108,7 +105,7 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			const shown = geo && span ? crosswalkShown(geo, span, along, depth) : null;
 			// A road merged into a junction draws none, its ring showing there.
 			const drawn = shown && geo && editor.roadRenderer.scene?.road(segment.id);
-			const band = drawn ? crosswalkCorners(geo.road, geo.path, along, depth) : null;
+			const band = drawn ? crosswalkCorners(geo, along, depth) : null;
 			const blocked = drawnCrosswalks(derived).some(
 				(cw) => cw.road === segment.id && Math.abs(cw.along - along) < gapBetween(cw.depth, depth)
 			);
@@ -126,7 +123,6 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			if (!blocked) target = { segment, x: on.line.x, y: on.line.y, t: near.t };
 			return;
 		}
-		if (near.t < 0.02 || near.t > 0.98) return;
 
 		// Too close to an endpoint would stack nodes — also stops a second click
 		// landing right beside a node just placed (it is now an endpoint here).
@@ -134,9 +130,10 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		// enough that a node ring is smaller, the ring sets it instead, so a
 		// cut can land as close as you can aim.
 		const gap = 1.5 * Math.min(segment.totalWidth / 2 + 2, editor.nodeRingRadius());
-		const nearStart = Math.hypot(on.line.x - startNode.x, on.line.y - startNode.y);
-		const nearEnd = Math.hypot(on.line.x - endNode.x, on.line.y - endNode.y);
-		if (Math.min(nearStart, nearEnd) < gap) return;
+		for (const t of [0, 1]) {
+			const end = roadAt(editor.graph, segment, t)!.point;
+			if (Math.hypot(on.point.x - end.x, on.point.y - end.y) < gap) return;
+		}
 
 		editor.setHoveredSegment(segment.id);
 		marker.position.set(on.point.x, MARKER_Y, on.point.y);

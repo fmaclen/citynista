@@ -5,8 +5,8 @@
 // Nothing is stored; the stored junctions stay as they are.
 
 import { intersect, offset, toPath, union, type Paths } from './clip';
-import { defaultWalkways } from './defaults';
-import { endsOf, type RoadGeo } from './ends';
+import { connectionKey, defaultWalkways, priorityPairs } from './defaults';
+import { endsOf } from './ends';
 import { outlineOf } from './outline';
 import {
 	isTravel,
@@ -24,7 +24,7 @@ const MERGE_GAP = 2.5;
 export function effectiveJunctions(
 	roads: Road[],
 	junctions: Junction[],
-	geos: Map<string, RoadGeo>,
+	roadsById: Map<string, Road>,
 	memo: (road: string, a: Junction, b: Junction, test: () => boolean) => boolean
 ) {
 	const parent = new Map<string, string>(junctions.map((j) => [j.id, j.id]));
@@ -41,7 +41,7 @@ export function effectiveJunctions(
 	const outline = (j: Junction) => {
 		let o = outlines.get(j.id);
 		if (!o) {
-			const pts = outlineOf(endsOf(j, geos)).polygon;
+			const pts = outlineOf(endsOf(j, roadsById)).polygon;
 			// A union can only shrink the box. Clip and expand only after two
 			// boxes overlap, once per junction even when it has several neighbours.
 			let grown: Paths | undefined;
@@ -67,7 +67,7 @@ export function effectiveJunctions(
 		const a = owner(road.id, 'start');
 		const b = owner(road.id, 'end');
 		if (!a || !b || a === b) continue;
-		const length = geos.get(road.id)?.path.length ?? Infinity;
+		const length = roadsById.get(road.id)?.path.length ?? Infinity;
 		const touching =
 			length >= MERGE_GAP &&
 			length < 30 &&
@@ -91,14 +91,14 @@ export function effectiveJunctions(
 	for (const members of groups.values()) {
 		const ids = members.map((m) => m.id);
 		out.push({
-			...(members.length === 1 ? members[0] : merged(members, hidden, geos)),
+			...(members.length === 1 ? members[0] : merged(members, hidden, roadsById)),
 			members: ids
 		});
 	}
 	return { junctions: out, hidden };
 }
 
-function merged(members: Junction[], hidden: Set<string>, geos: Map<string, RoadGeo>): Junction {
+function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string, Road>): Junction {
 	const ends = members.flatMap((j) => j.ends).filter((e) => !hidden.has(e.road));
 	const all = members.flatMap((j) => j.connections);
 	const kept = all.filter((c) => !hidden.has(c.from.road) && !hidden.has(c.to.road));
@@ -119,7 +119,7 @@ function merged(members: Junction[], hidden: Set<string>, geos: Map<string, Road
 	for (const { from, to } of all) {
 		if (!hidden.has(from.road) && !hidden.has(to.road)) continue;
 		link(from, to);
-		const lane = geos.get(from.road)?.road.lanes.find((l) => l.id === from.lane);
+		const lane = roadsById.get(from.road)?.lanes.find((l) => l.id === from.lane);
 		if (lane && !isTravel(lane)) link(to, from);
 	}
 	// A merged junction can contain forks and loops. Follow every branch,
@@ -137,9 +137,9 @@ function merged(members: Junction[], hidden: Set<string>, geos: Map<string, Road
 		}
 	}
 	// A sidewalk carried across from both sides is one connection.
-	const seen = new Set<string>();
+	const seen = new Set(kept.map(connectionKey));
 	const unique = chained.filter((c) => {
-		const key = [laneKey(c.from), laneKey(c.to)].sort().join('|');
+		const key = connectionKey(c);
 		if (seen.has(key)) return false;
 		seen.add(key);
 		return true;
@@ -149,8 +149,11 @@ function merged(members: Junction[], hidden: Set<string>, geos: Map<string, Road
 		ends,
 		connections: [...kept, ...unique],
 		walkways: [],
+		priority: [],
 		control: Object.assign({}, ...members.map((m) => m.control))
 	};
-	j.walkways = defaultWalkways(endsOf(j, geos));
+	const mouths = endsOf(j, roadsById);
+	j.walkways = defaultWalkways(mouths);
+	j.priority = priorityPairs(mouths, j.connections);
 	return j;
 }

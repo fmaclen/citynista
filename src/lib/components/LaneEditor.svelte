@@ -19,7 +19,6 @@
 	import EditorWindow from './EditorWindow.svelte';
 	import BoundaryPaint from './BoundaryPaint.svelte';
 	import { boundaryLines } from '$lib/road-model/lines';
-	import { modelLane } from '$lib/core/place';
 	import { slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
 	import { cubicOut } from 'svelte/easing';
@@ -91,10 +90,9 @@
 	const DRAG_START_PX = 4;
 	let drag = $state<{ from: number; to: number } | null>(null);
 	const shown = $derived(drag ? moved(lanes, drag.from, drag.to) : lanes);
-	const section = $derived(shown.map((lane, i) => modelLane(lane, String(i))));
-	const marks = $derived(boundaryLines(section));
+	const marks = $derived(boundaryLines(shown));
 	const automatic = $derived(
-		boundaryLines(section.map((l) => ({ ...l, leftPaint: undefined, rightPaint: undefined })))
+		boundaryLines(shown.map((l) => ({ ...l, leftPaint: undefined, rightPaint: undefined })))
 	);
 
 	let grabbed: {
@@ -224,7 +222,7 @@
 
 	// The row of a lane just removed slides closed; rows that go any other
 	// way (undo, a different selection) just go.
-	let removed = $state<Lane | null>(null);
+	let removed = $state.raw<Lane | null>(null);
 
 	function removeLane(index: number) {
 		if (lanes.length <= 1) return;
@@ -328,7 +326,7 @@
 		<div
 			class="relative mx-4 mt-4 mb-5 grid min-w-[24rem] grid-cols-[auto_4.5rem_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto_auto] gap-x-1.5"
 		>
-			{#each shown as lane, i (lane)}
+			{#each shown as lane, i (editor.selectedSegments.size ? lane.id : lane)}
 				{@const slot = drag !== null && drag.to === i}
 				<div
 					class="col-span-full grid scroll-my-5 grid-cols-subgrid"

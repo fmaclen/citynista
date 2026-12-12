@@ -1,5 +1,5 @@
 import type { Brush, Lane, LaneMaterial, LanePaint, LaneRole, LaneTemplate } from './types';
-import { MATERIAL_COLOR } from './lane-types';
+import { MATERIAL_COLOR, laneSpans } from './lane-types';
 
 export function laneSwatchColor(lane: { role: LaneRole; material: LaneMaterial }) {
 	return MATERIAL_COLOR[lane.material];
@@ -97,6 +97,39 @@ export function defaultHotbar(): (Brush | null)[] {
 
 export function getTotalWidth(lanes: Lane[]): number {
 	return lanes.reduce((sum, lane) => sum + lane.width, 0);
+}
+
+// All offsets are measured from the middle of the full section, including
+// sidewalks and buffers. Only immutable graph profiles can be reused.
+function layout(lanes: Lane[]) {
+	const half = getTotalWidth(lanes) / 2;
+	const outer = { lo: -half, hi: half };
+	const spans = laneSpans(lanes, -half);
+	const vehicles = spans.flatMap(({ lane, left, right }, i) =>
+		lane.role === 'vehicle'
+			? [
+					{
+						id: lane.id ?? String(i),
+						lo: left,
+						hi: right,
+						way: lane.direction
+					}
+				]
+			: []
+	);
+	const kerb = vehicles.length ? { lo: vehicles[0].lo, hi: vehicles.at(-1)!.hi } : outer;
+	return { outer, kerb, vehicles, spans };
+}
+
+const layouts = new WeakMap<Lane[], ReturnType<typeof layout>>();
+export function laneLayout(lanes: Lane[]) {
+	if (!Object.isFrozen(lanes)) return layout(lanes);
+	let result = layouts.get(lanes);
+	if (!result) {
+		result = layout(lanes);
+		layouts.set(lanes, result);
+	}
+	return result;
 }
 
 // The one way a cross-section's vehicle lanes all run, if they all run one

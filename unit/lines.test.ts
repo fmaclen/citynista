@@ -18,13 +18,13 @@ import type { Lane } from '../src/lib/road-model/model';
 // two-way one, W a sidewalk, H hatching, M a median, each with its width. The
 // lines come back in order across: w or y, s(olid) or d(ashed), the offset.
 
-const KINDS: Record<string, Pick<Lane, 'kind' | 'dir' | 'surface'>> = {
-	B: { kind: 'drive', dir: 'back', surface: 'asphalt' },
-	F: { kind: 'drive', dir: 'fwd', surface: 'asphalt' },
-	T: { kind: 'drive', dir: 'both', surface: 'asphalt' },
-	W: { kind: 'walk', dir: 'none', surface: 'pavement' },
-	H: { kind: 'buffer', dir: 'none', surface: 'hatch' },
-	M: { kind: 'buffer', dir: 'none', surface: 'concrete' }
+const KINDS: Record<string, Pick<Lane, 'role' | 'direction' | 'material'>> = {
+	B: { role: 'vehicle', direction: 'backward', material: 'asphalt' },
+	F: { role: 'vehicle', direction: 'forward', material: 'asphalt' },
+	T: { role: 'vehicle', direction: 'bidirectional', material: 'asphalt' },
+	W: { role: 'pedestrian', direction: 'bidirectional', material: 'concrete' },
+	H: { role: 'buffer', direction: 'bidirectional', material: 'asphalt' },
+	M: { role: 'buffer', direction: 'bidirectional', material: 'concrete' }
 };
 
 const show = (marks: ReturnType<typeof linesAcross>) =>
@@ -95,19 +95,19 @@ test('a boundary edit replaces both yellow lines, and Auto restores them only on
 		[-0.2, false],
 		[0.2, false]
 	]);
-	const lanes = graph.segments.get('one')!.lanes;
-	setBoundaryPaint(lanes, 2, 'dashed');
+	const one = graph.segments.get('one')!;
+	graph.editSections([one], (lanes) => setBoundaryPaint(lanes, 2, 'dashed'));
 	expect(centre('one')).toEqual([[0, true]]);
 	expect(centre('two')).toEqual(initial);
 	const saved = graph.toJSON();
-	setBoundaryPaint(lanes, 2, 'none');
+	graph.editSections([one], (lanes) => setBoundaryPaint(lanes, 2, 'none'));
 	expect(centre('one')).toEqual([]);
-	setBoundaryPaint(lanes, 2);
+	graph.editSections([one], (lanes) => setBoundaryPaint(lanes, 2));
 	expect(centre('one')).toEqual(initial);
-	expect(lanes).toEqual(graph.segments.get('two')!.lanes);
+	expect(one.lanes).toEqual(graph.segments.get('two')!.lanes);
 	graph.fromJSON(saved);
 	expect(centre('one')).toEqual([[0, true]]);
-	setBoundaryPaint(graph.segments.get('two')!.lanes, 2, 'dashed');
+	graph.editSections([graph.segments.get('two')!], (lanes) => setBoundaryPaint(lanes, 2, 'dashed'));
 	const link = draw(graph)
 		.node('m')!
 		.markings.filter((m) => m.colour === 'yellow');
@@ -116,7 +116,7 @@ test('a boundary edit replaces both yellow lines, and Auto restores them only on
 
 test('a custom double stays on the road at the curb and straddles a shared boundary', () => {
 	const spans = lanes('F3.5 F3.5 W2');
-	const lane: Lane = spans[1].lane;
+	const lane: EditorLane = spans[1].lane;
 	lane.leftPaint = 'double';
 	lane.rightPaint = 'double';
 	expect(show(laneLines(spans))).toBe('ys0.2 ws3.3 ws3.7 ws6.4 ws6.8');

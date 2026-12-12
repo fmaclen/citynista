@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { measureRoads } from '../src/lib/core/measure';
-import type { Graph } from '../src/lib/core/graph.svelte';
+import type { Graph } from '../src/lib/core/graph';
 import type { SegmentData } from '../src/lib/core/types';
 import { liveShape } from './model';
 

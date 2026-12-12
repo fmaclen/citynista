@@ -19,7 +19,7 @@ import {
 	slideTo
 } from '../src/lib/core/crosswalks';
 import { resolveCrossings, splitSegment } from '../src/lib/core/crossings';
-import { Graph } from '../src/lib/core/graph.svelte';
+import { Graph, setControlPoint, nodeData, segmentData } from '../src/lib/core/graph';
 import { join, joinPlan } from '../src/lib/core/join';
 import { reverseLanes } from '../src/lib/core/lane-template';
 import { PlaceBuilder, type Derived } from '../src/lib/core/place';
@@ -108,7 +108,7 @@ test('a crosswalk’s control stops each approaching lane short of it', () => {
 		// One across each way's travel lane, either side of the crossing.
 		expect(signs.map((s) => s.kind)).toEqual([kind, kind]);
 		const spans = crossSection(scene.place.roads.find((r) => r.id === 'street')!, 50);
-		const travel = spans.filter((s) => s.lane.kind === 'drive').map((s) => s.lane.id);
+		const travel = spans.filter((s) => s.lane.role === 'vehicle').map((s) => s.lane.id);
 		expect(signs.flatMap((s) => ('lanes' in s ? s.lanes.map((l) => l.lane) : [])).sort()).toEqual(
 			travel.sort()
 		);
@@ -130,14 +130,16 @@ test('a crosswalk’s control stops each approaching lane short of it', () => {
 // `side` meets it in the drawing: the middle of its outermost lane there if
 // a sidewalk, else half the path's width in from its edge.
 function offSidewalk(scene: Drawing, id: string, p: Pt, side: 'left' | 'right', width = 2) {
-	const { road, path } = scene.geos.get(id)!;
+	const road = scene.roadsById.get(id)!;
+	const { path } = road;
 	const s = project(path, p).s;
 	const f = frameAt(path, s);
 	const spans = crossSection(road, s);
 	const lane = side === 'left' ? spans[0] : spans[spans.length - 1];
 	const k = side === 'left' ? 1 : -1;
 	const edge = side === 'left' ? lane.left : lane.right;
-	const off = lane.lane.kind === 'walk' ? (lane.left + lane.right) / 2 : edge + (k * width) / 2;
+	const off =
+		lane.lane.role === 'pedestrian' ? (lane.left + lane.right) / 2 : edge + (k * width) / 2;
 	return Math.hypot(...(['x', 'y'] as const).map((c) => p[c] - offsetPoint(f.p, f.n, off)[c]));
 }
 
@@ -211,7 +213,7 @@ test('a junction’s mouth zebras are picked by each piece of their stripes, and
 		readFileSync('static/examples/neighbourhood.json', 'utf8')
 	).graph;
 	const derived = new PlaceBuilder().build(liveShape(data));
-	const scene = new Drawing(derived.place, derived.geos);
+	const scene = new Drawing(derived.place, derived.roadsById);
 	scene.build();
 	const mouths = mouthZebras(scene);
 	// Twelve, four of them in two pieces either side of a median.
@@ -255,9 +257,9 @@ test('a crosswalk is as deep as set, never narrower than the sidewalks and footp
 // Every stop line and row of give-way teeth on `road` (a junction's on its
 // approach, a crosswalk's own), as the stretch along the road it covers.
 function signsOn(derived: Derived, road: string) {
-	const scene = new Drawing(derived.place, derived.geos);
+	const scene = new Drawing(derived.place, derived.roadsById);
 	scene.build();
-	const path = derived.geos.get(road)!.path;
+	const path = derived.roadsById.get(road)!.path;
 	const along = (p: Pt) => project(path, p).s;
 	return [
 		...scene.place.junctions.flatMap((j) => scene.node(j.id)?.signs ?? []),
@@ -415,9 +417,9 @@ test('sliding a crosswalk along its street redraws the street, not the junctions
 	const street = before.road(point.crosswalk!.road);
 	const ends = [startNodeId, endNodeId].map((id) => before.node(id));
 	expect(ends.every(Boolean)).toBe(true);
-	point.crosswalk = { ...point.crosswalk!, t: point.crosswalk!.t + 0.01 };
+	graph.anchors.set(point, { crosswalk: { ...point.crosswalk!, t: point.crosswalk!.t + 0.01 } });
 	const after = draw(graph);
-	expect(after.road(point.crosswalk.road)).not.toBe(street);
+	expect(after.road(point.crosswalk!.road)).not.toBe(street);
 	expect(after.node(startNodeId)).toBe(ends[0]);
 	expect(after.node(endNodeId)).toBe(ends[1]);
 });
@@ -427,7 +429,7 @@ const make = (g: Graph, x: number, y: number, xx: number, yy: number, kind = 'st
 	g.createSegment(g.createNode(x, y).id, g.createNode(xx, yy).id, createLanesFrom(kind));
 const drawn = (g: Graph) => {
 	const derived = new PlaceBuilder().build(g);
-	const scene = new Drawing(derived.place, derived.geos);
+	const scene = new Drawing(derived.place, derived.roadsById);
 	scene.build();
 	return { derived, scene };
 };
@@ -453,22 +455,22 @@ function expectIndexed(g: Graph) {
 test('a crosswalk is where its stripes are drawn: its band, its ring, its joined ends and their joints', () => {
 	const split = new Graph();
 	const street = make(split, -50, 0, 50, 0);
-	crossStreets(split, null, make(split, 0, -35, 0, 35, 'path').id);
+	crossStreets(split, null, [make(split, 0, -35, 0, 35, 'path')]);
 	// Cut where it stands: on the half beyond, drawn at the first place with room.
 	splitSegment(split, null, street, 0.5, split.createNode(0, 0).id);
 	const curved = new Graph();
 	const bent = make(curved, -30, 0, 30, 0);
-	bent.setControlPoint(-22, 54);
+	setControlPoint(bent, -22, 54);
 	Object.assign(bent, { offsetStart: -4, offsetEnd: 10 });
 	addCrosswalk(curved, bent, 0.35);
 	// A lane of an odd width on a bend, and a deep crosswalk under a wide path.
 	const odd = liveShape(readScene('handles'));
 	const tight = odd.segments.get('curve')!;
 	Object.assign(tight, { offsetStart: 0, offsetEnd: 0 });
-	tight.lanes = tight.lanes.map((l, i) => (i === 1 ? { ...l, width: 3 } : l));
+	odd.editSections([tight], (lanes) => (lanes[1].width = 3));
 	const wide = make(odd, -65, -20, -65, 40, 'path');
-	wide.lanes = [{ ...wide.lanes[0], width: 10 }];
-	crossStreets(odd, null, wide.id);
+	odd.editSections([wide], (lanes) => (lanes[0].width = 10));
+	crossStreets(odd, null, [wide]);
 	for (const g of [split, curved, odd]) {
 		const { scene, derived } = drawn(g);
 		const cw = points(g)[0];
@@ -508,10 +510,12 @@ test('splitting or joining roads keeps each crosswalk nearest where it stood, it
 	const long = make(near, -50, 0, 50, 0);
 	for (const y of [-35, 35])
 		near.createSegment(long.startNodeId, near.createNode(-50, y).id, createLanesFrom('street'));
-	crossStreets(near, null, make(near, -46, -22, -46, 22, 'path').id);
+	crossStreets(near, null, [make(near, -46, -22, -46, 22, 'path')]);
 	// And a path off the south sidewalk halfway along, on the far piece too.
 	const off = make(near, 0, 4.5, 0, 30, 'path');
-	near.nodes.get(off.startNodeId)!.joined = { road: long.id, t: 0.5, side: 'right' };
+	near.anchors.set(near.nodes.get(off.startNodeId)!, {
+		joined: { road: long.id, t: 0.5, side: 'right' }
+	});
 	const built = drawn(near).derived;
 	const seen = crosswalkAt(near, built, points(near)[0])!.point;
 	splitSegment(near, built, long, 0.06, near.createNode(-44, 0).id);
@@ -527,9 +531,9 @@ test('splitting or joining roads keeps each crosswalk nearest where it stood, it
 	const [a, b, c] = [g.createNode(-50, 0), g.createNode(0, 0), g.createNode(50, 0)];
 	const back = g.createSegment(b.id, a.id, reverseLanes(createLanesFrom('street')));
 	g.createSegment(b.id, c.id, createLanesFrom('street'));
-	crossStreets(g, null, make(g, -20, -35, -20, 35, 'path').id);
+	crossStreets(g, null, [make(g, -20, -35, -20, 35, 'path')]);
 	const by = make(g, -35, -4.5, -35, -30, 'path');
-	g.nodes.get(by.startNodeId)!.joined = { road: back.id, t: 0.7, side: 'right' };
+	g.anchors.set(g.nodes.get(by.startNodeId)!, { joined: { road: back.id, t: 0.7, side: 'right' } });
 	const shown = drawn(g).derived;
 	const before = joinedEnds(g).map((n) => ({ x: n.x, y: n.y }));
 	join(g, shown, joinPlan(g, b.id)!);
@@ -559,11 +563,11 @@ test('splitting a street folded back on itself keeps a joined path on its side',
 	] as const) {
 		const g = new Graph();
 		const street = make(g, 0, 0, at === 0.85 ? 30 : 60, 0);
-		street.setControlPoint(control, 0);
+		setControlPoint(street, control, 0);
 		const cw = addCrosswalk(g, street, t);
 		const path = make(g, 0, 0, 0, 30, 'path');
 		const end = g.nodes.get(path.startNodeId)!;
-		end.joined = { crosswalk: cw.id, side: 'right' };
+		g.anchors.set(end, { joined: { crosswalk: cw.id, side: 'right' } });
 		const builder = new PlaceBuilder();
 		const built = builder.build(g);
 		const side = Math.sign(end.y);
@@ -577,10 +581,10 @@ test('splitting a street folded back on itself keeps a joined path on its side',
 	const street = make(g, 0, 0, 100, 0);
 	const cw = addCrosswalk(g, street, closestOnRoad(g, street, 40.5, 0).t);
 	const end = g.nodes.get(make(g, 40.5, 5.5, 40.5, 25, 'path').startNodeId)!;
-	end.joined = { crosswalk: cw.id, side: 'right' };
+	g.anchors.set(end, { joined: { crosswalk: cw.id, side: 'right' } });
 	const builder = new PlaceBuilder();
 	builder.build(g);
-	street.setControlPoint(-200, 1);
+	setControlPoint(street, -200, 1);
 	const built = builder.build(g);
 	const side = Math.sign(end.y);
 	const pointer = roadAt(g, street, 0.22)!.point;
@@ -603,7 +607,7 @@ test('a street dragged onto two side streets keeps its crosswalk where it was dr
 		['right', -4.5]
 	] as const) {
 		const end = make(g, 0, y, 0, y + (side === 'left' ? -12 : 12), 'path');
-		g.nodes.get(end.startNodeId)!.joined = { crosswalk: cw.id, side };
+		g.anchors.set(g.nodes.get(end.startNodeId)!, { joined: { crosswalk: cw.id, side } });
 	}
 	const builder = new PlaceBuilder();
 	builder.build(g);
@@ -626,12 +630,12 @@ test('two crosswalks keep the order a reload gives them, slid or joined onto one
 	const order = (scene: Drawing, road: string) => scene.road(road)!.crossings.map((c) => c.node);
 	const g = new Graph();
 	const street = make(g, -20, 0, 20, 0, 'avenue');
-	street.setControlPoint(0, 45);
+	setControlPoint(street, 0, 45);
 	const first = addCrosswalk(g, street, 0.32);
 	addCrosswalk(g, street, 0.54);
 	const draw = editorDrawing();
 	draw(g);
-	first.crosswalk = { ...first.crosswalk!, t: 0.51 };
+	g.anchors.set(first, { crosswalk: { ...first.crosswalk!, t: 0.51 } });
 	expect(order(draw(g), street.id)).toEqual(order(buildModel(g.toJSON()).scene, street.id));
 	// Two pieces, the later one's crosswalk added first, joined into one.
 	const h = new Graph();
@@ -643,8 +647,8 @@ test('two crosswalks keep the order a reload gives them, slid or joined onto one
 	const joined = editorDrawing();
 	joined(h);
 	const merged = join(h, null, joinPlan(h, b.id)!);
-	later.crosswalk = { ...later.crosswalk!, t: 0.52 };
-	merged.setControlPoint(0, 48);
+	h.anchors.set(later, { crosswalk: { ...later.crosswalk!, t: 0.52 } });
+	setControlPoint(merged, 0, 48);
 	expect(order(joined(h), merged.id)).toEqual(order(buildModel(h.toJSON()).scene, merged.id));
 });
 
@@ -679,7 +683,7 @@ test('a footpath across two ramps just past their split changes no junction, nor
 	const g = new Graph();
 	g.fromJSON(RAMPS);
 	const before = drawn(g);
-	crossStreets(g, before.derived, make(g, -15, -44, 15, -44, 'path').id);
+	crossStreets(g, before.derived, [make(g, -15, -44, 15, -44, 'path')]);
 	const after = drawn(g);
 	expect(
 		points(g)
@@ -724,23 +728,23 @@ test('a path is laid only outside the roads it crosses, and a path cut nowhere w
 	// A 14 m sidewalk on the north: the roadway runs from 2.5 m to 9.5 m south.
 	const g = new Graph();
 	const street = make(g, -50, 0, 50, 0);
-	street.lanes[0].width = 14;
-	crossStreets(g, null, make(g, 0, -1, 0, 25, 'path').id);
+	g.editSections([street], (lanes) => (lanes[0].width = 14));
+	crossStreets(g, null, [make(g, 0, -1, 0, 25, 'path')]);
 	expect(points(g)).toHaveLength(1);
 	// Sidewalk to sidewalk across an avenue (12 m either side of its line):
 	// just the crosswalk; from a sidewalk out to open ground, the piece outside.
 	const h = new Graph();
 	make(h, -50, 0, 50, 0, 'avenue');
-	expect(crossStreets(h, null, make(h, 0, -8.5, 0, 8.5, 'path').id)).toEqual([]);
+	expect(crossStreets(h, null, [make(h, 0, -8.5, 0, 8.5, 'path')])).toEqual([]);
 	expect(points(h)).toHaveLength(1);
 	expect([...h.segments.values()].filter((s) => !carries(s.lanes))).toEqual([]);
-	const [piece] = crossStreets(h, null, make(h, 20, -8.5, 20, 30, 'path').id);
+	const [piece] = crossStreets(h, null, [make(h, 20, -8.5, 20, 30, 'path')]);
 	expect(roadAt(h, h.segments.get(piece)!, 1)!.point.y).toBe(30);
 	// From open ground to a highway's far edge, where a drawn end snaps (on
 	// its roadway, half the path's width in): the crosswalk and the near piece.
 	const k = new Graph();
 	make(k, -50, 0, 50, 0, 'highway');
-	expect(crossStreets(k, null, make(k, 0, -35, 0, 11, 'path').id)).toHaveLength(1);
+	expect(crossStreets(k, null, [make(k, 0, -35, 0, 11, 'path')])).toHaveLength(1);
 	expect(points(k)).toHaveLength(1);
 	// Across a built stem 6.5 m from its T-junction, where there is no room:
 	// one crosswalk, drawn where there is.
@@ -749,11 +753,11 @@ test('a path is laid only outside the roads it crosses, and a path cut nowhere w
 	for (const y of [-50, 50])
 		t.createSegment(stem.startNodeId, t.createNode(0, y).id, createLanesFrom('street'));
 	const built = drawn(t).derived;
-	crossStreets(t, built, make(t, 6.5, -25, 6.5, 25, 'path').id);
+	crossStreets(t, built, [make(t, 6.5, -25, 6.5, 25, 'path')]);
 	expect(points(t)).toHaveLength(1);
 	// 1.5 m of path on open ground is laid as drawn.
 	const short = make(g, 30, 30, 31.5, 30, 'path');
-	expect(crossStreets(g, null, short.id)).toEqual([short.id]);
+	expect(crossStreets(g, null, [short])).toEqual([short.id]);
 	expect(g.segments.has(short.id)).toBe(true);
 });
 
@@ -780,14 +784,15 @@ test('a change of kind takes the crosswalks with it', () => {
 	// The street made a path: its crosswalk goes, the path ends freed where they lay.
 	const g = new Graph();
 	const street = make(g, -50, 0, 50, 0);
-	crossStreets(g, null, make(g, 0, -35, 0, 35, 'path').id);
+	crossStreets(g, null, [make(g, 0, -35, 0, 35, 'path')]);
 	const by = make(g, 20, 4.5, 20, 30, 'path');
-	g.nodes.get(by.startNodeId)!.joined = { road: street.id, t: 0.7, side: 'right' };
+	g.anchors.set(g.nodes.get(by.startNodeId)!, {
+		joined: { road: street.id, t: 0.7, side: 'right' }
+	});
 	drawn(g);
 	const lay = joinedEnds(g).map((n) => ({ x: n.x, y: n.y }));
 	expect(lay).toHaveLength(3);
-	street.lanes = createLanesFrom('path');
-	g.keepKinds([street]);
+	g.editSections([street], createLanesFrom('path'));
 	expect(points(g)).toEqual([]);
 	expect(joinedEnds(g)).toEqual([]);
 	expectIndexed(g);
@@ -795,9 +800,8 @@ test('a change of kind takes the crosswalks with it', () => {
 	// A joined path made a street keeps no join: it stays put as the street moves.
 	const h = new Graph();
 	const road = make(h, -50, 0, 50, 0);
-	const path = h.segments.get(crossStreets(h, null, make(h, 0, -35, 0, 35, 'path').id)[0])!;
-	path.lanes = createLanesFrom('street');
-	h.keepKinds([path]);
+	const path = h.segments.get(crossStreets(h, null, [make(h, 0, -35, 0, 35, 'path')])[0])!;
+	h.editSections([path], createLanesFrom('street'));
 	const end = h.nodes.get(path.endNodeId)!;
 	expect(end.joined).toBeUndefined();
 	expectIndexed(h);
@@ -805,7 +809,7 @@ test('a change of kind takes the crosswalks with it', () => {
 	expect(roadAt(h, path, 1)!.point).toMatchObject({ x: end.x, y: end.y });
 	// A street started from a lone path end joined to a sidewalk frees it.
 	const lone = h.createNode(20, 4.5);
-	lone.joined = { road: road.id, t: 0.7, side: 'right' };
+	h.anchors.set(lone, { joined: { road: road.id, t: 0.7, side: 'right' } });
 	h.createSegment(lone.id, h.createNode(20, 40).id, createLanesFrom('street'));
 	expect(lone.joined).toBeUndefined();
 	expectIndexed(h);
@@ -814,9 +818,9 @@ test('a change of kind takes the crosswalks with it', () => {
 test('a build stores a crosswalk and its joined ends where they are drawn', () => {
 	const g = new Graph();
 	const street = make(g, -50, 0, 50, 0);
-	crossStreets(g, null, make(g, 0, -35, 0, 35, 'path').id);
+	crossStreets(g, null, [make(g, 0, -35, 0, 35, 'path')]);
 	const cw = points(g)[0];
-	cw.crosswalk = { ...cw.crosswalk!, t: 0.8 };
+	g.anchors.set(cw, { crosswalk: { ...cw.crosswalk!, t: 0.8 } });
 	Object.assign(street, { offsetStart: 8, offsetEnd: 8 });
 	const { derived } = drawn(g);
 	const at = crosswalkAt(g, derived, cw)!;
@@ -831,9 +835,9 @@ test('crosswalks stored at the same place keep their own depths and joined ends'
 	const deep = addCrosswalk(g, street, 0.01);
 	const shallow = addCrosswalk(g, street, 0.01);
 	const path = make(g, 1, -5, 1, -30, 'path');
-	path.lanes[0].width = 6;
+	g.editSections([path], (lanes) => (lanes[0].width = 6));
 	const end = g.nodes.get(path.startNodeId)!;
-	end.joined = { crosswalk: deep.id, side: 'left' };
+	g.anchors.set(end, { joined: { crosswalk: deep.id, side: 'left' } });
 
 	const derived = new PlaceBuilder().build(g);
 	expect(crosswalkAt(g, derived, deep)!.depth).toBe(6);
@@ -847,12 +851,12 @@ test('a footpath edit rebuilds no car road, and a street edit no footpath whose 
 	const g = new Graph();
 	const street = make(g, -50, 0, 50, 0);
 	const far = make(g, 60, 40, 160, 40);
-	crossStreets(g, null, make(g, 0, -35, 0, 35, 'path').id);
+	crossStreets(g, null, [make(g, 0, -35, 0, 35, 'path')]);
 	const loose = make(g, -40, 30, -20, 50, 'path');
 	const builder = new PlaceBuilder();
 	const road = (d: Derived, id: string) => d.place.roads.find((r) => r.id === id);
 	const paths = (d: Derived) =>
-		d.place.roads.filter((r) => r.lanes.every((l) => l.kind !== 'drive'));
+		d.place.roads.filter((r) => r.lanes.every((l) => l.role !== 'vehicle'));
 	const before = builder.build(g);
 	g.nodes.get(loose.endNodeId)!.x += 3;
 	const footEdit = builder.build(g);
@@ -878,8 +882,8 @@ test('a wide path drawn near a road’s end beside a crosswalk joins it rather t
 	const cw = addCrosswalk(g, stem, (d0 + 6.75) / 100);
 	const { derived } = drawn(g);
 	const path = make(g, d0 + 1, -25, d0 + 1, 25, 'path');
-	path.lanes[0].width = 6;
-	crossStreets(g, derived, path.id);
+	g.editSections([path], (lanes) => (lanes[0].width = 6));
+	crossStreets(g, derived, [path]);
 	expect(points(g)).toEqual([cw]);
 	expect(joinedEnds(g).map((n) => n.joined)).toEqual([
 		{ crosswalk: cw.id, side: 'left' },
@@ -948,8 +952,8 @@ test('a pasted street shows its crosswalk where the original is drawn', () => {
 			g,
 			{
 				kind: 'segments',
-				nodes: ['a', 'b', 'cw'].map((id) => g.nodes.get(id)!.toJSON()),
-				segments: [g.segments.get('street')!.toJSON()]
+				nodes: ['a', 'b', 'cw'].map((id) => nodeData(g.nodes.get(id)!)),
+				segments: [segmentData(g.segments.get('street')!)]
 			},
 			{ translation: { dx: 0, dy: 200 }, snap: null }
 		);

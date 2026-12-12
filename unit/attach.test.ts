@@ -191,7 +191,7 @@ test('cutting and joining an attached street keeps its curve and crosswalk in pl
 	const builder = new PlaceBuilder();
 	const drawn = builder.build(graph);
 	const crossing = graph.nodes.get('cw')!;
-	const before = crossing.toJSON();
+	const before = { x: crossing.x, y: crossing.y };
 	const ramp = graph.segments.get('side')!;
 	const cut = roadAt(graph, ramp, 0.5)!.line;
 	const node = graph.createNode(cut.x, cut.y);

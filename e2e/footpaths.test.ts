@@ -8,7 +8,7 @@ import { liveGraph, openEditor, openGraph, roadModel, saveCity, screenAt } from 
 
 // Footpaths drawn with the Path preset are a network of their own: they snap
 // and join only to footpaths, never share a node with a street, and are
-// paved node to node with a round joint at every node (core/separate.ts).
+// paved node to node with a round joint at every node.
 // Centred east of the drawing, so the lane panel (top right) covers none of it.
 const toScreen = screenAt(3, { x: 40, y: 0 });
 

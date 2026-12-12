@@ -3,12 +3,12 @@
 
 import { lateral, sidePoint } from '../road-model/connect';
 import { NARROW } from '../road-model/defaults';
-import { endsOf, laneEndOf, type RoadGeo } from '../road-model/ends';
-import { type PathSample, TAPER, dot, frameAt, project } from '../road-model/geometry';
-import type { End, Junction, Pt } from '../road-model/model';
+import { endsOf, laneEndOf } from '../road-model/ends';
+import { type RoadPath, TAPER, dot, frameAt, project } from '../road-model/geometry';
+import type { End, Junction, Pt, Road } from '../road-model/model';
 
-import { type Curve, pointAt } from './segment-curve';
-import type { Segment } from './segment.svelte';
+import type { Curve } from '../geometry/alignment';
+import type { Segment } from './graph';
 
 export interface Arm {
 	segment: Segment;
@@ -54,7 +54,7 @@ export function linkSetbacks(a: Arm, b: Arm, reach: number[]) {
 	// A bend: both sides pull back far enough for the lanes to turn on a
 	// curve (R tan(deflection / 2)).
 	const deflection = Math.PI - Math.acos(Math.max(-1, Math.min(1, d)));
-	const r = TAPER.BEND_RADIUS * Math.max(a.half, b.half);
+	const r = (TAPER.BEND_RADIUS * Math.max(a.segment.totalWidth, b.segment.totalWidth)) / 2;
 	const bend = d < -TAPER.STRAIGHT ? 0 : r * Math.tan(Math.min(deflection, TAPER.SHARPEST) / 2);
 	return reach.map((x) => Math.max(TAPER.THROUGH_GAP, x, bend));
 }
@@ -152,11 +152,7 @@ export function parting(arms: Arm[], trims: number[]) {
 // that line's right normal a distance along it: its shift blends linearly
 // from one end's to the other's (core/road-line.ts).
 function bodyOf({ curve, segment, full, roadway }: Arm) {
-	const line: PathSample = {
-		pts: curve.arc.map((_, i) => pointAt(curve, i / (curve.arc.length - 1))),
-		s: curve.arc,
-		length: curve.length
-	};
+	const line: RoadPath = { curve, from: 0, length: curve.length };
 	const { offsetStart: o0, offsetEnd: o1 } = segment;
 	// Widths are relative to the shared node. The sampled axis already includes its displacement.
 	const off = (full.lo + full.hi) / 2;
@@ -240,8 +236,8 @@ function edge(over: (d: number) => boolean, lo: number, hi: number) {
 // follow the roadway's taper; where only walks carry on (no car lane runs
 // on across the node) the furthest a walk shifts sets it, at a walker's
 // steeper rate.
-export function taperFor(junction: Junction, geos: Map<string, RoadGeo>) {
-	const ends = endsOf(junction, geos);
+export function taperFor(junction: Junction, roadsById: Map<string, Road>) {
+	const ends = endsOf(junction, roadsById);
 	let shift = 0;
 	let walkShift = 0;
 	let roadway = false;
@@ -249,7 +245,7 @@ export function taperFor(junction: Junction, geos: Map<string, RoadGeo>) {
 		const a = laneEndOf(ends, c.from);
 		const b = laneEndOf(ends, c.to);
 		if (!a || !b || a.end === b.end) continue;
-		const walk = a.lane.lane.kind === 'walk';
+		const walk = a.lane.lane.role === 'pedestrian';
 		roadway ||= !walk;
 		// Lanes of a road attached at an edge are read across the road it
 		// joins (its own frame leans by the angle it joins at), at the point

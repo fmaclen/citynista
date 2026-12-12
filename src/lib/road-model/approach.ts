@@ -4,19 +4,10 @@
 
 import { arrowOutline, arrowWidth, type Move } from './arrows';
 import type { EndCut, NodeDescription, Sign } from './description';
-import type { EndInfo, RoadGeo } from './ends';
-import { crossSection, dot, frameAt, neg, offsetPoint, type PathSample } from './geometry';
+import type { EndInfo, LaneEnd, Route } from './ends';
+import { crossSection, dot, frameAt, neg, offsetPoint } from './geometry';
 import { INSET } from './lines';
-import {
-	type Connection,
-	type Control,
-	type End,
-	endKey,
-	type Junction,
-	laneKey,
-	type Road,
-	isTravel
-} from './model';
+import { type Control, type End, endKey, type Junction, type Road, isTravel } from './model';
 import { STOP_LINE, YIELD_HEIGHT } from './paint';
 
 export const CROSSING_DEPTH = 3;
@@ -109,26 +100,29 @@ export const SIGN_ROOM = APPROACH_PAINT - CROSSING_FROM_END - CROSSING_DEPTH / 2
 // road.ts).
 export function crosswalkSigns(
 	road: Road,
-	path: PathSample,
+
 	d: number,
 	control: Control,
 	depth = CROSSING_DEPTH
 ) {
+	const { path } = road;
 	const signs: Sign[] = [];
 	if (control === 'none') return signs;
 	const back = depth / 2 + STOP_ROOM - (control === 'yield' ? STOP_GAP : STOP_LINE) / 2;
 	for (const [dir, k] of [
-		['fwd', -1],
-		['back', 1]
+		['forward', -1],
+		['backward', 1]
 	] as const) {
 		const s = d + k * back;
 		if (s < 0 || s > path.length) continue;
-		const spans = crossSection(road, s).filter((sp) => sp.lane.dir === dir && isTravel(sp.lane));
+		const spans = crossSection(road, s).filter(
+			(sp) => sp.lane.direction === dir && isTravel(sp.lane)
+		);
 		if (!spans.length) continue;
 		const f = frameAt(path, s);
 		const a = offsetPoint(f.p, f.n, Math.min(...spans.map((sp) => sp.left)) + 0.15);
 		const b = offsetPoint(f.p, f.n, Math.max(...spans.map((sp) => sp.right)) - 0.15);
-		const end: End = dir === 'fwd' ? 'end' : 'start';
+		const end: End = dir === 'forward' ? 'end' : 'start';
 		const lanes = spans.map((sp) => ({ road: road.id, end, lane: sp.lane.id }));
 		const toward = k < 0 ? neg(f.t) : f.t;
 		signs.push(
@@ -146,11 +140,11 @@ export function crosswalkSigns(
 // short of the outline, clear of anything painted across the node.
 export function endCut(
 	junction: Junction,
-	geo: RoadGeo,
+	road: Road,
 	end: End,
 	{ carried, linesOn, setback }: { carried: boolean; linesOn: boolean; setback: number }
 ): EndCut {
-	const { road, path } = geo;
+	const { path } = road;
 	const crossing = crossingReach(road, path.length, end) > 0;
 	if (!crossing && carried) return { paint: 0, nose: 0 };
 	if (!crossing && linesOn) return { paint: 0, nose: 0.5 };
@@ -169,28 +163,47 @@ export function endCut(
 export function approachesOf(
 	junction: Junction,
 	ends: EndInfo[],
-	resolved: { c: Connection; toEnd: EndInfo }[],
+	resolved: Route[],
 	crossDepth: Map<string, number>
 ) {
 	// How far back each road's paint stops: past a crossing laid across its
 	// mouth, too.
 	const setbackOf = (end: EndInfo) => {
 		const depth = crossDepth.get(end.key);
-		const { road, path } = end.geo;
+		const { road } = end;
+		const { path } = road;
 		return approachSetback(junction, road, path.length, end.ref.end) + (depth ? depth + 0.3 : 0);
 	};
+	// Derive arrows from the exact movements used to draw this junction.
+	const movesOf = new Map<LaneEnd, Set<Move>>();
+	for (const { fromEnd, toEnd, curve, travel } of resolved) {
+		if (!travel) continue;
+		const from = neg(fromEnd.frame.out),
+			to = toEnd.frame.out;
+		const moves = movesOf.get(curve.from) ?? new Set<Move>();
+		moves.add(
+			fromEnd === toEnd
+				? 'u'
+				: dot(from, to) > 0.7
+					? 'through'
+					: from.x * to.y > from.y * to.x
+						? 'right'
+						: 'left'
+		);
+		movesOf.set(curve.from, moves);
+	}
 	// Stop and yield lines across each controlled approach, arrows, badges.
 	const signs: Sign[] = [];
 	const approaches: NodeDescription['approaches'] = [];
 	for (const end of ends) {
-		const incoming = end.lanes.filter((l) => l.flow === 'in' && isTravel(l.lane));
+		const { incoming } = end;
 		if (incoming.length === 0) continue;
 		const control = junction.control[end.key] ?? 'none';
 		const setback = setbackOf(end);
 		// Distances back from the road end.
 		const at = (back: number) =>
 			frameAt(
-				end.geo.path,
+				end.road.path,
 				end.ref.end === 'start' ? end.frame.distance + back : end.frame.distance - back
 			);
 		const lo = Math.min(...incoming.map((l) => l.left));
@@ -201,26 +214,9 @@ export function approachesOf(
 			control,
 			badge: offsetPoint(fb.p, fb.n, (lo + hi) / 2 > 0 ? hi + 2 : lo - 2)
 		});
-		// What each lane may do: through, left, right or a U-turn. A U-turn
-		// is a path back into its own road; a sharp turn onto another road
-		// is still a left or right, however tight.
-		const movesOf = new Map(
-			incoming.map((l) => {
-				const moves = new Set<Move>();
-				for (const r of resolved) {
-					if (laneKey(r.c.from) !== laneKey(l.ref)) continue;
-					const dIn = neg(end.frame.out);
-					const dOut = r.toEnd.frame.out;
-					const ahead = dot(dIn, dOut);
-					const turn = dIn.x * dOut.y - dIn.y * dOut.x;
-					moves.add(r.toEnd === end ? 'u' : ahead > 0.7 ? 'through' : turn > 0 ? 'right' : 'left');
-				}
-				return [l, moves];
-			})
-		);
 		// Arrows where traffic stops, and on any approach with a lane that
 		// can't go straight on (a turn lane) even where it doesn't.
-		const turnLane = [...movesOf.values()].some((m) => m.size > 0 && !m.has('through'));
+		const turnLane = incoming.some((l) => movesOf.has(l) && !movesOf.get(l)!.has('through'));
 		if (control === 'none' && !turnLane) continue;
 		// One bar (or one row of give-way teeth, pointing back up the road)
 		// across the incoming lanes. The stop line's back edge is where the
@@ -241,17 +237,17 @@ export function approachesOf(
 		const along = (back: number) =>
 			end.ref.end === 'start' ? end.frame.distance + back : end.frame.distance - back;
 		const [a0, a1] = [along(setback + 2), along(setback + 6)].sort((p, q) => p - q);
-		const onStripes = (end.geo.road.crossings ?? []).some((c) => {
+		const onStripes = (end.road.crossings ?? []).some((c) => {
 			const half = (c.depth ?? CROSSING_DEPTH) / 2;
 			return c.at + half > a0 && c.at - half < a1;
 		});
 		const arrowed = incoming.filter(
 			(l) =>
-				movesOf.get(l)!.size > 0 &&
+				movesOf.has(l) &&
 				!onStripes &&
 				setback + 9 <=
 					end.frame.distance +
-						(end.ref.end === 'start' ? end.geo.path.length - 2 * end.frame.distance : 0)
+						(end.ref.end === 'start' ? end.road.path.length - 2 * end.frame.distance : 0)
 		);
 		// Every arrow on an approach is drawn at one size: full size unless one
 		// of them is wider than its lane allows.

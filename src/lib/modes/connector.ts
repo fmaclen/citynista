@@ -4,9 +4,10 @@ import type { LaneRef } from '../core/types';
 import type { LaneConnection } from '../core/lane-connections';
 import { crossingAt } from '../core/road-line';
 import { drawnCrosswalks, sameCrossing, storeCrossing, switchCrossing } from '../core/crosswalks';
-import type { Node } from '../core/node.svelte';
+import type { Node } from '../core/graph';
 import { endsOf, type EndInfo } from '../road-model/ends';
 import { kindOf } from '../road-model/connect';
+import { connectionKey } from '../road-model/defaults';
 import {
 	endKey,
 	isTravel,
@@ -85,7 +86,7 @@ const connectorJunction = (editor: Editor) =>
 function connectorEnds(editor: Editor): EndInfo[] {
 	const junction = connectorJunction(editor);
 	const scene = editor.roadRenderer.scene;
-	return junction && scene ? endsOf(junction, scene.geos) : [];
+	return junction && scene ? endsOf(junction, scene.roadsById) : [];
 }
 
 // Lane dots and the connections between them. Where only two roads meet,
@@ -128,7 +129,7 @@ function refreshConnectors(editor: Editor) {
 		for (const l of end.lanes) {
 			const travel = isTravel(l.lane);
 			if (!travel && !link) continue;
-			if (!travel && l.lane.kind !== 'walk' && l.lane.kind !== 'buffer') continue;
+			if (!travel && l.lane.role !== 'pedestrian' && l.lane.role !== 'buffer') continue;
 			const laneIndex = segment.lanes.findIndex((x) => x.id === l.ref.lane);
 			if (laneIndex < 0) continue;
 			endpoints.push({
@@ -255,19 +256,18 @@ function editConnections(editor: Editor, toggles: Toggle[]) {
 	const node = connectorNode(editor);
 	const junction = connectorJunction(editor);
 	if (!node || !junction) return;
-	const key = (r: ModelLaneRef) => `${endKey(r)}/${r.lane}`;
-	const same = (x: Toggle, y: Toggle) =>
-		(key(x.from) === key(y.from) && key(x.to) === key(y.to)) ||
-		(key(x.from) === key(y.to) && key(x.to) === key(y.from));
 	const copy = (c: Toggle) => ({ from: { ...c.from }, to: { ...c.to } });
 	let added = (node.junction?.added ?? []).map(copy);
 	let removed = (node.junction?.removed ?? []).map(copy);
 	for (const t of toggles) {
-		const present = junction.connections.some((c) => same(c, t));
+		const key = connectionKey(t);
+		const present = junction.connections.some((c) => connectionKey(c) === key);
 		if (present) {
-			if (added.some((c) => same(c, t))) added = added.filter((c) => !same(c, t));
+			if (added.some((c) => connectionKey(c) === key))
+				added = added.filter((c) => connectionKey(c) !== key);
 			else removed.push(copy(t));
-		} else if (removed.some((c) => same(c, t))) removed = removed.filter((c) => !same(c, t));
+		} else if (removed.some((c) => connectionKey(c) === key))
+			removed = removed.filter((c) => connectionKey(c) !== key);
 		else added.push(copy(t));
 	}
 	node.junction = { ...node.junction, added, removed };
@@ -282,17 +282,17 @@ function connectorCrossings(editor: Editor) {
 	const id = editor.connectorNodeId;
 	const derived = editor.roadRenderer.derived;
 	const list = id ? derived?.crossings.get(id) : undefined;
-	const geos = editor.roadRenderer.scene?.geos;
-	if (!list || !geos) return [];
+	const roadsById = editor.roadRenderer.scene?.roadsById;
+	if (!list || !roadsById) return [];
 	// One on that a crosswalk point took the place of (crossed in
 	// core/place.ts) is not drawn, so shows no handle.
 	const drawn = drawnCrosswalks(derived).filter((cw) => cw.node === id && cw.crossing);
 	return list.flatMap((c, index) => {
-		const geo = geos.get(c.road);
+		const geo = roadsById.get(c.road);
 		if (!geo || c.place === undefined) return [];
 		if (c.on && !drawn.some((cw) => sameCrossing(cw.crossing!)(c))) return [];
 		const f = frameAt(geo.path, c.place);
-		const spans = crossSection(geo.road, c.place);
+		const spans = crossSection(geo, c.place);
 		const sides = c.lanes.map((lane) => spans.find((sp) => sp.lane.id === lane));
 		if (!sides[0] || !sides[1]) return [];
 		const [p, q] = sides.map((sp) => offsetPoint(f.p, f.n, (sp!.left + sp!.right) / 2));
@@ -352,7 +352,8 @@ export function cycleControl(editor: Editor, key: string) {
 	if (!node || !current) return;
 	const order: Control[] = ['none', 'stop', 'yield', 'signal'];
 	const next = order[(order.indexOf(current) + 1) % order.length];
-	if (node.crosswalk) node.crosswalk = { ...node.crosswalk, control: next };
+	if (node.crosswalk)
+		editor.graph.anchors.set(node, { crosswalk: { ...node.crosswalk, control: next } });
 	else
 		node.junction = {
 			...node.junction,

@@ -3,7 +3,7 @@
 // reads it.
 
 import type { Move } from './arrows';
-import type { LaneSpan, PathSample } from './geometry';
+import type { LaneSpan, RoadPath } from './geometry';
 import type { EndInfo } from './ends';
 import type { Control, LaneRef, Pt } from './model';
 
@@ -14,7 +14,8 @@ export type Line = Pt[];
 // polygons into rings, and where it cannot its caller's description says so
 // (`faults`).
 export type Ring = Pt[];
-export type Material = 'asphalt' | 'concrete' | 'grass' | 'dirt';
+export type { LaneMaterial as Material } from '../core/types';
+import type { LaneMaterial as Material } from '../core/types';
 // What a surface is for. With the material it sets where the surface sits in
 // the stack (layerOf in rendering/road-meshes.ts).
 export type Role = 'walk' | 'paving' | 'lane' | 'verge' | 'median';
@@ -89,7 +90,7 @@ export interface EndCut {
 }
 
 export interface RoadDescription {
-	path: PathSample;
+	path: RoadPath;
 	// The cross-section at the road's start. Where each lane lies further
 	// along is in `edges`.
 	lanes: LaneSpan[];

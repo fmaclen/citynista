@@ -1,3 +1,4 @@
+import { laneSpans } from '../core/lane-types';
 // Road geometry: the drawn line, and the cross-section at any distance along
 // it.
 
@@ -5,14 +6,8 @@ import { toPath, toRings, union, type Paths } from './clip';
 import type { Ribbon, Ring } from './description';
 import type { End, Lane, Pt, Road } from './model';
 
-export interface PathSample {
-	pts: Pt[];
-	// Cumulative distance at each point.
-	s: number[];
-	length: number;
-}
-
-const CURVE_STEP = 0.75;
+import { frameAt, travel } from '../geometry/alignment';
+export { frameAt, project, type RoadPath } from '../geometry/alignment';
 
 // The point at t on the cubic from a to b with handles c1 and c2.
 export function cubic(a: Pt, c1: Pt, c2: Pt, b: Pt, t: number): Pt {
@@ -21,63 +16,6 @@ export function cubic(a: Pt, c1: Pt, c2: Pt, b: Pt, t: number): Pt {
 		x: u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
 		y: u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y
 	};
-}
-
-export function samplePath(road: Road): PathSample {
-	const pts: Pt[] = [{ x: road.points[0].x, y: road.points[0].y }];
-	for (let i = 1; i < road.points.length; i++) {
-		const a = road.points[i - 1];
-		const b = road.points[i];
-		if (b.c1 && b.c2) {
-			const rough = Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(b.c1.x - a.x, b.c1.y - a.y);
-			const steps = Math.max(4, Math.ceil(rough / CURVE_STEP));
-			for (let k = 1; k <= steps; k++) pts.push(cubic(a, b.c1, b.c2, b, k / steps));
-		} else {
-			pts.push({ x: b.x, y: b.y });
-		}
-	}
-	const s = [0];
-	for (let i = 1; i < pts.length; i++) {
-		s.push(s[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
-	}
-	return { pts, s, length: s[s.length - 1] };
-}
-
-export interface Frame {
-	p: Pt;
-	// Unit tangent along the drawing direction.
-	t: Pt;
-	// Right-hand normal; lane offsets grow along it.
-	n: Pt;
-}
-
-export function frameAt(path: PathSample, distance: number): Frame {
-	const d = Math.max(0, Math.min(path.length, distance));
-	let i = 1;
-	while (i < path.s.length - 1 && path.s[i] < d) i++;
-	const a = path.pts[i - 1];
-	const b = path.pts[i];
-	const span = path.s[i] - path.s[i - 1];
-	const f = span > 1e-9 ? (d - path.s[i - 1]) / span : 0;
-	const l = span > 1e-9 ? span : 1;
-	const t = { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
-	return { p: { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }, t, n: { x: -t.y, y: t.x } };
-}
-
-// Nearest distance along the path to a point.
-export function project(path: PathSample, p: Pt) {
-	let best = { s: 0, d: Infinity };
-	for (let i = 1; i < path.pts.length; i++) {
-		const a = path.pts[i - 1];
-		const b = path.pts[i];
-		const dx = b.x - a.x;
-		const dy = b.y - a.y;
-		const l2 = dx * dx + dy * dy || 1;
-		const f = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
-		const d = Math.hypot(a.x + dx * f - p.x, a.y + dy * f - p.y);
-		if (d < best.d) best = { s: path.s[i - 1] + (path.s[i] - path.s[i - 1]) * f, d };
-	}
-	return best;
 }
 
 // ---- Cross-sections.
@@ -91,21 +29,7 @@ export interface LaneSpan {
 
 export function crossSection(road: Road, distance: number): LaneSpan[] {
 	const total = road.lanes.reduce((sum, lane) => sum + lane.width, 0);
-	const spans: LaneSpan[] = [];
-	let x = -total / 2 + road.offset + (road.lean ?? 0) * distance;
-	for (const lane of road.lanes) {
-		spans.push({ lane, left: x, right: x + lane.width });
-		x += lane.width;
-	}
-	return spans;
-}
-
-// Distances at which to sample a road: regular steps from end to end.
-export function sampleDistances(length: number) {
-	const set = new Set<number>([0, length]);
-	const step = 2;
-	for (let d = step; d < length; d += step) set.add(d);
-	return [...set].sort((a, b) => a - b);
+	return laneSpans(road.lanes, -total / 2 + road.offset + (road.lean ?? 0) * distance);
 }
 
 // ---- Road ends.
@@ -127,15 +51,16 @@ export interface EndFrame {
 	spans: LaneSpan[];
 }
 
-export function endFrame(road: Road, path: PathSample, end: End): EndFrame {
+export function endFrame(road: Road, end: End): EndFrame {
+	const { path } = road;
 	const distance = end === 'start' ? 0 : path.length;
-	const frame = frameAt(path, end === 'start' ? 0 : path.length);
-	const out = end === 'start' ? frame.t : { x: -frame.t.x, y: -frame.t.y };
+	const frame = frameAt(path, distance);
+	const away = (p: Pt) => (end === 'start' ? p : { x: -p.x, y: -p.y });
+	const out = away(frame.t);
 	const lean = road.lean ?? 0;
-	const slant = Math.hypot(1, lean) * (end === 'start' ? 1 : -1);
-	const run = lean
-		? { x: (frame.t.x + frame.n.x * lean) / slant, y: (frame.t.y + frame.n.y * lean) / slant }
-		: out;
+	const run = away(
+		travel(frame.t, frame.n, frame.curvature, road.offset + lean * distance, lean).tangent
+	);
 	return { p: frame.p, out, run, n: frame.n, distance, spans: crossSection(road, distance) };
 }
 

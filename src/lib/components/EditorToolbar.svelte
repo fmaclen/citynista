@@ -3,7 +3,7 @@
 	import { fromPage, press } from '$lib/utils';
 	import { getTotalWidth, laneSwatchColor } from '$lib/core/lane-template';
 	import type { Lane } from '$lib/core/types';
-	import { modelLane } from '$lib/core/place';
+	import { laneSpans } from '$lib/core/lane-types';
 	import { laneLines } from '$lib/road-model/lines';
 	import { COLOURS } from '$lib/rendering/road-palette';
 	import { Button } from '$lib/components/ui/button';
@@ -36,13 +36,7 @@
 	// held 2 px in, or a white edge line would vanish into the toolbar.
 	function paint(lanes: Lane[]) {
 		const total = getTotalWidth(lanes);
-		let left = 0;
-		const spans = lanes.map((lane, i) => {
-			const span = { lane: modelLane(lane, `l${i}`), left, right: left + lane.width };
-			left = span.right;
-			return span;
-		});
-		return laneLines(spans).map((mark) => ({ ...mark, at: (mark.o / total) * 100 }));
+		return laneLines(laneSpans(lanes)).map((mark) => ({ ...mark, at: (mark.o / total) * 100 }));
 	}
 	const DASHES = (colour: string) =>
 		`repeating-linear-gradient(${colour} 0 4px, transparent 4px 8px)`;

@@ -184,11 +184,6 @@ exclusion.
   across a street close by) moves the snapped path node after the paste
   has joined crossings, so the node's other paths can cross nearby paths
   unjoined.
-- **later** — The paste preview lays the copy without its junction edits, so
-  near a junction whose setbacks were shortened a copied crosswalk shows
-  elsewhere in the preview than where the paste lays it.
-- **later** — Check a crosswalk copied near a slanted attachment. Paste
-  projects the crosswalk before applying the copied junction’s sides.
 - **later** — A footpath end joined to a road's side is copied as far along
   the road's curve as it was (`joined.t`); on a street attached at an
   edge, whose curve on the copy starts elsewhere, it lands off its place.
@@ -241,11 +236,6 @@ exclusion.
   width; one curved stroke of a wide path crossing a street twice close
   together can lay two bands that overlap; and a new crosswalk is not
   checked against a junction's own crossings.
-- **later** — A ring of footpath laid with the Circle tool across a street
-  makes no crosswalks.
-- **later** — The draw preview shows a whole path where the click will cut
-  it at a crosswalk, and near a junction shows an end joined to a crosswalk
-  at the crosswalk's stored place rather than where it is drawn.
 - **later** — A path brush wider than a One-way lane snaps both sides of the
   lane to one place, so the lane cannot be crossed with it.
 - **later** — Zoomed out beside a narrow ramp, the sidewalk snap can miss the
@@ -402,17 +392,8 @@ exclusion.
   0.22 ms re-placing the 66 joined path ends, 0.09 ms for the footpaths. An
   edit counter or dirty flags on the graph would let a stage skip without
   walking it.
-- **later** — Dragging a loose footpath node spends 2.4 ms a frame in
-  `footJoinAt`, whose road hit test (`segmentHitAt`, `closestOnRoad`) samples
-  every road's line; the build is 2.2 ms of a 7.4 ms frame.
 - **idea** — Revisit how sidewalks connect, end and cross at attached roads.
-- **idea** — The graph as plain data with one change counter instead of
-  Svelte rune classes. Only the lane panel and one toolbar button need the
-  reactivity, tests fake the graph with casts, and the example city has to be
-  rebuilt by a script that drives a browser.
-- **idea** — Before cities are stored for other people: migrate a city of an
-  older schema version instead of dropping it, and make saving asynchronous
-  (about twenty call sites assume it is instant).
+- **idea** — Make saving asynchronous. Callers currently assume it is instant.
 - **idea** — Curb and boundary ownership in the description, for 3D: which
   edges are real curbs and which are only where a surface was sliced.
 - **idea** — A lane graph for vehicles. Lane paths through nodes are in the
@@ -424,7 +405,7 @@ exclusion.
   corner (`sidewalkAt` reads the graph's line, not the built corner).
 - **later** — A hand-edited city whose path end names a car road as its
   crosswalk keeps that join, and one listing two nodes under one id indexes
-  the dropped one's attachments (`fromJSON` in `core/graph.svelte.ts`).
+  the dropped one's attachments (`fromJSON` in `core/graph.ts`).
 - **later** — A street reversed in place keeps its joined footpath ends'
   stored side and place along it, so they jump to the other sidewalk and the
   other end's side of the street.

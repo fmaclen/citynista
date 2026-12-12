@@ -1,8 +1,7 @@
 import { segmentEnds } from './attach';
-import type { Graph } from './graph.svelte';
+import { setControlPoint, type Graph, type Segment } from './graph';
 import { getTotalWidth, reverseLanes } from './lane-template';
 import { roadAt, shownAt, type Pt } from './road-line';
-import type { Segment } from './segment.svelte';
 import type { Lane } from './types';
 
 export interface Parallel {
@@ -80,7 +79,7 @@ export function applyParallel(graph: Graph, plan: Parallel) {
 	const host = graph.segments.get(plan.host)!;
 	const { index, lane, side } = plan;
 	if (!plan.separate) {
-		host.editSection((lanes) => lanes.splice(index, 0, { ...lane }));
+		graph.editSections([host], (lanes) => lanes.splice(index, 0, { ...lane }));
 		// Tracing explicitly places the new lane alongside the existing ones.
 		host.offsetStart += (side * lane.width) / 2;
 		host.offsetEnd += (side * lane.width) / 2;
@@ -90,7 +89,7 @@ export function applyParallel(graph: Graph, plan: Parallel) {
 	const a = graph.createNode(ends.a.x, ends.a.y);
 	const b = graph.createNode(ends.b.x, ends.b.y);
 	const road = graph.createSegment(a.id, b.id, [{ ...lane }]);
-	if (host.hasControlPoint) road.setControlPoint(host.controlX!, host.controlY!);
+	if (host.hasControlPoint) setControlPoint(road, host.controlX!, host.controlY!);
 	const shift = (side * (host.totalWidth + lane.width)) / 2;
 	road.offsetStart = host.offsetStart + shift;
 	road.offsetEnd = host.offsetEnd + shift;

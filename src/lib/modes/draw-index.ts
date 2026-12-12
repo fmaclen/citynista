@@ -1,5 +1,5 @@
 import type { Editor } from '../editor.svelte';
-import type { Graph } from '../core/graph.svelte';
+import type { Graph } from '../core/graph';
 import type { Derived } from '../core/place';
 import { segmentEnds } from '../core/attach';
 import { crosswalkAt, nodePoint, type Pt } from '../core/road-line';
@@ -47,10 +47,10 @@ function nearby<T>(items: Iterable<T>, bounds: (item: T) => Box | null) {
 		};
 	};
 	const search = branch(entries);
-	return (x: number, y: number, radius: number) => {
+	return (x: number, y: number, radius: number, height = radius) => {
 		const hits: Entry[] = [];
 		search(
-			(b) => b.x0 <= x + radius && b.x1 >= x - radius && b.y0 <= y + radius && b.y1 >= y - radius,
+			(b) => b.x0 <= x + radius && b.x1 >= x - radius && b.y0 <= y + height && b.y1 >= y - height,
 			hits
 		);
 		return hits.sort((a, b) => a.order - b.order).map((e) => e.item);

@@ -1,10 +1,18 @@
+import type { RoadPath } from '../geometry/alignment';
 // A road is a line with one cross-section along it.
 // A junction is a group of road ends with stored
 // connections, walkways and approach controls. Nothing here names a kind of
 // road or junction: the drawing only ever sees lanes, connections and the
 // gaps between them.
 
-import type { Control, JunctionConnection, JunctionLaneRef, LanePaint } from '../core/types';
+import type {
+	Control,
+	JunctionConnection,
+	JunctionLaneRef,
+	IdentifiedLane,
+	LaneMaterial,
+	Lane as SectionLane
+} from '../core/types';
 
 export type { Control };
 
@@ -13,43 +21,21 @@ export interface Pt {
 	y: number;
 }
 
-// What a lane carries. Connections only ever join lanes of the same kind.
-type LaneKind = 'drive' | 'walk' | 'buffer';
-export type Surface = 'asphalt' | 'concrete' | 'grass' | 'pavement' | 'hatch' | 'dirt';
-// Travel relative to the road's drawing direction.
-type Dir = 'fwd' | 'back' | 'both' | 'none';
-
-export interface Lane {
-	// Stable across edits, so connections can name it.
-	id: string;
-	kind: LaneKind;
-	width: number;
-	dir: Dir;
-	surface: Surface;
-	leftPaint?: LanePaint;
-	rightPaint?: LanePaint;
-}
-
-export const isTravel = (lane: Lane) =>
-	lane.kind === 'drive' && (lane.dir === 'fwd' || lane.dir === 'back');
-export const isRoadway = (lane: Lane) => lane.kind === 'drive' || lane.surface === 'hatch';
-export const isRaised = (lane: Lane) =>
-	lane.kind === 'buffer' && (lane.surface === 'grass' || lane.surface === 'concrete');
-export const isWalk = (lane: Lane) => lane.kind === 'walk';
-export const isDrive = (lane: Lane) => lane.kind === 'drive';
-
-// A point on a road's line; c1/c2 are the cubic handles of the piece that
-// ends here (a straight piece when absent).
-export interface PathPoint extends Pt {
-	c1?: Pt;
-	c2?: Pt;
-}
+export type Lane = Readonly<IdentifiedLane>;
+export const isDrive = (lane: SectionLane) => lane.role === 'vehicle';
+export const isWalk = (lane: SectionLane) => lane.role === 'pedestrian';
+export const isTravel = (lane: SectionLane) => isDrive(lane) && lane.direction !== 'bidirectional';
+export const isHatched = (lane: SectionLane) =>
+	lane.role === 'buffer' && lane.material === 'asphalt';
+export const isRoadway = (lane: SectionLane) => isDrive(lane) || isHatched(lane);
+export const isRaised = (lane: SectionLane) =>
+	lane.role === 'buffer' && (lane.material === 'grass' || lane.material === 'concrete');
 
 export interface Road {
 	id: string;
 	// Pieces split from the same road retain their lane identities.
 	alignmentId?: string;
-	points: PathPoint[];
+	path: RoadPath;
 	// Left to right, looking along the drawing direction, centred on the
 	// drawn line.
 	lanes: Lane[];
@@ -106,6 +92,7 @@ export interface Junction {
 	id: string;
 	ends: EndRef[];
 	connections: Connection[];
+	priority: [string, string][];
 	walkways: Walkway[];
 	// Keyed by endKey.
 	control: Record<string, Control>;
@@ -140,7 +127,7 @@ export interface Joint {
 	id: string;
 	at: Pt;
 	width: number;
-	surface: Surface;
+	material: LaneMaterial;
 	// The footpaths ending there, by road id.
 	roads: string[];
 }

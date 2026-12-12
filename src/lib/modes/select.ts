@@ -2,15 +2,14 @@ import type { ModeHandlers } from './types';
 import type { Editor, HandleRef } from '../editor.svelte';
 import { beginOffsetDrag, dragOffset, type OffsetDrag } from './offset';
 import { dragSetback, setbackHandleAt, type SetbackHandle } from './setback';
-import { segmentEnds } from '../core/attach';
+import { segmentEnds, controlFrame, toFrame } from '../core/attach';
 import { closestOnRoad, crosswalkAt, sidewalkAt, widestAt } from '../core/road-line';
 import { controlHandle } from '../rendering/selection-renderer';
-import type { Segment } from '../core/segment.svelte';
-import type { Node } from '../core/node.svelte';
-import { controlFrame, outOf, toFrame } from '../core/segment-curve';
+import { setControlPoint, type Segment, type Node } from '../core/graph';
+
 import { HOVER_COLOR } from '../rendering/editor-palette';
 import { CURVE_HANDLE, hitsHandle } from '../rendering/handle-shapes';
-import { footJoinAt, holdsKind, nodeHitAt, pickAt } from './picking';
+import { directionFrom, drawIndex, endpointAt, holdsKind, pickAt } from './picking';
 import { createMarquee } from './marquee';
 import { openConnector } from './connector';
 import { dragCrosswalk, dragWidth, grabCrosswalk, grabWidth, widthHandleAt } from './crosswalk';
@@ -46,6 +45,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let dragDistance = 0;
 	// The footpath node a lone one is dragged onto, if any.
 	let onto: Node | null = null;
+	let destinations: ReturnType<typeof drawIndex> | undefined;
 	// A move that lays a road across another of its kind, or leaves it lying
 	// over one, where the two did not as the press began is refused
 	// (watchCrossings in core/crossings.ts): the roads that would show red
@@ -170,7 +170,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 		const cx = segment.controlX ?? (ends.a.x + ends.b.x) / 2;
 		const cy = segment.controlY ?? (ends.a.y + ends.b.y) / 2;
-		segment.setControlPoint(cx + dx * factor, cy + dz * factor);
+		setControlPoint(segment, cx + dx * factor, cy + dz * factor);
 	};
 
 	// Every direction a smooth continuation of a neighboring road would
@@ -182,7 +182,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		for (const segmentId of node.connectedSegments) {
 			if (segmentId === segment.id) continue;
 			const adjacent = editor.graph.segments.get(segmentId);
-			const out = adjacent && outOf(editor.graph, adjacent, node.id);
+			const out = adjacent && directionFrom(editor, adjacent, node.id);
 			// Inward along the neighbor's continuation, into this segment.
 			if (out) directions.push({ x: -out.x, y: -out.y });
 		}
@@ -224,7 +224,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const nearestX = start.x + chordX * t;
 		const nearestY = start.y + chordY * t;
 		if (Math.hypot(worldX - nearestX, worldZ - nearestY) < STRAIGHT_SNAP_PX * worldPerPixel()) {
-			segment.clearControlPoint();
+			setControlPoint(segment);
 			return;
 		}
 
@@ -270,7 +270,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 					best = candidate;
 				}
 			}
-			segment.setControlPoint(best.x, best.y);
+			setControlPoint(segment, best.x, best.y);
 			return;
 		}
 
@@ -280,7 +280,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const midX = (start.x + end.x) / 2;
 		const midY = (start.y + end.y) / 2;
 		const offset = (worldX - midX) * perpX + (worldZ - midY) * perpY;
-		segment.setControlPoint(midX + perpX * offset, midY + perpY * offset);
+		setControlPoint(segment, midX + perpX * offset, midY + perpY * offset);
 	};
 
 	// Shift-dragging near the line between two of the node's far endpoints
@@ -328,7 +328,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		node.x = best.x;
 		node.y = best.y;
 		for (const segment of best.pair) {
-			segment.clearControlPoint();
+			setControlPoint(segment);
 			controlFrames.delete(segment.id);
 		}
 		return true;
@@ -362,7 +362,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 		node.x = best.x;
 		node.y = best.y;
-		segment.clearControlPoint();
+		setControlPoint(segment);
 		controlFrames.delete(segment.id);
 		return true;
 	};
@@ -392,7 +392,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			const sign = index === 0 ? -1 : 1;
 			const chord = Math.hypot(far.x - node.x, far.y - node.y);
 			const reach = chord * 0.35;
-			segment.setControlPoint(
+			setControlPoint(
+				segment,
 				node.x + (dirX / length) * sign * reach,
 				node.y + (dirY / length) * sign * reach
 			);
@@ -603,12 +604,19 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 				// A crosswalk point its road is too short to draw holds its place.
 				if (node?.crosswalk) continue;
 				if (node && lone() && holdsKind(editor, node, false)) {
-					onto = nodeHitAt(editor, x, z, (n) => n !== node && holdsKind(editor, n, false)).node;
-					const foot = onto ? null : footJoinAt(editor, x, z, widestAt(editor.graph, node));
+					const { node: destination, foot } = endpointAt(
+						editor,
+						{ x, y: z },
+						false,
+						widestAt(editor.graph, node),
+						node,
+						(destinations ??= drawIndex(editor))
+					);
+					onto = destination;
 					const freed = onto || foot || event.metaKey || event.ctrlKey;
 					const held = freed ? null : holdOn(node, x, z);
 					const to = onto ?? foot ?? held ?? { x, y: z };
-					node.joined = onto ? onto.joined : (foot ?? held)?.join;
+					editor.graph.anchors.set(node, { joined: onto ? onto.joined : (foot ?? held)?.join });
 					[node.x, node.y] = [to.x, to.y];
 				} else if (node && dragged(nodeId)) {
 					node.x += dx;
@@ -722,6 +730,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		dragDistance = 0;
 		editor.readout = [];
 		onto = null;
+		destinations = undefined;
 		controlFrames.clear();
 	};
 

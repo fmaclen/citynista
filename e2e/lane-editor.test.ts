@@ -384,8 +384,10 @@ test.describe('Lane Editor', () => {
 		await seedGraph(page);
 		const panel = page.locator('aside');
 		const surfaces = async () =>
-			(await roadModel(page))?.roads.find((r) => r.id === 'segment-0')?.lanes.map((l) => l.surface);
-		await expect.poll(surfaces).toEqual(['pavement', 'asphalt', 'asphalt', 'pavement']);
+			(await roadModel(page))?.roads
+				.find((r) => r.id === 'segment-0')
+				?.lanes.map((l) => l.material);
+		await expect.poll(surfaces).toEqual(['concrete', 'asphalt', 'asphalt', 'concrete']);
 
 		await selectSegment(page);
 		for (const row of [1, 2]) {
@@ -396,8 +398,7 @@ test.describe('Lane Editor', () => {
 		const materials = async () =>
 			(await liveSegments(page)).find((s) => s.id === 'segment-0')!.lanes.map((l) => l.material);
 		await expect.poll(materials).toEqual(Array(4).fill('concrete'));
-		// Concrete under cars is the sidewalk's paving (core/place.ts).
-		await expect.poll(surfaces).toEqual(Array(4).fill('pavement'));
+		await expect.poll(surfaces).toEqual(Array(4).fill('concrete'));
 	});
 });
 

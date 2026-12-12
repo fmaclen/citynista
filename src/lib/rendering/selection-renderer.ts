@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Segment } from '../core/segment.svelte';
+import type { Segment } from '../core/graph';
 import { GuideRenderer, type FrameHooks } from './guide-renderer';
 import { shownAt, shownLine, type Pt } from '../core/road-line';
 import { editorLineGeometry, createEditorLineMaterial, trimEditorLine } from './editor-line';

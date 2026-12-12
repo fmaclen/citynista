@@ -17,6 +17,8 @@ export interface Lane {
 	rightPaint?: LanePaint;
 }
 
+export type IdentifiedLane = Lane & { id: string };
+
 export interface Brush {
 	name: string;
 	lanes: Lane[];

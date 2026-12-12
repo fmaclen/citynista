@@ -161,7 +161,7 @@ export function trianglesOf(d: Description): Batch[] {
 		for (const run of c.runs)
 			rings(
 				run.rings,
-				run.kind === 'zebra' ? into('zebra', COLOURS.white) : into('refuge', COLOURS.pavement)
+				run.kind === 'zebra' ? into('zebra', COLOURS.white) : into('refuge', COLOURS.concrete)
 			);
 	for (const p of paintOf(d)) rings(p.rings, into(p.colour, COLOURS[p.colour]));
 	return [...batches.values()].filter((b) => b.tris.length > 0);

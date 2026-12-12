@@ -416,3 +416,30 @@ test.describe('Drawing onto the lanes of a road', () => {
 		expect(await carriedOn(1)).toEqual([]);
 	});
 });
+
+test('a plain connection anchors to the visible end or cut of a shifted road in either drawing direction', async ({
+	page
+}, info) => {
+	const shifted = { ...HOST, segments: [{ ...HOST.segments[0], offsetStart: 20, offsetEnd: 20 }] };
+	for (const x of [0, 50]) {
+		for (const backward of [false, true]) {
+			await open(page, shifted, 'Street');
+			await page.getByRole('button', { name: 'Straight', exact: true }).click();
+			const [a, b] = [at(x, 20), at(x, -30)];
+			await click(page, backward ? b : a);
+			await hover(page, backward ? a : b);
+			const preview = await page.evaluate(() =>
+				(window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph()
+			);
+			const branch = (data: GraphData) =>
+				data.segments.find((s) => s.lanes.some((l) => l.role === 'pedestrian'))!;
+			const visible = branch(preview);
+			const origin = backward ? visible.endOrigin : visible.startOrigin;
+			expect(origin?.x).toBeCloseTo(0, 6);
+			expect(origin?.y).toBeCloseTo(20, 6);
+			if (!backward && !x) await page.screenshot({ path: info.outputPath('visible-end.png') });
+			await click(page, backward ? a : b);
+			expect(branch(await liveGraph(page))).toEqual(visible);
+		}
+	}
+});

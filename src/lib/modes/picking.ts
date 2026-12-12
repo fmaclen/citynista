@@ -1,11 +1,11 @@
 import type { Editor } from '../editor.svelte';
-import type { Segment } from '../core/segment.svelte';
-import type { Node } from '../core/node.svelte';
+import type { Segment, Node } from '../core/graph';
 import { closestOnRoad, crosswalkAt, nodePoint, roadAt, sidewalkAt } from '../core/road-line';
 import { carries } from '../core/lane-types';
 import type { JoinData } from '../core/types';
+import type { Pt } from '../core/road-line';
 import { drawnCrosswalks } from '../core/crosswalks';
-import type { DrawIndex } from './draw-index';
+import { drawIndex, type DrawIndex } from './draw-index';
 
 export { clearDrawIndex, drawIndex } from './draw-index';
 
@@ -45,7 +45,7 @@ export function nodeHitAt(
 }
 
 // Whether a node holds roads of one kind (car roads where `car`) or none:
-// a new road's end snaps only to its own kind (core/separate.ts), and
+// a new road's end snaps only to its own kind (Graph.keepKinds), and
 // never to a crosswalk point.
 export const holdsKind = (editor: Editor, node: Node, car: boolean) =>
 	!node.crosswalk &&
@@ -61,9 +61,10 @@ export function segmentHitAt(
 	worldX: number,
 	worldZ: number,
 	takes?: (segment: Segment) => boolean,
-	index?: DrawIndex
+	index?: DrawIndex,
+	pixels = SEGMENT_HIT_PX
 ) {
-	const floor = SEGMENT_HIT_PX * editor.sceneManager.worldPerPixel();
+	const floor = pixels * editor.sceneManager.worldPerPixel();
 	let best: Segment | null = null;
 	let bestScore = 1;
 	let near = { t: 0, distance: Infinity, x: 0, y: 0 };
@@ -91,11 +92,12 @@ export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number) =
 // where the segment is picked. Off the rings, a crosswalk wins over its road.
 export function pickAt(editor: Editor, worldX: number, worldZ: number) {
 	const none = { node: null, crosswalk: null, segment: null };
-	const node = nodeHitAt(editor, worldX, worldZ).node;
+	const index = drawIndex(editor);
+	const node = nodeHitAt(editor, worldX, worldZ, undefined, index).node;
 	if (node) return { ...none, node };
 	const crosswalk = crosswalkHitAt(editor, worldX, worldZ);
 	if (crosswalk) return { ...none, crosswalk };
-	return { ...none, segment: segmentHitAt(editor, worldX, worldZ).segment };
+	return { ...none, segment: segmentHitAt(editor, worldX, worldZ, undefined, index).segment };
 }
 
 // Convex-quad containment: a point is inside when it sits on the same side of
@@ -159,11 +161,70 @@ export function footJoinAt(editor: Editor, x: number, z: number, width: number, 
 			best = { ...p, join: { crosswalk: n.id, side } };
 		}
 	}
-	const { segment, near } = segmentHitAt(editor, x, z, (s) => carries(s.lanes), index);
-	if (best || !segment || near.distance >= segment.totalWidth / 2) return best;
+	if (best) return best;
+	const { segment, near } = segmentHitAt(editor, x, z, (s) => carries(s.lanes), index, 0);
+	if (!segment) return null;
 	const { normal } = roadAt(editor.graph, segment, near.t)!;
 	const side = (x - near.x) * normal.x + (z - near.y) * normal.y < 0 ? 'left' : 'right';
 	const join = { road: segment.id, t: near.t, side } as const;
 	const p = sidewalkAt(editor.graph, join, width);
 	return p && { ...p, join };
+}
+
+// Draw, move and paste all target visible rings. Path ends can also land
+// on a crossing or a sidewalk when no compatible ring won.
+export function endpointAt(
+	editor: Editor,
+	p: Pt,
+	car: boolean,
+	pathWidth?: number,
+	omit?: Node,
+	index = drawIndex(editor)
+) {
+	const { node, score } = nodeHitAt(
+		editor,
+		p.x,
+		p.y,
+		(n) => n !== omit && holdsKind(editor, n, car),
+		index
+	);
+	const foot =
+		!node && !car && pathWidth !== undefined
+			? footJoinAt(editor, p.x, p.y, pathWidth, index)
+			: null;
+	return { node, score, foot };
+}
+
+// The entire end of a wide road snaps to its node. Compare the projection
+// with the visible endpoints, which can be metres away from the stored node.
+export function roadSnapAt(editor: Editor, p: Pt, car: boolean) {
+	const { segment, near } = segmentHitAt(
+		editor,
+		p.x,
+		p.y,
+		(s) => carries(s.lanes) === car,
+		drawIndex(editor),
+		17
+	);
+	if (!segment) return null;
+	const at = roadAt(editor.graph, segment, near.t);
+	if (!at) return null;
+	const distance = (t: number) => {
+		const { point } = roadAt(editor.graph, segment, t)!;
+		return Math.hypot(near.x - point.x, near.y - point.y);
+	};
+	const a = distance(0),
+		b = distance(1);
+	const end =
+		Math.min(a, b) < editor.nodeRingRadius()
+			? editor.graph.nodes.get(a <= b ? segment.startNodeId : segment.endNodeId)
+			: null;
+	return { segment, t: near.t, shown: at.point, line: at.line, end };
+}
+
+export function directionFrom(editor: Editor, segment: Segment, nodeId: string) {
+	const start = segment.startNodeId === nodeId;
+	const at = roadAt(editor.graph, segment, start ? 0 : 1);
+	if (!at || at.speed < 1e-8) return null;
+	return start ? at.tangent : { x: -at.tangent.x, y: -at.tangent.y };
 }

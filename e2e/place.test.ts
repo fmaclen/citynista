@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { openGraph, liveGraph, toScreen } from './app';
+import type { GraphData } from '../src/lib/core/types';
+import { openGraph, liveGraph, toScreen, screenAt } from './app';
 
 const GRAPH_DATA = {
 	nodes: [
@@ -80,4 +81,39 @@ test.describe('Paste placement', () => {
 		expect(graph.segments.length).toBe(1);
 		expect(graph.nodes.length).toBe(2);
 	});
+});
+
+test('a pasted road previews and joins the shifted ring without moving off its visible line', async ({
+	page
+}, info) => {
+	await openGraph(
+		page,
+		{
+			nodes: [...GRAPH_DATA.nodes, { id: 'w', x: -100, y: -40 }, { id: 'e', x: 0, y: -40 }],
+			segments: [
+				{ ...GRAPH_DATA.segments[0], offsetStart: 24, offsetEnd: 24 },
+				{ id: 'source', startNodeId: 'w', endNodeId: 'e', lanes: createLanesFrom('street') }
+			]
+		},
+		'topdown&model&cam=0,0,3'
+	);
+	const canvas = page.locator('canvas'),
+		at = screenAt(3);
+	await canvas.click({ position: at(-50, -40) });
+	await page.keyboard.press('ControlOrMeta+c');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('ControlOrMeta+v');
+	const position = at(50, 24);
+	await canvas.hover({ position });
+	const preview = await page.evaluate(() =>
+		(window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph()
+	);
+	const clone = preview.segments.find((s) => s.startNodeId === 'node-1');
+	expect(clone?.startOrigin).toEqual({ x: 0, y: 24 });
+	expect(preview.segments.some((s) => s.id === 'source')).toBe(false);
+	await page.screenshot({ path: info.outputPath('paste-shifted-ring.png') });
+	await canvas.click({ position });
+	const after = await liveGraph(page);
+	expect(after.segments.find((s) => s.id === clone!.id)).toEqual(clone);
+	expect(after.nodes).toHaveLength(5);
 });

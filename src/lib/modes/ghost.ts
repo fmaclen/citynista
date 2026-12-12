@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
-import { Graph } from '../core/graph.svelte';
-import type { GraphData } from '../core/types';
+import { Graph, type Segment } from '../core/graph';
+import { applyEdit, preparePreview, type RoadEdit } from './placement';
 import { RoadRenderer } from '../rendering/road-renderer';
 import { DANGER_COLOR, HOVER_COLOR, SELECT_COLOR } from '../rendering/editor-palette';
 import { nodeRingGeometry } from '../rendering/node-renderer';
@@ -42,14 +42,7 @@ function dropArrow(editor: Editor, arrow: THREE.Object3D) {
 	disposeHandleObject(arrow);
 }
 
-// The pending roads: `show` lays them into a scratch graph and draws it. Given
-// a copy of the roads they touch (`around`), it lays them in among those and
-// draws only what `lay` names: the pending roads and the joints at the nodes
-// they touch, built as the click will build them. The copied roads are already
-// on the map and aren't drawn again. `point` shows arrows for the way a
-// one-way road runs; `block` turns the roads red where the click would lay
-// nothing. The mode sets the numbers of what is pending (`editor.readout`);
-// they go when the roads do.
+// A separate graph keeps live selections and undo history out of the preview.
 export function roadGhost(editor: Editor) {
 	const renderer = new RoadRenderer(editor.sceneManager.scene, {
 		opacity: GHOST_OPACITY,
@@ -73,14 +66,17 @@ export function roadGhost(editor: Editor) {
 	};
 
 	return {
-		show(lay: (graph: Graph) => Shown | void, around?: GraphData) {
-			graph.clear();
-			if (around) graph.fromJSON(around);
-			const shown = lay(graph);
-			renderer.update(
-				graph,
-				shown ? { roads: new Set(shown.roads), nodes: new Set(shown.nodes) } : undefined
-			);
+		preview(edit: RoadEdit, inspect?: (graph: Graph, road: Segment) => void) {
+			preparePreview(editor, graph, edit);
+			const placed = applyEdit(graph, editor.roadRenderer.derived, edit, (roads) => {
+				if (roads[0]) inspect?.(graph, roads[0]);
+			});
+			const roads = new Set(placed.roads);
+			// A path from sidewalk to sidewalk may leave only the zebra.
+			for (const node of graph.nodes.values())
+				if (node.crosswalk && !editor.graph.nodes.has(node.id)) roads.add(node.crosswalk.road);
+			renderer.update(graph, { roads, nodes: new Set(placed.nodes) });
+			return placed.crossings.map((id) => graph.nodes.get(id)!);
 		},
 		point,
 		block,
@@ -98,11 +94,6 @@ export function roadGhost(editor: Editor) {
 			if (editor.ghost === state) editor.ghost = null;
 		}
 	};
-}
-
-interface Shown {
-	roads: string[];
-	nodes: string[];
 }
 
 // A node ring under the cursor, the size and style of the node the click

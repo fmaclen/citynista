@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { attachShift } from '../src/lib/core/attach';
-import { Graph } from '../src/lib/core/graph.svelte';
+import { Graph } from '../src/lib/core/graph';
 import { PlaceBuilder } from '../src/lib/core/place';
 import type { GraphData } from '../src/lib/core/types';
-import { crossSection, frameAt, offsetPoint, samplePath } from '../src/lib/road-model/geometry';
+import { crossSection, frameAt, offsetPoint } from '../src/lib/road-model/geometry';
 import type { Road } from '../src/lib/road-model/model';
 import { Drawing } from '../src/lib/road-model/drawing';
 
@@ -28,7 +28,7 @@ export function liveShape(data: GraphData) {
 // The road model and its drawing, built the way the editor builds them.
 export function buildModel(graph: GraphData) {
 	const derived = new PlaceBuilder().build(liveShape(graph));
-	const scene = new Drawing(derived.place, derived.geos);
+	const scene = new Drawing(derived.place, derived.roadsById);
 	scene.build();
 	return { derived, scene };
 }
@@ -40,9 +40,9 @@ export function editorDrawing(builder = new PlaceBuilder()) {
 	let scene: Drawing | null = null;
 	return (graph: Graph) => {
 		const derived = builder.build(graph);
-		scene ??= new Drawing(derived.place, derived.geos);
+		scene ??= new Drawing(derived.place, derived.roadsById);
 		scene.place = derived.place;
-		scene.geos = derived.geos;
+		scene.roadsById = derived.roadsById;
 		scene.build();
 		return scene;
 	};
@@ -60,7 +60,7 @@ export function pieces(scene: Drawing) {
 		const node = scene.node(j.id);
 		out.set(`junction:${j.id}`, {
 			ends: j.ends,
-			description: node && { ...node, ends: node.ends.map((e) => ({ ...e, geo: undefined })) }
+			description: node && { ...node, ends: node.ends.map((e) => ({ ...e, road: undefined })) }
 		});
 	}
 	for (const j of scene.place.joints) out.set(`joint:${j.id}`, scene.joint(j.id));
@@ -78,7 +78,7 @@ export function attachedEnd(data: GraphData, segmentId: string, nodeId: string) 
 
 // The middle of a road's cross-section as drawn, at a fraction of its length.
 export function drawnCentre(road: Road, f: number) {
-	const path = samplePath(road);
+	const { path } = road;
 	const d = path.length * f;
 	const frame = frameAt(path, d);
 	const spans = crossSection(road, d);

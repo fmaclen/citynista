@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { createLanesFrom } from '../src/lib/core/lane-template';
+import { createLanesFrom, reverseLanes } from '../src/lib/core/lane-template';
 import type { GraphData, JunctionCrossing, JunctionData, Lane } from '../src/lib/core/types';
 import {
 	area,
@@ -162,6 +162,28 @@ test('two Avenues crossing are signalled; an Avenue crossing a Street gives way 
 	expect(mixed.control['south:start']).toBe('stop');
 });
 
+test('removing through movements updates priority, controls and crossings together', () => {
+	const graph = crossroads(avenue, street);
+	const before = buildModel(graph).derived.junctions.get('c')!;
+	const removed = before.connections.filter(
+		({ from, to }) => [from.road, to.road].sort().join() === 'east,west'
+	);
+	expect(removed).toHaveLength(4);
+	nodeOf(graph, 'c').junction = { removed, control: { 'east:start': 'yield' } };
+	const { derived, scene } = buildModel(graph);
+	const after = derived.junctions.get('c')!;
+	expect(after.control['west:end']).toBe('stop');
+	expect(after.control['east:start']).toBe('yield');
+	expect(
+		derived.crossings
+			.get('c')!
+			.filter((c) => c.on)
+			.map((c) => c.road)
+			.sort()
+	).toEqual(['east', 'north', 'south', 'west']);
+	expect(scene.node('c')!.approaches.find((a) => a.end === 'west:end')?.control).toBe('stop');
+});
+
 test('a controlled junction has a crossing on every arm; one switched off is gone', () => {
 	const on = buildModel(crossroads(avenue, avenue));
 	const crossed = (d: typeof on) =>
@@ -194,15 +216,13 @@ test('a crossing moved past the far end of its road stops short of it', () => {
 function rightTurnLane() {
 	const graph = crossroads(avenue, avenue);
 	const west = segmentOf(graph, 'west');
-	const lanes = avenue();
-	lanes.splice(7, 0, {
+	west.lanes.splice(7, 0, {
 		role: 'vehicle',
 		material: 'asphalt',
 		width: 3.5,
 		direction: 'forward',
 		id: 'l9'
 	});
-	west.lanes = lanes;
 	// Slid half a lane toward its kerb, as a pocket is, so its through lanes
 	// line up with the road beyond.
 	west.offsetStart = 1.75;
@@ -221,6 +241,27 @@ test('a lane added on the kerb side turns right only; the lanes beside it go str
 	expect(from('l9')).toEqual(['south']);
 	expect(from('l6')).toEqual(['east']);
 	expect(from('l5')).toEqual(['east', 'north']);
+});
+
+test('reversing how a turn pocket and its exit were drawn keeps the same paths and sidewalk corners', () => {
+	const graph = rightTurnLane();
+	const paths = () => {
+		const j = buildModel(graph).derived.junctions.get('c')!;
+		const key = (r: { road: string; lane: string }) => r.road + '/' + r.lane;
+		return {
+			traffic: j.connections.map(({ from, to }) => [key(from), key(to)]).sort(),
+			sidewalks: j.walkways.map(({ a, b }) => [key(a), key(b)]).sort()
+		};
+	};
+	const before = paths();
+	for (const id of ['west', 'south']) {
+		const s = segmentOf(graph, id);
+		[s.startNodeId, s.endNodeId] = [s.endNodeId, s.startNodeId];
+		[s.offsetStart, s.offsetEnd] = [-(s.offsetEnd ?? 0), -(s.offsetStart ?? 0)];
+		s.lanes = reverseLanes(s.lanes);
+	}
+	graph.segments.reverse();
+	expect(paths()).toEqual(before);
 });
 
 test('a pocket added across a cut keeps the original lanes even when both runs fit equally well', () => {
@@ -665,10 +706,10 @@ function surfaceAt(scene: Drawing, id: string, p: Pt) {
 
 // The middle of a road's lane (by index) at a distance along it.
 function laneMiddle(scene: Drawing, road: string, lane: number, at: 'start' | 'end') {
-	const geo = scene.geos.get(road)!;
+	const geo = scene.roadsById.get(road)!;
 	const d = at === 'start' ? 0 : geo.path.length;
 	const f = frameAt(geo.path, d);
-	const span = crossSection(geo.road, d)[lane];
+	const span = crossSection(geo, d)[lane];
 	return { p: offsetPoint(f.p, f.n, (span.left + span.right) / 2), t: f.t };
 }
 
@@ -814,7 +855,7 @@ test('a node paves only where lanes carry on: a sidewalk ending there leaves gro
 function offRamp() {
 	const { scene } = buildModel(sceneGraph('off-ramp'));
 	const j = scene.place.junctions.find((x) => x.id === 'm')!;
-	const ends = endsOf(j, scene.geos);
+	const ends = endsOf(j, scene.roadsById);
 	const path = (from: string, to: string) => {
 		const [fr, fl] = from.split(':');
 		const [tr, tl] = to.split(':');
@@ -912,7 +953,7 @@ function curvedTee(lanes?: Lane[]) {
 	}
 	const { scene } = buildModel(graph);
 	const j = scene.place.junctions.find((x) => x.id === 'c')!;
-	const ends = endsOf(j, scene.geos);
+	const ends = endsOf(j, scene.roadsById);
 	const side = ends.find((e) => e.ref.road === 'side')!;
 	const draw = scene.node('c')!;
 	// A point in the side road's frame at its end: metres along it away from
@@ -1311,7 +1352,7 @@ for (const name of ['skewed-four', 'skewed-four-setbacks'])
 	test(`no corner of the ${name} junction cuts inside a road's edge`, () => {
 		const { scene } = buildModel(sceneGraph(name));
 		const j = scene.place.junctions.find((x) => x.id === 'k')!;
-		const ends = endsOf(j, scene.geos);
+		const ends = endsOf(j, scene.roadsById);
 		const outline = outlineOf(ends);
 		const curb = outline.corners.flatMap((c) =>
 			c.pts.flatMap((p, i) => {
@@ -1368,7 +1409,7 @@ const offLine = (p: Pt, pts: Pt[]) =>
 test('an edge line runs the whole curb between two priority roads, at its inset', () => {
 	const { scene } = buildModel(sceneGraph('skewed-priority'));
 	const j = scene.place.junctions.find((x) => x.id === 'k')!;
-	const outline = outlineOf(endsOf(j, scene.geos));
+	const outline = outlineOf(endsOf(j, scene.roadsById));
 	const curb = outline.corners.find(
 		(c) => [c.a, c.b].sort().join() === 'east:start,west:start'
 	)!.pts;

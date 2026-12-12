@@ -1,22 +1,11 @@
-// Roads carried straight across a junction: the ends a road carries on
-// into (`facingOf`), and its lanes laid across as bands and lines (`carry`).
-
 import { area as areaOf, intersect, offset, type Paths, toPath } from './clip';
 import type { Material, Role } from './description';
-import { crossesAny, type Curve, type EndInfo, laneEndOf, lateral } from './ends';
+import { crossesAny, type Route, type EndInfo, lateral } from './ends';
 import { curveBetween, dist, dot, neg, offsetPoint, quad } from './geometry';
+import { NARROW } from './defaults';
 import { laneLines } from './lines';
-import {
-	type Connection,
-	endKey,
-	type Junction,
-	type Lane,
-	type LaneRef,
-	type Pt,
-	isRoadway,
-	isTravel
-} from './model';
-import { type Mark, materialOf } from './road';
+import { type Lane, type LaneRef, type Pt, isRoadway, isTravel } from './model';
+import { type Mark } from './road';
 
 // A line painted across the junction, and the road ends it runs between: it
 // may run on over their roadways, never over another road's.
@@ -38,28 +27,38 @@ export interface Band {
 	bars: Paths;
 }
 
-// The road ends `a` carries straight on into: nearly opposite it and joined
-// to it by connections. Where one of them is about as wide as `a` (the same
-// road carrying on), a narrower one beside it (a ramp or a side road at a
-// slant) only joins it and isn't carried into.
-export function facingOf(a: EndInfo, ends: EndInfo[], connections: Connection[]) {
-	const facing = ends.filter(
-		(e) =>
-			e !== a &&
-			e.lanes.some((l) => isRoadway(l.lane)) &&
-			dot(e.frame.out, a.frame.out) < -0.7 &&
-			connections.some(
-				(c) =>
-					(endKey(c.from) === a.key && endKey(c.to) === e.key) ||
-					(endKey(c.from) === e.key && endKey(c.to) === a.key)
-			)
-	);
-	const wide = facing.filter((e) => roadwayOf(e) >= 0.6 * roadwayOf(a));
-	return wide.length ? wide : facing;
+// Build the physical continuations once from the resolved movements.
+// One wide carriageway can face several branches, but a narrower ramp
+// beside a full continuation only joins it.
+export function carriedRoads(ends: EndInfo[], routes: Route[], free: (end: EndInfo) => boolean) {
+	const facing = new Map<EndInfo, EndInfo[]>();
+	const links = new Map(ends.map((e) => [e, new Set<EndInfo>()]));
+	for (const { fromEnd: a, toEnd: b } of routes) {
+		if (dot(a.frame.out, b.frame.out) >= -0.7) continue;
+		links.get(a)!.add(b);
+		links.get(b)!.add(a);
+	}
+	for (const a of ends) {
+		const far = ends.filter((e) => e.roadway && links.get(a)!.has(e));
+		const wide = far.filter((e) => e.roadway!.width >= 0.6 * (a.roadway?.width ?? 0));
+		facing.set(a, wide.length ? wide : far);
+	}
+	const joinsOnly = (e: EndInfo) =>
+		!e.roadway ||
+		(e.roadway.hi - e.roadway.lo < NARROW &&
+			!facing.get(e)!.some((f) => facing.get(f)!.includes(e)));
+	return [...facing].filter(([a, far]) => {
+		if (!a.roadway || !far.length || !free(a) || !far.every(free)) return false;
+		// Lay a crossing once, from the single road or the smaller key.
+		if (far.length === 1) {
+			const back = facing.get(far[0])!;
+			if (back.length > 1 || (back.length === 1 && far[0].key < a.key)) return false;
+		}
+		return ends.every(
+			(e) => e === a || far.includes(e) || dot(e.frame.out, a.frame.out) > 0.7 || joinsOnly(e)
+		);
+	});
 }
-
-const roadwayOf = (e: EndInfo) =>
-	e.lanes.filter((l) => isRoadway(l.lane)).reduce((s, l) => s + l.right - l.left, 0);
 
 // Hatch bars carried on from road end A: the same slant and the same 4 m
 // rhythm (measured along A's road) as the bars painted on the road.
@@ -98,18 +97,18 @@ const STRAIGHT_ON = Math.cos((10 * Math.PI) / 180);
 export function carry(
 	a: EndInfo,
 	ends: EndInfo[],
-	junction: Junction,
-	others: Curve[],
+	far: EndInfo[],
+	routes: Route[],
 	out: { bands: Band[]; marks: Owned[] }
 ) {
-	const far = facingOf(a, ends, junction.connections);
-	if (!far.length) return false;
-	// Each crossing is laid once: from the side with one road, or from the
-	// smaller key when one road faces one road.
-	if (far.length === 1) {
-		const back = facingOf(far[0], ends, junction.connections);
-		if (back.length > 1 || (back.length === 1 && far[0].key < a.key)) return false;
-	}
+	const others = routes
+		.filter(
+			({ fromEnd: x, toEnd: y }) =>
+				!(x === a && far.includes(y)) &&
+				!(y === a && far.includes(x)) &&
+				dot(neg(x.frame.out), y.frame.out) < Math.cos(Math.PI / 6)
+		)
+		.map((r) => r.curve);
 	// Lanes are put side by side across A's line, a far road's lanes each at
 	// its place across its own end, lined up with A's: where the road runs
 	// nearly straight on, by where its end lies across A's line; round a
@@ -127,36 +126,37 @@ export function carry(
 		const measured = dot({ x: end.frame.p.x - a.frame.p.x, y: end.frame.p.y - a.frame.p.y }, n);
 		if (dot(into, end.frame.out) > STRAIGHT_ON) return { shift: measured, sign };
 		const gaps: number[] = [];
-		for (const c of junction.connections) {
-			const from = laneEndOf(ends, c.from);
-			const to = laneEndOf(ends, c.to);
-			if (!from || !to || !isTravel(from.lane.lane)) continue;
-			const [near, there] =
-				from.end === a && to.end === end
-					? [from, to]
-					: to.end === a && from.end === end
-						? [to, from]
-						: [];
-			if (near && there)
-				gaps.push(lateral(a, near.lane.point) - sign * lateral(end, there.lane.point));
+		for (const { fromEnd, toEnd, curve, travel } of routes) {
+			if (!travel) continue;
+			if (fromEnd === a && toEnd === end)
+				gaps.push(lateral(a, curve.from.point) - sign * lateral(end, curve.to.point));
+			if (toEnd === a && fromEnd === end)
+				gaps.push(lateral(a, curve.to.point) - sign * lateral(end, curve.from.point));
 		}
 		return {
 			shift: gaps.length ? gaps.reduce((s, g) => s + g, 0) / gaps.length : measured,
 			sign
 		};
 	};
+	const frames = new Map([a, ...far].map((e) => [e, frameOf(e)]));
 	const inFrame = (end: EndInfo) =>
 		end.lanes.map((l) => {
-			const { shift, sign } = frameOf(end);
+			const { shift, sign } = frames.get(end)!;
 			const c = shift + sign * lateral(end, l.point);
 			const w = l.right - l.left;
 			const flow = end === a ? l.flow : l.flow === 'in' ? 'out' : l.flow === 'out' ? 'in' : l.flow;
-			const dir: Lane['dir'] = isTravel(l.lane)
+			const dir: Lane['direction'] = isTravel(l.lane)
 				? (flow === 'out') === (a.ref.end === 'start')
-					? 'fwd'
-					: 'back'
-				: l.lane.dir;
-			return { lane: { ...l.lane, dir }, left: c - w / 2, right: c + w / 2, end, own: l };
+					? 'forward'
+					: 'backward'
+				: l.lane.direction;
+			return {
+				lane: { ...l.lane, direction: dir },
+				left: c - w / 2,
+				right: c + w / 2,
+				end,
+				own: l
+			};
 		});
 	const near = inFrame(a).sort((p, q) => p.left - q.left);
 	const other = far.flatMap(inFrame).sort((p, q) => p.left - q.left);
@@ -169,10 +169,10 @@ export function carry(
 		const groups: { kind: string; items: typeof near }[] = [];
 		for (const s of list) {
 			const kind = isTravel(s.lane)
-				? `${s.lane.kind}:${s.lane.dir}`
-				: s.lane.kind === 'buffer'
-					? `buffer:${s.lane.surface === 'hatch' ? 'hatch' : 'raised'}`
-					: s.lane.kind;
+				? `${s.lane.role}:${s.lane.direction}`
+				: s.lane.role === 'buffer'
+					? `buffer:${s.lane.material === 'asphalt' ? 'hatch' : 'raised'}`
+					: s.lane.role;
 			// Side by side lanes of one kind (travel lanes going one way, say)
 			// are one group, so a road gaining a lane across the junction (an
 			// acceleration lane) still carries on.
@@ -207,10 +207,9 @@ export function carry(
 		-0.3
 	);
 	for (const e of ends) {
-		if (e === a || far.includes(e) || !e.lanes.some((l) => isRoadway(l.lane))) continue;
-		const roadway = e.lanes.filter((l) => isRoadway(l.lane));
-		const lo = offsetPoint(e.frame.p, e.frame.n, Math.min(...roadway.map((l) => l.left)));
-		const hi = offsetPoint(e.frame.p, e.frame.n, Math.max(...roadway.map((l) => l.right)));
+		if (e === a || far.includes(e) || !e.roadway) continue;
+		const lo = offsetPoint(e.frame.p, e.frame.n, e.roadway.lo);
+		const hi = offsetPoint(e.frame.p, e.frame.n, e.roadway.hi);
 		if (
 			intersect(span, [
 				toPath([lo, hi, offsetPoint(hi, e.frame.out, 0.05), offsetPoint(lo, e.frame.out, 0.05)])
@@ -242,13 +241,13 @@ export function carry(
 			)
 		);
 		if (cut) return;
-		const surface = g.items[0].lane.surface;
+		const surface = g.items[0].lane.material;
 		const l = ga[i - 1]?.items[0].lane;
 		const r = ga[i + 1]?.items[0].lane;
-		const opposing = !!(l && r && isTravel(l) && isTravel(r) && l.dir !== r.dir);
+		const opposing = !!(l && r && isTravel(l) && isTravel(r) && l.direction !== r.direction);
 		const reach = Math.max(...left.map((q) => dist(q, aL)), 1);
 		const bars =
-			surface === 'hatch'
+			surface === 'asphalt'
 				? intersect(
 						hatchBars(a, g.items[0].left, g.items[g.items.length - 1].right, reach),
 						poly
@@ -257,12 +256,12 @@ export function carry(
 		out.bands.push({
 			lane: g.items[0].own.ref,
 			role:
-				surface === 'hatch'
+				surface === 'asphalt'
 					? 'lane'
 					: surface === 'grass' || surface === 'concrete'
 						? 'median'
 						: 'verge',
-			material: materialOf(surface),
+			material: surface,
 			left,
 			right,
 			line: opposing ? 'yellow' : 'white',
@@ -294,7 +293,7 @@ export function carry(
 		const p = offsetPoint(a.frame.p, a.frame.n, m.o);
 		// The far mark sits on whichever far road spans its offset.
 		const host = other.find((s) => o >= s.left - 0.3 && o <= s.right + 0.3)?.end ?? far[0];
-		const { shift, sign } = frameOf(host);
+		const { shift, sign } = frames.get(host)!;
 		const q = offsetPoint(host.frame.p, host.frame.n, sign * (o - shift));
 		const pts = along(p, q, host.frame.run);
 		// A line only carries on where no turning traffic crosses it.

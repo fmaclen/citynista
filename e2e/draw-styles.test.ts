@@ -1,3 +1,4 @@
+import { pathEnds, type RoadPath } from '../src/lib/geometry/alignment';
 import { expect, test, type Page } from '@playwright/test';
 import {
 	expectSelectMode,
@@ -309,7 +310,7 @@ test.describe('Attach points', () => {
 
 test.describe('Draw preview', () => {
 	type Model = {
-		roads: { id: string; points: { x: number; y: number }[] }[];
+		roads: { id: string; path: RoadPath }[];
 		junctions: { id: string; connections: unknown[] }[];
 	};
 	const ghostModel = (page: Page) =>
@@ -343,7 +344,7 @@ test.describe('Draw preview', () => {
 			Math.hypot(p.x - q.x, p.y - q.y) < 0.05;
 		const scene = new Set(['seam-one', 'seam-two', 'widen-wide', 'widen-narrow', 'lone']);
 		const added = (m: Model) => m.roads.find((r) => !scene.has(r.id));
-		const ends = (r: Model['roads'][number] | undefined) => [r!.points[0], r!.points.at(-1)!];
+		const ends = (r: Model['roads'][number] | undefined) => pathEnds(r!.path);
 		// The new road and the road it joins end where the click left them.
 		for (const pick of [added, (m: Model) => m.roads.find((r) => r.id === 'lone')]) {
 			const [g0, g1] = ends(pick(ghost));

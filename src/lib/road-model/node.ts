@@ -1,3 +1,4 @@
+import type { Material } from './description';
 // Nodes: road ends with their connections, walkways and approach controls,
 // which core/place.ts works out on every build (`defaults` in defaults.ts,
 // with the user's edits at the node on top); `describeJunction` describes
@@ -13,7 +14,7 @@
 // corners.ts), never as sidewalk.
 
 import { approachesOf, endCut } from './approach';
-import { type Band, carry, facingOf, type Owned } from './carry';
+import { type Band, carry, carriedRoads, type Owned } from './carry';
 import {
 	area as areaOf,
 	fromPath,
@@ -37,7 +38,7 @@ import {
 	STRIPE,
 	stripesOver
 } from './corners';
-import { continuingPairs, joinsOnly, sameLanes } from './defaults';
+import { sameLanes } from './defaults';
 import type {
 	Crossing,
 	EndCut,
@@ -50,9 +51,9 @@ import {
 	band,
 	connectionCurve,
 	crossesAny,
-	type Curve,
 	type EndInfo,
 	type LaneEnd,
+	type Route,
 	laneEndOf,
 	lateral,
 	linkSides
@@ -72,19 +73,10 @@ import {
 	TAPER
 } from './geometry';
 import { INSET, laneLines, linesBeside, pathLines } from './lines';
-import {
-	type Connection,
-	type Junction,
-	type Pt,
-	type Surface,
-	isRaised,
-	isRoadway,
-	isTravel,
-	laneKey
-} from './model';
+import { type Junction, type Pt, isHatched, isRaised, isRoadway, isTravel, laneKey } from './model';
 import { type Curb, laneEdges, type Outline, outlineOf, outlinesAcross } from './outline';
 import { LINE, MIN_PIECE } from './paint';
-import { alongOf, barColour, hatchBar, materialOf, roleOf } from './road';
+import { alongOf, barColour, hatchBar, roleOf } from './road';
 
 // How far past an edge line a path counts as lying beside it: just past
 // its lane's edge, and a little further.
@@ -148,15 +140,6 @@ const groundOf = (b: Band, faults: Pt[], stripe = STRIPE): Ground => {
 // hair closer than half a stroke for metres.
 const GRAZE = 0.005;
 
-// A connection's path across a node.
-interface Route {
-	c: Connection;
-	curve: Curve;
-	fromEnd: EndInfo;
-	toEnd: EndInfo;
-	travel: boolean;
-}
-
 // What crosses a node's paving and lies round it.
 interface Across {
 	surfaces: Ground[];
@@ -180,7 +163,7 @@ const SLIVER = 0.002;
 export function describeJunction(
 	junction: Junction,
 	ends: EndInfo[],
-	paving: Surface
+	paving: Material
 ): NodeDescription {
 	const faults: Pt[] = [];
 	const sides = linkSides(junction, ends);
@@ -194,7 +177,7 @@ export function describeJunction(
 		const curve = sides
 			? connectionCurve(a.lane, a.end, b.lane, b.end, TAPER.STEPS)
 			: connectionCurve(a.lane, a.end, b.lane, b.end);
-		routes.push({ c, curve, fromEnd: a.end, toEnd: b.end, travel: isTravel(a.lane.lane) });
+		routes.push({ curve, fromEnd: a.end, toEnd: b.end, travel: isTravel(a.lane.lane) });
 	}
 	// Across a node of two sides the curbs are the outermost edges of the
 	// roadway lanes (car lanes and hatching) that connect across between each
@@ -231,7 +214,7 @@ export function describeJunction(
 		? toRings(open(subtract(asphalt, across.banded), SLIVER), faults, 0, mouths)
 		: rings;
 	const surfaces: Ground[] = [
-		{ role: 'paving', material: materialOf(paving), shape: bare },
+		{ role: 'paving', material: paving, shape: bare },
 		...across.surfaces
 	];
 	return {
@@ -244,7 +227,12 @@ export function describeJunction(
 		paths: routes.map(({ curve }) => ({
 			from: curve.from.ref,
 			to: curve.to.ref,
-			kind: curve.from.lane.kind,
+			kind:
+				curve.from.lane.role === 'vehicle'
+					? 'drive'
+					: curve.from.lane.role === 'pedestrian'
+						? 'walk'
+						: 'buffer',
 			line: curve.points,
 			widths: curve.widths
 		})),
@@ -254,7 +242,7 @@ export function describeJunction(
 		crossings: across.crossings,
 		approaches: across.approaches,
 		cuts: new Map<string, EndCut>(
-			ends.map((e) => [e.key, endCut(junction, e.geo, e.ref.end, across.cut(e))])
+			ends.map((e) => [e.key, endCut(junction, e.road, e.ref.end, across.cut(e))])
 		),
 		faults
 	};
@@ -313,15 +301,15 @@ function rhythm(left: Pt[], right: Pt[], end: EndInfo, lane: LaneEnd, atStart: b
 	// The road's bars lie every 4 m from a phase set by where it starts
 	// (describeRoad); along the band they run on past its end, or back
 	// before its start.
-	const path = end.geo.path;
-	const t0 = frameAt(path, 0).t;
-	const phase = (((path.pts[0].x * t0.x + path.pts[0].y * t0.y) % 4) + 4) % 4;
+	const path = end.road.path;
+	const { p: start, t: t0 } = frameAt(path, 0);
+	const phase = (((start.x * t0.x + start.y * t0.y) % 4) + 4) % 4;
 	const forward = end.ref.end === 'end';
 	const offset = forward ? (4 - phase - path.length) % 4 : (phase - 4) % 4;
 	const grid: number[] = [];
 	for (let d = (((offset % 4) + 4) % 4) - 8; d < total + 4; d += 4) grid.push(d);
 	const slant = forward ? 0.8 * w : -0.8 * w;
-	const { road } = end.geo;
+	const { road } = end;
 	const span = crossSection(road, 0).find((x) => x.lane.id === lane.lane.id)!;
 	return {
 		total,
@@ -425,27 +413,28 @@ function lanesAcross(
 			return {
 				lane: lane.ref,
 				role: roleOf(end.lanes, k),
-				material: materialOf(lane.lane.surface),
+				material: lane.lane.material,
 				left: l,
 				right: r1,
 				line: barColour(end.lanes, k),
-				bars:
-					lane.lane.surface === 'hatch'
-						? intersect(barsAlong(left, right, end, lane, end === x.end, far), [
-								toPath([...l, ...[...r1].reverse()])
-							]).filter((bar) => Math.abs(areaOf(bar)) > 0.3)
-						: [],
+				bars: isHatched(lane.lane)
+					? intersect(barsAlong(left, right, end, lane, end === x.end, far), [
+							toPath([...l, ...[...r1].reverse()])
+						]).filter((bar) => Math.abs(areaOf(bar)) > 0.3)
+					: [],
 				// Any lane vehicles drive on, one-way or two-way.
-				car: r.curve.from.lane.kind === 'drive'
+				car: r.curve.from.lane.role === 'vehicle'
 			};
 		};
 		const surface = (at: typeof x) =>
-			`${roleOf(at.end.lanes, at.end.lanes.indexOf(at.lane))}|${at.lane.lane.surface}`;
+			`${roleOf(at.end.lanes, at.end.lanes.indexOf(at.lane))}|${at.lane.lane.material}`;
 		if (surface(x) === surface(y)) bands.push(part(from, 0, steps, to));
 		else bands.push(part(x, 0, split), part(y, split, steps));
 	}
 	const driven = routes.filter((r) => r.travel && r.fromEnd !== r.toEnd);
-	const walked = routes.filter((r) => r.curve.from.lane.kind === 'walk' && r.fromEnd !== r.toEnd);
+	const walked = routes.filter(
+		(r) => r.curve.from.lane.role === 'pedestrian' && r.fromEnd !== r.toEnd
+	);
 	const { lines, seams } =
 		ends.length > 2
 			? linesBeside(driven, walked)
@@ -456,7 +445,9 @@ function lanesAcross(
 	// Where car lanes cut through a sidewalk carried across, it carries on
 	// over them as a crossing (crossingOver in corners.ts), its stripes laid
 	// along the path nearest each piece of it; every line stops at it.
-	const driving = routes.filter((r) => r.curve.from.lane.kind === 'drive' && r.fromEnd !== r.toEnd);
+	const driving = routes.filter(
+		(r) => r.curve.from.lane.role === 'vehicle' && r.fromEnd !== r.toEnd
+	);
 	const crossings: Crossing[] = [];
 	for (const r of walked) {
 		const from = { end: r.fromEnd, lane: r.curve.from };
@@ -487,7 +478,7 @@ function lanesAcross(
 		});
 		crossings.push(
 			crossingOver(
-				`${laneKey(r.c.from)}~${laneKey(r.c.to)}`,
+				`${laneKey(r.curve.from.ref)}~${laneKey(r.curve.to.ref)}`,
 				r.curve.points,
 				over,
 				union(stripes),
@@ -594,30 +585,11 @@ function roadsMeeting(
 	resolved: Route[],
 	faults: Pt[]
 ): Across {
-	// Carry roads straight across where nothing but side roads that only join
-	// them (joinsOnly) meets them and nobody has to stop.
 	const out = { bands: [] as Band[], marks: [] as Owned[] };
 	const carriedEnds = new Set<string>();
-	for (const a of ends) {
-		if (!a.lanes.some((l) => isRoadway(l.lane))) continue;
-		if ((junction.control[a.key] ?? 'none') !== 'none') continue;
-		const facing = facingOf(a, ends, junction.connections);
-		if (facing.some((e) => (junction.control[e.key] ?? 'none') !== 'none')) continue;
-		const rest = ends.filter(
-			(e) => e !== a && !facing.includes(e) && dot(e.frame.out, a.frame.out) <= 0.7
-		);
-		if (rest.some((e) => !joinsOnly(e, ends, junction.connections))) continue;
-		// Traffic turning across it; the road's own, following it round a
-		// bend, isn't.
-		const own = (r: (typeof resolved)[number]) =>
-			(r.fromEnd === a && facing.includes(r.toEnd)) ||
-			(r.toEnd === a && facing.includes(r.fromEnd));
-		const turning = resolved
-			.filter(
-				(r) => !own(r) && dot(neg(r.fromEnd.frame.out), r.toEnd.frame.out) < Math.cos(Math.PI / 6)
-			)
-			.map((r) => r.curve);
-		if (carry(a, ends, junction, turning, out)) {
+	const free = (e: EndInfo) => (junction.control[e.key] ?? 'none') === 'none';
+	for (const [a, facing] of carriedRoads(ends, resolved, free)) {
+		if (carry(a, ends, facing, resolved, out)) {
 			carriedEnds.add(a.key);
 			for (const e of facing) carriedEnds.add(e.key);
 		}
@@ -628,11 +600,11 @@ function roadsMeeting(
 	// (lines.ts) with right of way added: traffic from an approach that stops,
 	// yields or has signals gives way to the road, so its paths never break
 	// the road's lines; a path from another approach nobody controls does.
-	const free = (e: EndInfo) => (junction.control[e.key] ?? 'none') === 'none';
 	const linesOn = new Set<string>();
-	for (const { pair, priority } of continuingPairs(ends, junction.connections)) {
-		const [a, b] = pair;
-		if (!priority || carriedEnds.has(a.key) || !free(a) || !free(b)) continue;
+	for (const [from, to] of junction.priority) {
+		const a = ends.find((e) => e.key === from);
+		const b = ends.find((e) => e.key === to);
+		if (!a || !b || carriedEnds.has(a.key) || !free(a) || !free(b)) continue;
 		const through = (r: (typeof resolved)[number]) =>
 			(r.fromEnd === a && r.toEnd === b) || (r.fromEnd === b && r.toEnd === a);
 		// Dashes between the road's lanes going the same way, unless a path
@@ -679,7 +651,7 @@ function roadsMeeting(
 			);
 			const beside = union([
 				...resolved
-					.filter((r) => !through(r) && r.curve.from.lane.kind === 'drive')
+					.filter((r) => !through(r) && r.curve.from.lane.role === 'vehicle')
 					.map((r) => band(r.curve).path),
 				...mouths
 			]);

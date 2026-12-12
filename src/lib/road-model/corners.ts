@@ -28,10 +28,10 @@ const IN_LINE = 0.98;
 // A road end's outer edge on the side facing `toward`, from the end out
 // along the road, if the lane on that edge is grass.
 function facingEdge(end: EndInfo, toward: Pt) {
-	const length = end.geo.path.length;
+	const length = end.road.path.length;
 	const depth = Math.min(length, 80);
 	const [from, to] = end.ref.end === 'start' ? [0, depth] : [length - depth, length];
-	let rows = roadRows(end.geo.road, end.geo.path, from, to);
+	let rows = roadRows(end.road, from, to);
 	if (end.ref.end === 'end') rows = [...rows].reverse();
 	const out: Pt[] = [];
 	for (const row of rows) {
@@ -39,7 +39,7 @@ function facingEdge(end: EndInfo, toward: Pt) {
 		if (spans.length === 0) return null;
 		const side = (toward.x - row.p.x) * row.n.x + (toward.y - row.p.y) * row.n.y;
 		const edge = side >= 0 ? spans[spans.length - 1] : spans[0];
-		if (edge.lane.surface !== 'grass' || !isRaised(edge.lane)) return null;
+		if (edge.lane.material !== 'grass' || !isRaised(edge.lane)) return null;
 		out.push(offsetPoint(row.p, row.n, side >= 0 ? edge.right : edge.left));
 	}
 	return out.length >= 2 ? out : null;
@@ -48,10 +48,10 @@ function facingEdge(end: EndInfo, toward: Pt) {
 // The strips of a road end's lanes (those `keep` keeps) over its last
 // `depth` metres, as one.
 export function nearEnd(end: EndInfo, depth: number, keep: (lane: Lane) => boolean) {
-	const length = end.geo.path.length;
+	const length = end.road.path.length;
 	const [from, to] =
 		end.ref.end === 'start' ? [0, Math.min(length, depth)] : [Math.max(0, length - depth), length];
-	const rows = roadRows(end.geo.road, end.geo.path, from, to);
+	const rows = roadRows(end.road, from, to);
 	return union([...laneStrips(rows, keep).values()].map(toPath));
 }
 
@@ -280,12 +280,6 @@ export function crossingOver(
 	};
 }
 
-// The edges across a road end of its roadway (a road end with a curb has one).
-function roadwayOf(e: EndInfo) {
-	const roadway = e.lanes.filter((l) => isRoadway(l.lane));
-	return [Math.min(...roadway.map((l) => l.left)), Math.max(...roadway.map((l) => l.right))];
-}
-
 // Zebra stripes for a piece of road a walkway crosses (its corners,
 // `piece`), laid along the traffic there: square to the way the traffic runs
 // (`along`, with `across` to its side, both from `origin`), a bar every
@@ -350,12 +344,10 @@ export function cornersOf(
 			const eb = facingEdge(b, a.frame.p);
 			if (!ea || !eb) continue;
 			const gap = dist(ea[0], eb[0]);
+			const together = [...nearEnd(a, 80, () => true), ...nearEnd(b, 80, () => true)];
 			const fill = subtract(
-				intersect(
-					[toPath([...ea, ...[...eb].reverse()])],
-					offset(union([...nearEnd(a, 80, () => true), ...nearEnd(b, 80, () => true)]), gap / 2 + 1)
-				),
-				union([...nearEnd(a, 80, () => true), ...nearEnd(b, 80, () => true), ...asphalt])
+				intersect([toPath([...ea, ...[...eb].reverse()])], offset(union(together), gap / 2 + 1)),
+				union([...together, ...asphalt])
 			);
 			verges.push(...fill);
 		}
@@ -496,7 +488,7 @@ export function cornersOf(
 		const over: Paths = [];
 		const stripes: Paths = [];
 		mouths.forEach((e, i) => {
-			const [lo, hi] = roadwayOf(e);
+			const { lo, hi } = e.roadway!;
 			const at = (along: number, across: number) =>
 				offsetPoint(offsetPoint(e.frame.p, e.frame.out, along), e.frame.n, across);
 			const box = (d: number, from: number, to: number) =>

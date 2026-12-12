@@ -179,10 +179,15 @@ test('pasting a footpath across a street creates a crossing and joins both ends'
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('ControlOrMeta+v');
 	await canvas.hover({ position: pos(40, 0) });
+	const preview = await ghost(page);
+	expect((await liveGraph(page)).nodes.some((n) => n.crosswalk)).toBe(false);
 	await canvas.click({ position: pos(40, 0) });
 	const after = await liveGraph(page);
 	const bands = after.nodes.filter((n) => n.crosswalk);
 	expect(bands).toHaveLength(1);
+	expect(preview.nodes.filter((n) => n.crosswalk || n.joined)).toEqual(
+		after.nodes.filter((n) => n.crosswalk || n.joined)
+	);
 	expect(bands[0].crosswalk?.road).toBe('street');
 	expect(
 		after.nodes

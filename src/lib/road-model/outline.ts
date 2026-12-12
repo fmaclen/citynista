@@ -1,20 +1,9 @@
 // A node's curb outline: each road end's curb points, the corner curves
 // between neighbouring ends, and the mouth straight across each roadway.
 
-import { angleOf, centreOf, type EndInfo, type LaneEnd, lateral } from './ends';
+import { perimeter, type EndInfo, type LaneEnd, lateral } from './ends';
 import { cubic, curveBetween, dedupe, dist, dot, neg, offsetPoint, TAPER } from './geometry';
-import { type Pt, isRoadway } from './model';
-
-// The curb outline's corners: one between each pair of neighbouring road
-// ends with a roadway (of the lanes `counts` keeps), by angle round the
-// junction.
-function cornersOf(ends: EndInfo[], counts: Counts) {
-	const kerbed = ends.filter((e) => e.lanes.some((l) => isRoadway(l.lane) && counts(l)));
-	const centre = centreOf(kerbed);
-	const sorted = [...kerbed].sort((a, b) => angleOf(a, centre) - angleOf(b, centre));
-	if (sorted.length < 2) return [];
-	return sorted.map((a, i) => ({ a: a.key, b: sorted[(i + 1) % sorted.length].key }));
-}
+import { type Pt } from './model';
 
 // A road end's curb points: either edge of its roadway, and which of them
 // comes first going round the junction.
@@ -41,51 +30,31 @@ const OVERLAP = 1;
 // Which of a road end's lanes its curbs are read from.
 type Counts = (lane: LaneEnd) => boolean;
 
-function curbsOf(ends: EndInfo[], counts: Counts) {
-	const kerbed = ends.filter((e) => e.lanes.some((l) => isRoadway(l.lane) && counts(l)));
-	const centre = centreOf(kerbed);
+function curbsOf(ends: EndInfo[], counts?: Counts) {
 	const curbs = new Map<string, Curb>();
-	for (const end of kerbed) {
-		const roadway = end.lanes.filter((l) => isRoadway(l.lane) && counts(l));
-		const loLane = roadway.reduce((a, b) => (b.left < a.left ? b : a));
-		const hiLane = roadway.reduce((a, b) => (b.right > a.right ? b : a));
-		const lo = offsetPoint(end.frame.p, end.frame.n, loLane.left);
-		const hi = offsetPoint(end.frame.p, end.frame.n, hiLane.right);
-		// The mouth: across every lane between the curbs, through each lane's
-		// edges.
-		const across = end.lanes.filter(
-			(l) => l.left >= loLane.left - 0.01 && l.right <= hiLane.right + 0.01
-		);
-		const mouthLoHi: Pt[] = [];
-		for (const l of across) {
-			mouthLoHi.push(
+	for (const { end, lo, hi, left, right, rightLeads } of perimeter(ends, counts)) {
+		const mouth: Pt[] = [];
+		for (const l of end.lanes) {
+			if (l.left < lo - 0.01 || l.right > hi + 0.01) continue;
+			mouth.push(
 				offsetPoint(end.frame.p, end.frame.n, l.left),
 				offsetPoint(end.frame.p, end.frame.n, l.right)
 			);
 		}
-		const rel = (p: Pt) => {
-			let d = Math.atan2(p.y - centre.y, p.x - centre.x) - angleOf(end, centre);
-			while (d > Math.PI) d -= 2 * Math.PI;
-			while (d <= -Math.PI) d += 2 * Math.PI;
-			return d;
-		};
-		const hiLeads = rel(hi) > rel(lo);
-		const top = Math.max(...roadway.map((l) => l.right));
-		const bottom = Math.min(...roadway.map((l) => l.left));
-		const bareHi = !end.lanes.some((l) => l.left >= top - 0.01);
-		const bareLo = !end.lanes.some((l) => l.right <= bottom + 0.01);
+		const bareHi = !end.lanes.some((l) => l.left >= hi - 0.01);
+		const bareLo = !end.lanes.some((l) => l.right <= lo + 0.01);
 		curbs.set(end.key, {
 			end,
-			lo,
-			hi,
-			leave: hiLeads ? hi : lo,
-			arrive: hiLeads ? lo : hi,
-			mouth: dedupe(hiLeads ? mouthLoHi : [...mouthLoHi].reverse()),
-			bareLeave: hiLeads ? bareHi : bareLo,
-			bareArrive: hiLeads ? bareLo : bareHi
+			lo: left,
+			hi: right,
+			leave: rightLeads ? right : left,
+			arrive: rightLeads ? left : right,
+			mouth: dedupe(rightLeads ? mouth : mouth.reverse()),
+			bareLeave: rightLeads ? bareHi : bareLo,
+			bareArrive: rightLeads ? bareLo : bareHi
 		});
 	}
-	return { curbs, centre };
+	return curbs;
 }
 
 // A curb's points less those within `gap` of the point before, ending
@@ -244,13 +213,14 @@ export function laneEdges(
 export function outlineOf(
 	ends: EndInfo[],
 	sides: [EndInfo[], EndInfo[]] | null = null,
-	counts: Counts = () => true
+	counts?: Counts
 ): Outline {
-	const { curbs } = curbsOf(ends, counts);
+	const curbs = curbsOf(ends, counts);
+	const cycle = [...curbs.values()];
 	const corners: Outline['corners'] = [];
-	for (const c of cornersOf(ends, counts)) {
-		const a = curbs.get(c.a)!;
-		const b = curbs.get(c.b)!;
+	for (let i = 0; cycle.length > 1 && i < cycle.length; i++) {
+		const a = cycle[i];
+		const b = cycle[(i + 1) % cycle.length];
 		const first = sides?.[0].includes(a.end);
 		const { pts, lead } =
 			!sides || first === sides[0].includes(b.end)
@@ -261,7 +231,7 @@ export function outlineOf(
 							: edgeAcross(b.arrive, b.end, a.leave, a.end, TAPER.STEPS).reverse(),
 						lead: none
 					};
-		corners.push({ a: c.a, b: c.b, pts, lead });
+		corners.push({ a: a.end.key, b: b.end.key, pts, lead });
 	}
 	// Each corner ends where the next end's mouth begins; the mouth runs on
 	// across to where the next corner leaves.

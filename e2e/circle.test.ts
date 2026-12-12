@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { GraphData, SegmentData } from '../src/lib/core/types';
-import { openEditor, openScene, liveGraph, screenAt, toScreen } from './app';
+import { openGraph, openEditor, openScene, liveGraph, screenAt, toScreen } from './app';
+import { createLanesFrom } from '../src/lib/core/lane-template';
 import { nodeOf } from '../unit/model';
 
 // Twice the signed area of the closed chain the segments make, walked start
@@ -273,9 +274,68 @@ test.describe('Circle tool', () => {
 		// pieces of at most 45°: 4 + 3 + 3.
 		expect(data.segments.length).toBe(16);
 		// The laid ring's nodes are the ghost's.
-		expect(ghost.nodes.length).toBe(10);
+		expect(ghost.nodes.filter((n) => Math.abs(Math.hypot(n.x, n.y) - 20) < 0.05)).toHaveLength(10);
+		expect(ghost.segments).toEqual(data.segments);
 		for (const g of ghost.nodes) {
 			expect(data.nodes.some((n) => Math.hypot(n.x - g.x, n.y - g.y) < 0.01)).toBe(true);
 		}
 	});
 });
+
+for (const preset of ['Street', 'Path']) {
+	test(`a ${preset} circle previews both crossings of a shifted street`, async ({ page }, info) => {
+		// The street runs along y=0, with its underlying axis 16 m away.
+		// The cursor puts a ring seam exactly on the street.
+		await openGraph(
+			page,
+			{
+				nodes: [
+					{ id: 'a', x: -120, y: -16 },
+					{ id: 'b', x: 120, y: -16 }
+				],
+				segments: [
+					{
+						id: 'host',
+						startNodeId: 'a',
+						endNodeId: 'b',
+						offsetStart: 16,
+						offsetEnd: 16,
+						lanes: createLanesFrom('street')
+					}
+				]
+			},
+			'topdown&model&cam=0,0,4'
+		);
+		const canvas = page.locator('canvas'),
+			at = screenAt(4);
+		await page.locator('nav').getByRole('button', { name: preset, exact: true }).click();
+		await page.getByRole('button', { name: 'Circle', exact: true }).click();
+		await canvas.click({ position: at(0, 0), force: true });
+		const position = at(50, 0);
+		await canvas.hover({ position, force: true });
+		const preview = await page.evaluate(() =>
+			(window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph()
+		);
+		expect((await liveGraph(page)).segments).toHaveLength(1);
+		await page.screenshot({ path: info.outputPath('circle-preview.png') });
+		await canvas.click({ position, force: true });
+		const data = await liveGraph(page);
+		expect(data).toEqual(preview);
+		const degree = (id: string) =>
+			data.segments.filter((s) => s.startNodeId === id || s.endNodeId === id).length;
+		const cuts = data.nodes.filter((n) => (preset === 'Street' ? degree(n.id) === 4 : n.crosswalk));
+		expect(cuts).toHaveLength(2);
+		for (const n of cuts) {
+			expect(Math.abs(n.x)).toBeCloseTo(50, 4);
+			expect(n.y).toBeCloseTo(0, 4);
+			if (preset === 'Path') {
+				const ends = data.nodes.filter(
+					(p) => p.joined && 'crosswalk' in p.joined && p.joined.crosswalk === n.id
+				);
+				expect(ends.map((p) => p.joined!.side).sort()).toEqual(['left', 'right']);
+				for (const end of ends) expect(degree(end.id)).toBe(1);
+			}
+		}
+		await page.screenshot({ path: info.outputPath('circle-result.png') });
+	});
+}

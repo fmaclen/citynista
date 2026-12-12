@@ -81,9 +81,9 @@ test('a crossing stored on a node no road ends at is not drawn, before or after 
 		]
 	});
 	const builder = new PlaceBuilder();
-	expect(builder.build(graph).geos.get('street')!.road.crossings ?? []).toHaveLength(0);
+	expect(builder.build(graph).roadsById.get('street')!.crossings ?? []).toHaveLength(0);
 	graph.deleteNode('loose');
-	expect(builder.build(graph).geos.get('street')!.road.crossings ?? []).toHaveLength(0);
+	expect(builder.build(graph).roadsById.get('street')!.crossings ?? []).toHaveLength(0);
 });
 
 test('a node dragged to a place directly or by a detour draws the same there', () => {
@@ -155,6 +155,12 @@ test('a ramp bent into the road it joins goes with the same side when the whole 
 		.map((c) => `${c.to.road}:${c.to.lane}`);
 	expect(into).toEqual(['south:l4']);
 	expect(check(scene)).toEqual([]);
+});
+
+test('a shallow ramp leaves no gap along the through lane as they part', () => {
+	const data = readScene('attached-ramp');
+	Object.assign(segmentOf(data, 'ramp'), { controlX: -15.5, controlY: -87 });
+	expect(check(buildModel(data).scene)).toEqual([]);
 });
 
 test('a ramp that never gets clear of the roads it joins goes with the side it arrives on', () => {
@@ -252,4 +258,37 @@ test('a road with different shifts at its two ends tapers the same however it go
 	expect(pieces(draw(graph))).toEqual(fresh(graph));
 	// Building it again changes nothing: one build settled it.
 	expect(pieces(draw(graph))).toEqual(fresh(graph));
+});
+
+test('a bend uses the same space and lane pairings whether drawn in place or offset to it', () => {
+	const bend = (offset: number) => {
+		const graph = liveShape({
+			nodes: [
+				{ id: 'corner', x: 0, y: 20 - offset },
+				{ id: 'east', x: 100, y: 20 - offset },
+				{ id: 'north', x: 0, y: -30 }
+			],
+			segments: [
+				{
+					id: 'main',
+					startNodeId: 'corner',
+					endNodeId: 'east',
+					lanes: Array.from({ length: 4 }, () => createLanesFrom('lane')[0]),
+					offsetStart: offset,
+					offsetEnd: offset
+				},
+				{
+					id: 'branch',
+					startNodeId: 'corner',
+					endNodeId: 'north',
+					lanes: createLanesFrom('street'),
+					startOrigin: { x: 0, y: offset }
+				}
+			]
+		});
+		const builder = new PlaceBuilder();
+		const trims = trimsAt(builder, graph, 'corner');
+		return { trims, connections: builder.build(graph).junctions.get('corner')!.connections };
+	};
+	expect(bend(20)).toEqual(bend(0));
 });

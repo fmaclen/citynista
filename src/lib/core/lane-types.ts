@@ -10,5 +10,10 @@ export const MATERIAL_COLOR: Record<LaneMaterial, string> = {
 
 // Whether a cross-section makes a car road: it has a vehicle lane. Every
 // other segment is a footpath, which shares no node with a car road
-// (core/separate.ts).
+// (Graph.keepKinds).
 export const carries = (lanes: readonly Lane[]) => lanes.some((l) => l.role === 'vehicle');
+
+// The same lane boundaries feed the toolbar, editor, paint and road meshes.
+export function laneSpans<T extends Lane>(lanes: readonly T[], left = 0) {
+	return lanes.map((lane) => ({ lane, left, right: (left += lane.width) }));
+}

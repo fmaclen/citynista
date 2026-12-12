@@ -1,38 +1,22 @@
 import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
-import type { Segment } from '../core/segment.svelte';
-import type { Node } from '../core/node.svelte';
-import type { Graph } from '../core/graph.svelte';
-import type { GraphData, JoinData, Lane } from '../core/types';
-import { cloneLanes, getTotalWidth, oneWay, reverseLanes } from '../core/lane-template';
-import { applyParallel, folded, laneCentre, traceRoad, type Parallel } from '../core/parallel';
+import { setControlPoint, type Segment, type Node, type Graph } from '../core/graph';
+import type { JoinData, Lane } from '../core/types';
+import { getTotalWidth, laneLayout, oneWay, reverseLanes } from '../core/lane-template';
+import { applyParallel, folded, laneCentre, traceRoad } from '../core/parallel';
 import { splitSegment } from '../core/crossings';
-import { CORNER_PX, measureRoads, type Measure } from '../core/measure';
-import { closestOnRoad, nodePoint, roadAt } from '../core/road-line';
-import { attachShift, roadwayOf, attachToEdge } from '../core/attach';
+import { CORNER_PX, measureRoads } from '../core/measure';
+import { nodePoint, roadAt, type Pt } from '../core/road-line';
+import { segmentEnds, attachToEdge } from '../core/attach';
 import { ghostCursor, joinMarks, roadGhost, type Arrow, type Join } from './ghost';
 import { endPlaces, placeAt, sidePlaces } from './lane-places';
-import { clearDrawIndex, drawIndex, footJoinAt, holdsKind, nodeHitAt } from './picking';
+import { clearDrawIndex, directionFrom, endpointAt, roadSnapAt } from './picking';
+import { commitEdit, originAt, type RoadEdit } from './placement';
 import { carries } from '../core/lane-types';
 
-const MIN_PREVIEW_LENGTH = 1;
-// Snap radii are sized in screen pixels and converted to world units at the
-// current zoom, so snapping feels the same at any zoom and zooming in lets
-// clicks land between close nodes.
-const SEGMENT_SNAP_PX = 17;
 // Shift snaps the pending direction to 22.5° increments — or exactly onto
 // the tangent of the road being extended when that is closer.
 const ANGLE_SNAP_INCREMENT = Math.PI / 8;
-
-interface SegmentSnap {
-	segment: Segment;
-	// On the segment's line, where the node it cuts goes.
-	x: number;
-	y: number;
-	t: number;
-	// On the road, where the cursor shows.
-	shown: { x: number; y: number };
-}
 
 // The place on a road's lanes picked to attach a new road at (a ramp, a slip
 // lane, one half of a split, a lane carrying on): where the new road's
@@ -57,18 +41,13 @@ interface Edge {
 // Which way a new road's traffic runs at one of its nodes.
 type Way = 'leave' | 'arrive';
 
-interface Pt {
-	x: number;
-	y: number;
-}
-
-type SnapResult =
-	| { kind: 'node'; nodeId: string; x: number; y: number; edge: Edge | null }
-	| { kind: 'segment'; snap: SegmentSnap; x: number; y: number; edge: Edge | null }
-	| { kind: 'free'; x: number; y: number }
-	// A footpath end joined to a car road: at a crosswalk's end or on its side.
-	| { kind: 'join'; x: number; y: number; join: JoinData; edge: null };
-
+type SnapResult = Pt &
+	(
+		| { kind: 'node'; nodeId: string; edge: Edge | null }
+		| { kind: 'segment'; segment: Segment; t: number; line: Pt; edge: Edge | null }
+		| { kind: 'free'; edge?: undefined }
+		| { kind: 'join'; join: JoinData; edge?: undefined }
+	);
 // A new road runs with the road it meets, and takes a place on its lanes,
 // while it leaves within 30° of that road's direction (the line from its
 // place there to its other end); turned further it crosses, a plain junction
@@ -139,7 +118,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// afresh for every far end tried (startPlace), since the way the road
 	// leaves decides whether it takes one.
 	let startAt: Pt | null = null;
-	let startEdge: Edge | null = null;
+
 	// Whether the last road laid in this chain runs forward (one-way only):
 	// the next one carries its traffic on.
 	let chainForward: boolean | null = null;
@@ -174,81 +153,12 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// side or a crosswalk's end (footJoinAt in picking.ts).
 	const drawsCar = () => carries(editor.activeBrush?.lanes ?? []);
 
-	// The road body under the cursor, or the node at its end when the cursor
-	// is over the road's last stretch (within a node ring of the end, along
-	// it): the whole width of a road's end reaches that node, so every lane
-	// there is as easy to hit as its middle, and no sliver is cut.
-	const findSegmentSnap = (worldX: number, worldZ: number) => {
-		let best: SegmentSnap | null = null;
-		let end: Node | null = null;
-		// The road's whole width snaps, pixel-floored: a side road can start
-		// anywhere on the road it joins.
-		let bestScore = 1;
-		const floor = SEGMENT_SNAP_PX * worldPerPixel();
-		const endSnapDistance = editor.nodeRingRadius();
-
-		for (const segment of drawIndex(editor).segments(worldX, worldZ, floor)) {
-			if (carries(segment.lanes) !== drawsCar()) continue;
-			const startNode = editor.graph.nodes.get(segment.startNodeId);
-			const endNode = editor.graph.nodes.get(segment.endNodeId);
-			if (!startNode || !endNode) continue;
-
-			// Snapped where the road is drawn (offset and all); the node it
-			// would cut goes on the segment's line, where nodes live.
-			const near = closestOnRoad(editor.graph, segment, worldX, worldZ);
-			const on = roadAt(editor.graph, segment, near.t);
-			if (!on) continue;
-			const closest = { ...on.line, t: near.t, distance: near.distance };
-			const score = closest.distance / Math.max(floor, segment.totalWidth / 2);
-			if (score >= bestScore) continue;
-
-			bestScore = score;
-			const toStart = Math.hypot(closest.x - startNode.x, closest.y - startNode.y);
-			const toEnd = Math.hypot(closest.x - endNode.x, closest.y - endNode.y);
-			if (Math.min(toStart, toEnd) < endSnapDistance) {
-				best = null;
-				end = toStart <= toEnd ? startNode : endNode;
-				continue;
-			}
-			end = null;
-			best = { segment, x: closest.x, y: closest.y, t: closest.t, shown: on.point };
-		}
-
-		return { snap: best, end };
-	};
-
-	// The direction a smooth continuation of the roads already attached to
-	// the node would leave with, headed roughly toward the cursor. With
-	// several neighbors the one closest to a straight-through continuation
-	// of the pending chord wins.
-	const continuationTangentAt = (
-		nodeId: string,
-		towardX: number,
-		towardY: number
-	): { x: number; y: number } | null => {
+	const continuationTangentAt = (nodeId: string) => {
 		const node = editor.graph.nodes.get(nodeId);
-		// Only a road's free end carries on: a node in the middle of a road
-		// (one just cut to start a side road) or a junction has no single way
-		// to continue.
-		if (!node || node.connectedSegments.length !== 1) return null;
-		const chordLength = Math.hypot(towardX - node.x, towardY - node.y);
-		if (chordLength < 0.0001) return null;
-		const chordX = (towardX - node.x) / chordLength;
-		const chordY = (towardY - node.y) / chordLength;
-
-		let best: { x: number; y: number } | null = null;
-		let bestDot = Infinity;
-		for (const segmentId of node.connectedSegments) {
-			const adjacent = editor.graph.segments.get(segmentId);
-			const out = adjacent && outOfNode(adjacent, nodeId);
-			if (!out) continue;
-			const dot = out.x * chordX + out.y * chordY;
-			if (dot < bestDot) {
-				bestDot = dot;
-				best = { x: -out.x, y: -out.y };
-			}
-		}
-		return best;
+		if (node?.connectedSegments.length !== 1) return null;
+		const segment = editor.graph.segments.get(node.connectedSegments[0]);
+		const out = segment && directionFrom(editor, segment, nodeId);
+		return out ? { x: -out.x, y: -out.y } : null;
 	};
 
 	const normalizeAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -300,8 +210,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	};
 
 	// The curve's control point, mirrored across the chord when flipped.
-	const solveControl = (startNode: { x: number; y: number }, target: SnapResult) => {
-		const control = autoControl(startNode, target);
+	const solveControl = (startNode: Pt, target: SnapResult, startEdge: Edge | null) => {
+		const control = autoControl(startNode, target, startEdge);
 		if (!control || !flipped) return control;
 		const dx = target.x - startNode.x;
 		const dy = target.y - startNode.y;
@@ -311,7 +221,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		return { x: 2 * foot.x - control.x, y: 2 * foot.y - control.y };
 	};
 
-	function autoControl(startNode: { x: number; y: number }, target: SnapResult) {
+	function autoControl(startNode: Pt, target: SnapResult, startEdge: Edge | null) {
 		// The straight style lays every road straight, and so does Shift.
 		if (shiftHeld || editor.drawStyle === 'straight') return null;
 		// A road attached at an edge leaves it along the road it joins, the way
@@ -324,16 +234,16 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			const k = (toward.x - from.x) * edge.tangent.x + (toward.y - from.y) * edge.tangent.y;
 			return k >= 0 ? edge.tangent : { x: -edge.tangent.x, y: -edge.tangent.y };
 		};
-		const endEdge = target.kind !== 'free' ? target.edge : null;
+		const endEdge = target.edge ?? null;
 		const startTangent = startEdge
 			? along(startEdge, target, startNode)
 			: startNodeId
-				? continuationTangentAt(startNodeId, target.x, target.y)
+				? continuationTangentAt(startNodeId)
 				: null;
 		const endTangent = endEdge
 			? along(endEdge, startNode, target)
 			: target.kind === 'node'
-				? continuationTangentAt(target.nodeId, startNode.x, startNode.y)
+				? continuationTangentAt(target.nodeId)
 				: null;
 		if (startTangent && endTangent) {
 			const both = tangentIntersection(
@@ -373,7 +283,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		// side its middle.
 		if (!at || (!toward && !inward)) return null;
 		const wpp = worldPerPixel();
-		const roadway = roadwayOf(segment.lanes);
+		const roadway = laneLayout(segment.lanes).kerb;
 		const narrow = inward
 			? segment.lanes.some((l) => l.role === 'vehicle' && l.width < PLACE_MIN_PX * wpp)
 			: roadway.hi - roadway.lo < EDGE_MIN_PX * wpp;
@@ -440,14 +350,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		};
 	};
 
-	// The direction a road's shown line leaves one of its nodes in.
-	const outOfNode = (segment: Segment, nodeId: string) => {
-		const atStart = segment.startNodeId === nodeId;
-		const at = roadAt(editor.graph, segment, atStart ? 0 : 1);
-		if (!at) return null;
-		return atStart ? at.tangent : { x: -at.tangent.x, y: -at.tangent.y };
-	};
-
 	// The place a new road takes on the road a node ends or carries on; none
 	// at a junction of three or more, nor where two roads meet at a bend.
 	const nodeAttach = (node: Node, x: number, y: number, toward: Pt | null, starting: boolean) => {
@@ -456,7 +358,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			.filter((id) => !sides[id])
 			.flatMap((id) => editor.graph.segments.get(id) ?? []);
 		if (mains.length < 1 || mains.length > 2) return null;
-		const outs = mains.map((main) => outOfNode(main, node.id));
+		const outs = mains.map((main) => directionFrom(editor, main, node.id));
 		const at = (main: Segment, inward: Pt | null) =>
 			attachAt(main, main.startNodeId === node.id ? 0 : 1, x, y, toward, starting, inward);
 		if (mains.length === 1) return at(mains[0], outs[0]);
@@ -475,63 +377,40 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const node = startNodeId === null ? undefined : editor.graph.nodes.get(startNodeId);
 		return node && startAt ? nodeAttach(node, startAt.x, startAt.y, toward, true) : null;
 	};
-	const farOf = (target: SnapResult) => (target.kind !== 'free' && target.edge?.point) || target;
-
-	const resolveSnap = (worldX: number, worldZ: number): SnapResult => {
-		if (freeHeld) return { kind: 'free', x: worldX, y: worldZ };
-
-		// A node snaps inside its ring, the same fixed circle on screen that
-		// select mode clicks; outside it the road body under the cursor snaps.
-		const car = drawsCar();
-		// The pending road's start, where it has one: this is its far end. It
-		// is aimed at from the place the start picked, where it picked one.
-		const start = startNodeId === null ? undefined : editor.graph.nodes.get(startNodeId);
-		const from = start && (startPlace(null)?.point ?? start);
-		const onNode = (n: Node): SnapResult => ({
-			kind: 'node',
-			nodeId: n.id,
-			x: n.x,
-			y: n.y,
-			edge: nodeAttach(n, worldX, worldZ, from ?? null, !from)
-		});
-		const { node } = nodeHitAt(
-			editor,
-			worldX,
-			worldZ,
-			(n) => holdsKind(editor, n, car),
-			drawIndex(editor)
-		);
-		if (node) return onNode(node);
-
-		// A footpath's end joins a car road there (footJoinAt in picking.ts).
-		const width = getTotalWidth(editor.activeBrush?.lanes ?? []);
-		const foot = car ? null : footJoinAt(editor, worldX, worldZ, width, drawIndex(editor));
-		if (foot) return { kind: 'join', ...foot, edge: null };
-
-		const { snap, end } = findSegmentSnap(worldX, worldZ);
-		if (end) return onNode(end);
-		if (snap) {
-			const edge = attachAt(snap.segment, snap.t, worldX, worldZ, from ?? null, !from);
-			return { kind: 'segment', snap, x: snap.x, y: snap.y, edge };
+	const resolveTarget = (p: Pt, start: (Pt & { id: string }) | null): SnapResult => {
+		if (!freeHeld) {
+			const brush = editor.activeBrush?.lanes ?? [];
+			const car = carries(brush);
+			const from = start ? (startPlace(null)?.point ?? start) : null;
+			const onNode = (n: Node): SnapResult => ({
+				kind: 'node',
+				nodeId: n.id,
+				...nodePoint(editor.graph, n),
+				edge: nodeAttach(n, p.x, p.y, from, !from)
+			});
+			const { node, foot } = endpointAt(editor, p, car, getTotalWidth(brush));
+			if (node) return onNode(node);
+			if (foot) return { kind: 'join', ...foot };
+			const snap = roadSnapAt(editor, p, car);
+			if (snap?.end) return onNode(snap.end);
+			if (snap) {
+				const { segment, t, line, shown } = snap;
+				return {
+					kind: 'segment',
+					segment,
+					t,
+					line,
+					...shown,
+					edge: attachAt(segment, t, p.x, p.y, from, !from)
+				};
+			}
 		}
-
-		// Grid snap is the lowest-priority positional snap: nodes and segments win,
-		// but on open ground the cursor lands on the nearest grid intersection.
-		return { kind: 'free', ...editor.gridPoint(worldX, worldZ) };
-	};
-
-	// Where the next click would land: positional snaps (nodes, segments)
-	// win; otherwise shift applies the angle snap from the current anchor.
-	const resolveTarget = (worldX: number, worldZ: number): SnapResult => {
-		const snap = resolveSnap(worldX, worldZ);
-		if (snap.kind !== 'free' || !shiftHeld || startNodeId === null) return snap;
-
-		const startNode = editor.graph.nodes.get(startNodeId);
-		if (!startNode) return snap;
-
-		const tangent = continuationTangentAt(startNodeId, worldX, worldZ);
-		const snapped = angleSnap(startNode.x, startNode.y, worldX, worldZ, tangent);
-		return { kind: 'free', x: snapped.x, y: snapped.y };
+		if (shiftHeld && start)
+			return {
+				kind: 'free',
+				...angleSnap(start.x, start.y, p.x, p.y, continuationTangentAt(start.id))
+			};
+		return { kind: 'free', ...(freeHeld ? p : editor.gridPoint(p.x, p.y)) };
 	};
 
 	// Turn the snap into a node of `graph` to anchor the drawn segment:
@@ -540,15 +419,16 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	const anchorIn = (graph: Graph, snap: SnapResult): string => {
 		if (snap.kind === 'node') return snap.nodeId;
 
-		const node = graph.createNode(snap.x, snap.y);
+		const at = snap.kind === 'segment' ? snap.line : snap;
+		const node = graph.createNode(at.x, at.y);
 		if (graph === editor.graph) editor.nodeRenderer.createNode(node);
-		if (snap.kind === 'join') node.joined = snap.join;
+		if (snap.kind === 'join') graph.anchors.set(node, { joined: snap.join });
 
 		if (snap.kind === 'segment') {
-			const segment = graph.segments.get(snap.snap.segment.id);
+			const segment = graph.segments.get(snap.segment.id);
 			// The preview's graph is a copy of the editor's, so the editor's
 			// build is where its crosswalks are drawn too.
-			if (segment) splitSegment(graph, editor.roadRenderer.derived, segment, snap.snap.t, node.id);
+			if (segment) splitSegment(graph, editor.roadRenderer.derived, segment, snap.t, node.id);
 		}
 
 		return node.id;
@@ -567,7 +447,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			const own = roadAt(graph, segment, start ? 0 : 1);
 			const lean = own ? dot(own.normal, edge.across) : 0;
 			if (Math.abs(lean) < 0.5) return;
-			const mine = roadwayOf(segment.lanes);
+			const mine = laneLayout(segment.lanes).kerb;
 			const off = { x: edge.point.x - node.x, y: edge.point.y - node.y };
 			const shift = dot(off, edge.across) / lean - (mine.lo + mine.hi) / 2;
 			if (start) segment.offsetStart = shift;
@@ -608,20 +488,24 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// `blocked`: its two ends ask for opposite ways, and the click lays
 	// nothing. `asked`: an end asked. `turned`: the roads of this chain laid
 	// while nothing asked, which the click turns round to run with this one.
-	const plan = (startNode: Node, target: SnapResult, control: Pt | null) => {
+	const plan = (
+		startNode: Pt & { id: string },
+		target: SnapResult,
+		control: Pt | null,
+		startEdge: Edge | null
+	) => {
 		const preset = editor.activeBrush?.lanes ?? [];
 		const dir = oneWay(preset);
-		if (!dir)
-			return { lanes: cloneLanes(preset), forward: null, blocked: false, asked: false, turned: [] };
+		if (!dir) return { lanes: preset, forward: null, blocked: false, asked: false, turned: [] };
 		const outStart = unit(startNode, control ?? target);
 		const outEnd = unit(target, control ?? startNode);
-		const endEdge = target.kind !== 'free' ? target.edge : null;
+		const endEdge = target.edge ?? null;
 		// A chain nothing has asked yet asks nothing of its next road either,
 		// unless that road ends on the chain itself: its own roads never turn
 		// it, so there it runs on as drawn.
 		const reached =
 			target.kind === 'segment'
-				? [target.snap.segment.id]
+				? [target.segment.id]
 				: target.kind === 'node'
 					? (editor.graph.nodes.get(target.nodeId)?.connectedSegments ?? [])
 					: [];
@@ -638,7 +522,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const fromStart = startAsk && startAsk === 'leave';
 		const fromEnd = endAsk && endAsk === 'arrive';
 		const forward = fromStart ?? fromEnd ?? chainForward ?? dir === 'forward';
-		const lanes = forward === (dir === 'forward') ? cloneLanes(preset) : reverseLanes(preset);
+		const lanes = forward === (dir === 'forward') ? preset : reverseLanes(preset);
 		return {
 			lanes,
 			forward,
@@ -652,83 +536,54 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// Lays the pending road into `graph` as a click lays it: its end node
 	// (cutting a road under it), the road, the edges its ends attach at, and
 	// its curve, and turns round the roads of its chain that are to run with
-	// it (`turned`). Null for the road where it would start and end on one
-	// node.
+	// it (`turned`).
 	const layRoad = (
 		graph: Graph,
-		startId: string,
+		start: Pt & { id: string },
 		target: SnapResult,
 		control: Pt | null,
 		lanes: Lane[],
-		turned: string[]
+		turned: string[],
+		startEdge: Edge | null
 	) => {
 		const anchor = anchorIn(graph, target);
-		if (startId === anchor) return { endId: anchor, segment: null };
-		const segment = graph.createSegment(startId, anchor, lanes);
+		if (start.id === anchor) return [];
+		const segment = graph.createSegment(start.id, anchor, lanes);
+		// A plain connection follows the ring on screen, even when the
+		// node shared by the two alignments is somewhere else.
+		if (!startEdge) segment.startOrigin = originAt(graph.nodes.get(segment.startNodeId)!, start);
+		if (!target.edge) segment.endOrigin = originAt(graph.nodes.get(segment.endNodeId)!, target);
 		for (const id of turned) {
 			const earlier = graph.segments.get(id);
-			if (earlier) earlier.lanes = reverseLanes(earlier.lanes);
+			if (earlier) graph.editSections([earlier], reverseLanes(earlier.lanes));
 		}
-		// Its own nodes, where it met the other kind of road (core/separate.ts).
+		// Its own nodes, where it met the other kind of road (Graph.keepKinds).
 		const endId = segment.endNodeId;
-		if (control) segment.setControlPoint(control.x, control.y);
+		if (control) setControlPoint(segment, control.x, control.y);
 		// Edges first: an end attached at one moves there, turning the road and
 		// its curve, and the shift that puts an end on lanes between the edges
 		// is measured across the road as it lies after that.
 		const ends = [
 			{ id: segment.startNodeId, edge: startEdge },
-			{ id: endId, edge: target.kind !== 'free' ? target.edge : null }
+			{ id: endId, edge: target.edge ?? null }
 		];
 		for (const { id, edge } of ends) if (!edge?.shift) attach(graph, id, segment, edge);
 		// An end moved to the edge it attaches at takes the curve's handle
 		// with it, so the road still leaves that edge along it.
-		if (control) {
-			const a = attachShift(graph, segment, segment.startNodeId);
-			const b = attachShift(graph, segment, segment.endNodeId);
-			segment.setControlPoint(control.x + a.x + b.x, control.y + a.y + b.y);
+		if (control && (startEdge || target.edge)) {
+			const { a, b } = segmentEnds(graph, segment)!;
+			setControlPoint(
+				segment,
+				control.x + (a.x - start.x) + (b.x - target.x),
+				control.y + (a.y - start.y) + (b.y - target.y)
+			);
 		}
 		for (const { id, edge } of ends) if (edge?.shift) attach(graph, id, segment, edge);
-		return { endId, segment };
-	};
-
-	// The part of the map the pending road touches: the nodes it starts and
-	// ends at, the road it would cut, every road at those nodes, and the road
-	// or crosswalk an end is joined to, so the preview builds the joints there
-	// as the click will and finds every end where the click lays it.
-	const touched = (startId: string, target: SnapResult): GraphData => {
-		const graph = editor.graph;
-		const nodeIds = new Set([startId]);
-		if (target.kind === 'node') nodeIds.add(target.nodeId);
-		const segmentIds = new Set(target.kind === 'segment' ? [target.snap.segment.id] : []);
-		const joins = [...nodeIds].map((id) => graph.nodes.get(id)?.joined);
-		if (target.kind === 'join') joins.push(target.join);
-		for (const j of joins) {
-			if (j && 'crosswalk' in j) nodeIds.add(j.crosswalk);
-			const road = j && ('road' in j ? j.road : graph.nodes.get(j.crosswalk)?.crosswalk?.road);
-			if (road) segmentIds.add(road);
-		}
-		for (const id of nodeIds)
-			for (const s of graph.nodes.get(id)?.connectedSegments ?? []) segmentIds.add(s);
-		// One of those attached at another road's edge at its far end shows
-		// from that edge only beside the roads there: they come too.
-		for (const id of [...segmentIds]) {
-			const s = graph.segments.get(id);
-			for (const end of s ? [s.startNodeId, s.endNodeId] : []) {
-				const node = graph.nodes.get(end);
-				if (node?.junction?.sides?.[id]) for (const m of node.connectedSegments) segmentIds.add(m);
-			}
-		}
-		const segments = [...segmentIds].flatMap((id) => graph.segments.get(id) ?? []);
-		for (const s of segments) nodeIds.add(s.startNodeId).add(s.endNodeId);
-		return {
-			nodes: [...nodeIds].flatMap((id) => graph.nodes.get(id)?.toJSON() ?? []),
-			segments: segments.map((s) => s.toJSON())
-		};
+		return [segment];
 	};
 
 	const discardOrphanStart = () => {
 		startAt = null;
-		startEdge = null;
 		chainForward = null;
 		chained = false;
 		pending = null;
@@ -752,168 +607,123 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		startNodeId = null;
 	};
 
-	const parallelAt = (target: SnapResult, x: number, y: number) =>
-		startAt && startNodeId && target.kind === 'node'
-			? traceRoad(
-					editor.graph,
-					startNodeId,
-					target.nodeId,
-					startAt,
-					{ x, y },
-					editor.activeBrush?.lanes ?? [],
-					2 * worldPerPixel(),
-					flipped,
-					shiftHeld
-				)
-			: null;
-
-	const previewParallel = (startId: string, target: SnapResult, trace: Parallel) => {
-		const arrows: Arrow[] = [];
-		let blocked = false;
-		marks.show([]);
-		editor.readout = [];
-		ghost.show(
-			(graph) => {
-				const road = applyParallel(graph, trace);
-				blocked = folded(graph, road);
-				const point = (t: number) => laneCentre(graph, road, trace, t);
-				cursor.place(point(trace.backward ? 0 : 1), true);
-				const k = trace.lane.direction === 'forward' ? 1 : -1;
-				if (trace.lane.direction !== 'bidirectional') {
-					for (const t of Math.hypot(target.x - startAt!.x, target.y - startAt!.y) >
-					2 * ARROW_GAP_PX * worldPerPixel()
-						? [0.25, 0.5, 0.75]
-						: [0.5]) {
-						const dir = unit(point(t - 0.001), point(t + 0.001));
-						if (dir) arrows.push({ at: point(t), dir: { x: k * dir.x, y: k * dir.y } });
-					}
-				}
-				return { roads: [road.id], nodes: [road.startNodeId, road.endNodeId] };
-			},
-			touched(startId, target)
-		);
-		ghost.point(arrows);
-		ghost.block(blocked);
-		pending = { snapped: true, curved: false, parallel: true, blocked };
-		return !blocked;
-	};
-
-	const updatePreview = (worldX: number, worldZ: number) => {
-		const target = resolveTarget(worldX, worldZ);
+	// Resolve the gesture once. Drawn roads and parallel traces differ in
+	// how they lay lanes, but preview and click consume the very same edit.
+	const propose = (p: Pt) => {
+		const anchor = startNodeId ? editor.graph.nodes.get(startNodeId) : null;
+		const start = anchor ? { id: anchor.id, ...nodePoint(editor.graph, anchor) } : null;
+		const target = resolveTarget(p, start);
+		const startEdge = startPlace(target.edge?.point ?? target);
+		const node = target.kind === 'node' ? editor.graph.nodes.get(target.nodeId) : null;
+		cursor.place(target.edge?.point ?? target, target.kind !== 'free');
+		editor.setHoveredNode(node?.id ?? null);
+		const road =
+			target.kind === 'segment'
+				? target.segment.id
+				: target.kind === 'join' && 'road' in target.join
+					? target.join.road
+					: null;
+		editor.setHoveredSegment(road);
+		const trace =
+			start && startAt && node
+				? traceRoad(
+						editor.graph,
+						start.id,
+						node.id,
+						startAt,
+						p,
+						editor.activeBrush?.lanes ?? [],
+						2 * worldPerPixel(),
+						flipped,
+						shiftHeld
+					)
+				: null;
+		const edges = [target.edge, startEdge].flatMap((edge) => (edge ? [edge] : []));
+		marks.show(trace ? [] : edges.map((edge) => edge.lit));
 		pending = null;
-		startEdge = startPlace(farOf(target));
-
-		// On a node the cursor sits where the node shows; a new road still
-		// starts from the node itself.
-		const node = target.kind === 'node' ? editor.graph.nodes.get(target.nodeId) : undefined;
-		const shown =
-			target.kind !== 'free' && target.edge
-				? target.edge.point
-				: node
-					? nodePoint(editor.graph, node)
-					: target.kind === 'segment'
-						? target.snap.shown
-						: target;
-		cursor.place(shown, target.kind !== 'free');
-		// What the click attaches to: the node or road lit as if hovered, and
-		// the lanes the new road takes there and where it starts.
-		editor.setHoveredNode(target.kind === 'node' ? target.nodeId : null);
-		const joined = target.kind === 'join' && 'road' in target.join ? target.join.road : null;
-		editor.setHoveredSegment(target.kind === 'segment' ? target.snap.segment.id : joined);
-		const trace = parallelAt(target, worldX, worldZ);
-		if (trace && startNodeId) {
-			previewParallel(startNodeId, target, trace);
-			return;
-		}
-		const ends = [target.kind !== 'free' ? target.edge : null, startEdge];
-		marks.show(ends.flatMap((edge) => edge?.lit ?? []));
-
-		if (startNodeId === null) {
+		if (!start) {
 			ghost.clear();
-			return;
+			return { kind: 'start' as const, target };
 		}
-
-		const startNode = editor.graph.nodes.get(startNodeId);
-		if (!startNode) return;
-
-		if (Math.hypot(target.x - startNode.x, target.y - startNode.y) < MIN_PREVIEW_LENGTH) {
+		const chord = Math.hypot(target.x - start.x, target.y - start.y);
+		if (start.id === node?.id || !chord) {
 			ghost.clear();
-			return;
+			return null;
 		}
-
-		const control = solveControl(startNode, target);
-		const { lanes, forward, blocked, turned } = plan(startNode, target, control);
-		const startId = startNodeId;
-		pending = { snapped: target.kind !== 'free', curved: control !== null };
-		// The road's numbers as the click would lay it, snaps and all, read
-		// among the roads it meets.
-		let readout: Measure[] = [];
-		const reach = CORNER_PX * worldPerPixel();
-		// Arrows along the road for the way its traffic runs, an odd number of
-		// them so one sits at its middle, never closer together than
-		// ARROW_GAP_PX.
-		const chord = Math.hypot(target.x - startNode.x, target.y - startNode.y);
-		const gaps = Math.floor(chord / worldPerPixel() / ARROW_GAP_PX / 2);
-		const pairs = Math.max(0, Math.min(2, gaps - 1));
+		const control = trace ? null : solveControl(start, target, startEdge);
+		const flow = trace ? null : plan(start, target, control, startEdge);
+		const edit: RoadEdit = {
+			points: [start, target, ...edges.map((edge) => edge.point), ...(control ? [control] : [])],
+			reach: getTotalWidth(editor.activeBrush?.lanes ?? []) / 2,
+			nodes: [
+				start.id,
+				...(node ? [node.id] : []),
+				...(target.kind === 'join' && 'crosswalk' in target.join ? [target.join.crosswalk] : [])
+			],
+			roads: [...(road ? [road] : []), ...(flow?.turned ?? [])],
+			joins: trace ? 'parallel' : undefined,
+			lay: (graph) =>
+				trace
+					? [applyParallel(graph, trace)]
+					: layRoad(graph, start, target, control, flow!.lanes, flow!.turned, startEdge)
+		};
+		let blocked = flow?.blocked ?? false;
 		const arrows: Arrow[] = [];
-		ghost.show(
-			(graph) => {
-				const laid = layRoad(graph, startId, target, control, cloneLanes(lanes), turned);
-				const { endId, segment } = laid;
-				if (segment) readout = measureRoads(graph, [segment], reach);
-				const k = forward ? 1 : -1;
-				for (let i = 1; segment && forward !== null && i <= pairs * 2 + 1; i++) {
-					const on = roadAt(graph, segment, i / (pairs * 2 + 2));
-					if (on) arrows.push({ at: on.point, dir: { x: on.tangent.x * k, y: on.tangent.y * k } });
-				}
-				if (segment && arrows.length) {
-					// An arrow has the road's middle: its length sits clear behind
-					// it, on a short road no further back than where it starts,
-					// and short of the next arrow.
-					const [length] = readout;
-					const back = length ? Math.min(0.5, (reach * 1.25) / length.value) : 0;
-					const behind = roadAt(graph, segment, 0.5 - k * back);
-					if (length && behind) [length.x, length.y] = [behind.point.x, behind.point.y];
-				}
-				return { roads: segment ? [segment.id] : [], nodes: [startId, endId] };
-			},
-			touched(startId, target)
-		);
+		editor.readout = [];
+		ghost.preview(edit, (graph, segment) => {
+			if (trace) {
+				blocked = folded(graph, segment);
+				cursor.place(laneCentre(graph, segment, trace, trace.backward ? 0 : 1), true);
+			}
+			const reach = CORNER_PX * worldPerPixel();
+			const measures = trace ? [] : measureRoads(graph, [segment], reach);
+			editor.readout = measures;
+			const forward = trace
+				? trace.lane.direction === 'bidirectional'
+					? null
+					: trace.lane.direction === 'forward'
+				: flow!.forward;
+			if (forward === null) return;
+			const k = forward ? 1 : -1;
+			const gaps = chord / worldPerPixel() / ARROW_GAP_PX / 2;
+			const pairs = trace ? Number(gaps > 1) : Math.max(0, Math.min(2, Math.floor(gaps) - 1));
+			const point = (t: number) =>
+				trace ? laneCentre(graph, segment, trace, t) : roadAt(graph, segment, t)!.point;
+			for (let i = 1; i <= pairs * 2 + 1; i++) {
+				const t = i / (pairs * 2 + 2);
+				const dir = trace
+					? unit(point(t - 0.001), point(t + 0.001))
+					: roadAt(graph, segment, t)!.tangent;
+				if (dir) arrows.push({ at: point(t), dir: { x: k * dir.x, y: k * dir.y } });
+			}
+			// Keep the length behind the middle arrow.
+			const [length] = measures;
+			if (length)
+				Object.assign(length, point(0.5 - k * Math.min(0.5, (reach * 1.25) / length.value)));
+		});
 		ghost.point(arrows);
 		ghost.block(blocked);
-		editor.readout = readout;
+		pending = { snapped: target.kind !== 'free', curved: !!control, parallel: !!trace, blocked };
+		return blocked ? null : { kind: 'road' as const, edit, flow };
 	};
 
-	const onMouseDown = (event: MouseEvent) => {
-		if (event.button !== 0) return;
-		if (event.altKey) return;
+	const updatePreview = (x: number, y: number) => propose({ x, y });
+	const pointer = (event: MouseEvent) => {
 		shiftHeld = event.shiftKey;
 		freeHeld = event.metaKey || event.ctrlKey;
-
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		lastWorld = { x: worldPos.x, z: worldPos.z };
-		const target = resolveTarget(worldPos.x, worldPos.z);
-		const trace = parallelAt(target, worldPos.x, worldPos.z);
-		if (trace && startNodeId) {
-			if (!previewParallel(startNodeId, target, trace)) return;
-			applyParallel(editor.graph, trace);
-			cutForStart = false;
-			startNodeId = null;
-			discardOrphanStart();
-			flipped = false;
-			editor.rebuildRoads();
-			editor.graph.save();
-			ghost.clear();
-			updatePreview(worldPos.x, worldPos.z);
-			return;
-		}
-
-		if (startNodeId === null) {
+		const { x, z } = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		lastWorld = { x, z };
+		return { x, y: z };
+	};
+	const onMouseDown = (event: MouseEvent) => {
+		if (event.button !== 0 || event.altKey) return;
+		const p = pointer(event);
+		const proposal = propose(p);
+		if (!proposal) return;
+		if (proposal.kind === 'start') {
+			const { target } = proposal;
 			startNodeId = anchorIn(editor.graph, target);
-			startAt =
-				target.kind === 'node' || target.kind === 'segment'
-					? { x: worldPos.x, y: worldPos.z }
-					: null;
+			startAt = target.kind === 'node' || target.kind === 'segment' ? p : null;
 			chainForward = null;
 			chainFree = [];
 			cutForStart = target.kind === 'segment';
@@ -922,50 +732,21 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				editor.graph.save();
 			}
 		} else {
-			const startNode = editor.graph.nodes.get(startNodeId);
-			if (!startNode) return;
-			startEdge = startPlace(farOf(target));
-			const control = solveControl(startNode, target);
-			const { lanes, forward, blocked, asked, turned } = plan(startNode, target, control);
-			// A click on the start's own node or place lays nothing.
-			const same =
-				target.kind === 'node'
-					? target.nodeId === startNodeId
-					: target.x === startNode.x && target.y === startNode.y;
-			if (blocked || same) return;
-			const { endId: endNodeId, segment } = layRoad(
-				editor.graph,
-				startNodeId,
-				target,
-				control,
-				lanes,
-				turned
-			);
-			const pieces = segment ? editor.resolveSegmentCrossings([segment.id]) : [];
-
-			editor.rebuildRoads();
-			editor.graph.save();
-			startNodeId = editor.graph.nodes.has(endNodeId) ? endNodeId : null;
-			startAt = null;
-			startEdge = null;
-			chainForward = forward;
-			chained = startNodeId !== null && (chained || segment !== null);
-			const free = forward === null || asked ? [] : [...chainFree, ...pieces];
-			chainFree = free.every((id) => editor.graph.segments.has(id)) ? free : [];
+			const { edit, flow } = proposal;
+			const { roads, endId } = commitEdit(editor, edit);
 			cutForStart = false;
-			ghost.clear();
+			startAt = null;
+			startNodeId = flow && endId && editor.graph.nodes.has(endId) ? endId : null;
+			chained = startNodeId !== null;
+			chainForward = flow?.forward ?? null;
+			const free = chainForward === null || flow?.asked ? [] : [...chainFree, ...roads];
+			chainFree = free.every((id) => editor.graph.segments.has(id)) ? free : [];
 		}
 		flipped = false;
-
-		updatePreview(worldPos.x, worldPos.z);
+		propose(p);
 	};
-
 	const onMouseMove = (event: MouseEvent) => {
-		shiftHeld = event.shiftKey;
-		freeHeld = event.metaKey || event.ctrlKey;
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		lastWorld = { x: worldPos.x, z: worldPos.z };
-		updatePreview(worldPos.x, worldPos.z);
+		propose(pointer(event));
 	};
 
 	// Escape unwinds one stage at a time: pending segment, then draw mode itself.

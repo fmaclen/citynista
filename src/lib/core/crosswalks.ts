@@ -10,11 +10,9 @@
 // (`joined`) lies on its end on one side, wherever the road goes, the build
 // storing it there too.
 
-import type { Graph } from './graph.svelte';
-import type { Segment } from './segment.svelte';
-import { intersectLineSegments, splitSegment } from './crossings';
+import type { Graph, Segment, Node } from './graph';
+import { streetCrossings, splitSegment } from './crossings';
 import { carries } from './lane-types';
-import type { Node } from './node.svelte';
 import type { Derived, NodeCrossing } from './place';
 import type { JunctionCrossing } from './types';
 import {
@@ -25,7 +23,6 @@ import {
 	type Drawn,
 	type Pt,
 	roadAt,
-	roadLine,
 	sidewalkOn,
 	tAlong,
 	widestAt
@@ -38,7 +35,7 @@ import type { Drawing } from '../road-model/drawing';
 export function addCrosswalk(graph: Graph, road: Segment, t: number) {
 	const at = roadAt(graph, road, t);
 	const node = graph.createNode(at?.point.x ?? 0, at?.point.y ?? 0);
-	node.crosswalk = { road: road.id, t };
+	graph.anchors.set(node, { crosswalk: { road: road.id, t } });
 	return node;
 }
 
@@ -59,13 +56,24 @@ export function crosswalkNear(
 ) {
 	const at = crosswalkPlace(graph, drawn, road, t, depth)?.along;
 	if (at === undefined) return undefined;
-	return [...graph.nodes.values()].find((n) => {
+	return graph.anchors.on(road.id).find((n) => {
 		const o = n.crosswalk?.road === road.id && crosswalkAt(graph, drawn, n);
 		return o && Math.abs(o.along - at) < gapBetween(o.depth, depth);
 	});
 }
 
-// A newly drawn or pasted footpath (`pathId`) across car roads. Wherever
+// Resolve all the pieces of one edit against the same street geometry.
+export function crossStreets(graph: Graph, drawn: Drawn | null, roads: Segment[]): string[] {
+	const paths = roads.filter((road) => !carries(road.lanes));
+	if (!paths.length) return roads.map((road) => road.id);
+	const crossings = streetCrossings(graph, paths);
+	return roads.flatMap((road) => {
+		const hits = crossings.get(road);
+		return hits ? cutPath(graph, drawn, road, hits) : [road.id];
+	});
+}
+
+// A newly drawn or pasted footpath across car roads. Wherever
 // it crosses a car road's line a crosswalk point is added, or the one
 // already there (crosswalkNear) is used. The footpath is cut to its pieces
 // outside the road: each piece ends on a footpath node joined to the
@@ -75,40 +83,31 @@ export function crosswalkNear(
 // else of the road changes. Crosswalks already there are read as `drawn`
 // built them.
 // Returns the pieces laid.
-export function crossStreets(graph: Graph, drawn: Drawn | null, pathId: string) {
-	const path = graph.segments.get(pathId);
-	if (!path || carries(path.lanes)) return [pathId];
-	const line = roadLine(graph, path);
+function cutPath(
+	graph: Graph,
+	drawn: Drawn | null,
+	path: Segment,
+	crossings: { segmentB: Segment; tA: number; tB: number }[]
+) {
+	const ends = [roadAt(graph, path, 0)!.point, roadAt(graph, path, 1)!.point];
 	const hits: { tPath: number; crosswalk: string; before: 'left' | 'right'; within: boolean[] }[] =
 		[];
 	// The crosswalks it makes are drawn at least as deep as it is wide.
 	const depthOver = (road: Segment) =>
 		crosswalkDepth(leastDepth([...metWidths(graph, road), path.totalWidth]));
-	for (const road of graph.segments.values()) {
-		if (!carries(road.lanes)) continue;
-		const other = roadLine(graph, road);
-		if (!other.length) continue;
-		const within = [line[0], line[line.length - 1]].map(
+	for (const { segmentB: road, tA: tPath, tB: tRoad } of crossings) {
+		const crosswalk =
+			crosswalkNear(graph, drawn, road, tRoad, depthOver(road)) ?? addCrosswalk(graph, road, tRoad);
+		if (hits.some((h) => h.crosswalk === crosswalk.id)) continue;
+		const at = crosswalkAt(graph, drawn, crosswalk)!;
+		const ahead = roadAt(graph, path, tPath)!.tangent;
+		const before = at.normal.x * ahead.x + at.normal.y * ahead.y < 0 ? 'right' : 'left';
+		const within = ends.map(
 			(p) => closestOnRoad(graph, road, p.x, p.y).distance < road.totalWidth / 2
 		);
-		for (let i = 1; i < line.length; i++)
-			for (let j = 1; j < other.length; j++) {
-				const hit = intersectLineSegments(line[i - 1], line[i], other[j - 1], other[j]);
-				if (!hit) continue;
-				const tRoad = other[j - 1].t + (other[j].t - other[j - 1].t) * hit.v;
-				const tPath = line[i - 1].t + (line[i].t - line[i - 1].t) * hit.u;
-				const crosswalk =
-					crosswalkNear(graph, drawn, road, tRoad, depthOver(road)) ??
-					addCrosswalk(graph, road, tRoad);
-				const at = crosswalkAt(graph, drawn, crosswalk)!;
-				const ahead = roadAt(graph, path, tPath)!.tangent;
-				// The piece before the crossing lies back along the path.
-				const before = at.normal.x * ahead.x + at.normal.y * ahead.y < 0 ? 'right' : 'left';
-				if (!hits.some((h) => h.crosswalk === crosswalk.id))
-					hits.push({ tPath, crosswalk: crosswalk.id, before, within });
-			}
+		hits.push({ tPath, crosswalk: crosswalk.id, before, within });
 	}
-	if (!hits.length) return [pathId];
+
 	hits.sort((a, b) => a.tPath - b.tPath);
 	// Cut at each crossing in turn, the piece beyond it ending and the next
 	// starting on nodes joined to the crosswalk's two ends.
@@ -125,7 +124,7 @@ export function crossStreets(graph: Graph, drawn: Drawn | null, pathId: string) 
 			[halves.right, hit.before === 'left' ? 'right' : 'left']
 		] as const) {
 			const end = graph.createNode(0, 0);
-			end.joined = { crosswalk: hit.crosswalk, side };
+			graph.anchors.set(end, { joined: { crosswalk: hit.crosswalk, side } });
 			const at = crosswalkAt(graph, drawn, graph.nodes.get(hit.crosswalk)!)![side];
 			[end.x, end.y] = [at.x, at.y];
 			graph.reattach(piece.id, cut.id, end.id);
@@ -184,20 +183,19 @@ export function drawnCrosswalks(derived: Derived | null) {
 	const known = drawnBy.get(derived);
 	if (known) return known;
 	const list = derived.place.roads.flatMap((road) => {
-		const geo = derived.geos.get(road.id);
-		if (!geo || !road.crossings?.length) return [];
-		const kept = drawnOn.get(geo.path);
+		if (!road.crossings?.length) return [];
+		const kept = drawnOn.get(road.path);
 		if (kept && kept.key === road.key) return kept.list;
 		const list = road.crossings.flatMap((c): DrawnCrosswalk[] => {
 			const depth = c.depth ?? CROSSING_DEPTH;
 			const crossing =
 				c.whole || !c.end ? undefined : { road: road.id, end: c.end, lanes: c.lanes };
-			const corners = crosswalkCorners(geo.road, geo.path, c.at, depth, crossing?.lanes);
+			const corners = crosswalkCorners(road, c.at, depth, crossing?.lanes);
 			if (!c.node || !corners) return [];
 			const key = crossing ? `${c.node}|${road.id}|${c.end}|${c.lanes.join()}` : c.node;
 			return [{ key, node: c.node, crossing, road: road.id, along: c.at, depth, corners }];
 		});
-		drawnOn.set(geo.path, { key: road.key, list });
+		drawnOn.set(road.path, { key: road.key, list });
 		return list;
 	});
 	drawnBy.set(derived, list);
@@ -314,7 +312,9 @@ export function placeCrosswalk(
 	if (cw.crossing)
 		storeCrossing(node, cw.crossing, { at: crossingAt(cw.crossing.end, along, span), ...set });
 	else if (node.crosswalk)
-		node.crosswalk = { ...node.crosswalk, t: tAlong(graph, derived, road, along), ...set };
+		graph.anchors.set(node, {
+			crosswalk: { ...node.crosswalk, t: tAlong(graph, derived, road, along), ...set }
+		});
 }
 
 // Takes crosswalk `cw` away: a crosswalk point goes, a junction's crossing

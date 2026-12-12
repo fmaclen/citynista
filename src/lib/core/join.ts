@@ -2,10 +2,11 @@
 // segments whose cross-sections and offsets match, once read in the same flow
 // direction through it, can be joined.
 
-import type { Graph } from './graph.svelte';
-import { cloneLanes, reverseLanes, serializeLanes } from './lane-template';
+import { setControlPoint, type Graph } from './graph';
+import { reverseLanes, serializeLanes } from './lane-template';
 import { replacingRoads } from './junction-data';
-import { offsetOutOf, type Drawn } from './road-line';
+import { curveOf, distanceAt, nearest } from '../geometry/alignment';
+import { offsetOutOf, roadAt, type Pt, type Drawn } from './road-line';
 import { rehome } from './anchors';
 import { segmentEnds } from './attach';
 
@@ -33,6 +34,21 @@ export function joinPlan(graph: Graph, nodeId: string) {
 
 type JoinPlan = NonNullable<ReturnType<typeof joinPlan>>;
 
+// Invert a quadratic split. The cut divides the line between the two
+// handles in the original parameter ratio. Check the reconstruction in
+// case one half has been reshaped since the cut.
+function originalHandle(a: Pt, b: Pt, cut: Pt, left: Pt, right: Pt) {
+	const span = Math.hypot(right.x - left.x, right.y - left.y);
+	if (span < 1e-9) return null;
+	const t = Math.hypot(cut.x - left.x, cut.y - left.y) / span;
+	if (t <= 0 || t >= 1) return null;
+	const mix = (x: number, y: number) => (1 - t) * x + t * y;
+	const handle = { x: left.x + right.x - mix(a.x, b.x), y: left.y + right.y - mix(a.y, b.y) };
+	const matches = (p: Pt, q: Pt, m: Pt) =>
+		Math.hypot(mix(p.x, q.x) - m.x, mix(p.y, q.y) - m.y) < 1e-7;
+	return matches(left, right, cut) && matches(a, handle, left) ? handle : null;
+}
+
 // Joins the node: one road from A's far node to B's replaces the two, and the
 // node goes. Returns the merged road.
 export function join(
@@ -40,7 +56,7 @@ export function join(
 	drawn: Drawn | null,
 	{ node, segA, segB, farA, farB, flowA, flowB }: JoinPlan
 ) {
-	const merged = graph.createSegment(farA.id, farB.id, cloneLanes(flowA));
+	const merged = graph.createSegment(farA.id, farB.id, flowA);
 	if (segA.alignmentId === segB.alignmentId) merged.alignmentId = segA.alignmentId;
 	merged.startOrigin = segA.startNodeId === farA.id ? segA.startOrigin : segA.endOrigin;
 	merged.endOrigin = segB.endNodeId === farB.id ? segB.endOrigin : segB.startOrigin;
@@ -69,19 +85,32 @@ export function join(
 	for (const far of [farA, farB]) {
 		if (far.junction) far.junction = replacingRoads(far.junction, onMerged, laneOnMerged);
 	}
-	// Keep the shape: bow the merged road through where the node sat unless the
-	// three points were already collinear, in which case it stays straight.
 	const { a, b } = segmentEnds(graph, merged)!;
-	const ax = b.x - a.x;
-	const ay = b.y - a.y;
-	const cross = ax * (node.y - a.y) - ay * (node.x - a.x);
-	const lengthSq = ax * ax + ay * ay;
-	if (lengthSq > 1e-6 && (cross * cross) / lengthSq > 0.25) {
-		merged.setControlPoint(2 * node.x - (a.x + b.x) / 2, 2 * node.y - (a.y + b.y) / 2);
+	const cut = roadAt(graph, segA, segA.startNodeId === node.id ? 0 : 1)!.line;
+	const handle =
+		segA.alignmentId === segB.alignmentId &&
+		segA.hasControlPoint &&
+		segB.hasControlPoint &&
+		originalHandle(
+			a,
+			b,
+			cut,
+			{ x: segA.controlX!, y: segA.controlY! },
+			{ x: segB.controlX!, y: segB.controlY! }
+		);
+	if (handle) setControlPoint(merged, handle.x, handle.y);
+	else {
+		// Otherwise fit one bend through the former joint, unless straight.
+		const ax = b.x - a.x,
+			ay = b.y - a.y;
+		const cross = ax * (cut.y - a.y) - ay * (cut.x - a.x);
+		const lengthSq = ax * ax + ay * ay;
+		if (lengthSq > 1e-6 && (cross * cross) / lengthSq > 0.25)
+			setControlPoint(merged, 2 * cut.x - (a.x + b.x) / 2, 2 * cut.y - (a.y + b.y) / 2);
 	}
-	// Crossings kept on the joined node move to the merged road's start,
-	// measured from there.
-	const lengthA = Math.hypot(node.x - farA.x, node.y - farA.y);
+	// A stored crossing is measured along the road, not along its chord.
+	const curve = curveOf(merged, a, b);
+	const lengthA = distanceAt(curve, nearest(curve, cut.x, cut.y).t);
 	const moved = (node.junction?.crossings ?? []).flatMap((c) => {
 		const onA = c.road === segA.id;
 		const at = c.at === undefined ? undefined : onA ? lengthA - c.at : lengthA + c.at;

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import type { Graph } from '../src/lib/core/graph.svelte';
+import type { Graph } from '../src/lib/core/graph';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { takeWork } from '../src/lib/road-model/work';
 import { liveShape } from './model';
@@ -37,7 +37,8 @@ const CASES: Record<keyof typeof FIGURES, (graph: Graph) => () => void> = {
 		const road = graph.segments.get(node.crosswalk!.road)!;
 		const [a, b] = [graph.nodes.get(road.startNodeId)!, graph.nodes.get(road.endNodeId)!];
 		const step = 0.5 / Math.hypot(b.x - a.x, b.y - a.y);
-		return () => (node.crosswalk = { ...node.crosswalk!, t: node.crosswalk!.t + step });
+		return () =>
+			graph.anchors.set(node, { crosswalk: { ...node.crosswalk!, t: node.crosswalk!.t + step } });
 	},
 	'street grid': (graph) => {
 		const nodes = [...graph.nodes.values()].filter(

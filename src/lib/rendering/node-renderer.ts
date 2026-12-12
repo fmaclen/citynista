@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Node } from '../core/node.svelte';
+import type { Node } from '../core/graph';
 import {
 	HOVER_COLOR,
 	SELECT_COLOR,

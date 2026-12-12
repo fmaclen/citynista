@@ -1,7 +1,8 @@
+import { nodeData, segmentData } from './core/graph';
 import type { Editor } from './editor.svelte';
 import type { JunctionData, NodeData, SegmentData } from './core/types';
 import { mapJunction } from './core/junction-data';
-import { outOf } from './core/segment-curve';
+import { outOf } from './core/attach';
 import { holdsKind } from './modes/picking';
 
 // Copied roads as saved, with their nodes and the crosswalks on them
@@ -41,12 +42,12 @@ export function copySegments(editor: Editor): SegmentClipboard | null {
 		const segment = graph.segments.get(id);
 		const ends = segment && [segment.startNodeId, segment.endNodeId].map((n) => graph.nodes.get(n));
 		if (!segment || !ends?.[0] || !ends[1]) continue;
-		for (const node of ends) if (node && !nodes.has(node.id)) nodes.set(node.id, node.toJSON());
-		segments.push(segment.toJSON());
+		for (const node of ends) if (node && !nodes.has(node.id)) nodes.set(node.id, nodeData(node));
+		segments.push(segmentData(segment));
 	}
 	for (const segment of segments)
 		for (const node of graph.anchors.on(segment.id))
-			if (node.crosswalk) nodes.set(node.id, node.toJSON());
+			if (node.crosswalk) nodes.set(node.id, nodeData(node));
 	return segments.length ? { kind: 'segments', nodes: [...nodes.values()], segments } : null;
 }
 

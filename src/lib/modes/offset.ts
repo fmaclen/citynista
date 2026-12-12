@@ -26,10 +26,11 @@
 // pre-resize edge, or matches lanes where a road continues through a junction.
 
 import type { Editor } from '../editor.svelte';
-import type { Segment } from '../core/segment.svelte';
-import { segmentEnds } from '../core/attach';
+import { setControlPoint, type Segment } from '../core/graph';
+import { segmentEnds, controlFrame, toFrame } from '../core/attach';
+import { laneLayout } from '../core/lane-template';
 import { carriesOn } from '../core/place';
-import { controlFrame, toFrame } from '../core/segment-curve';
+
 import { offsetAt, roadAt, shownAt, shownLine, type Pt } from '../core/road-line';
 
 export interface OffsetHandle {
@@ -92,26 +93,6 @@ export function offsetHandle(editor: Editor): OffsetHandle | null {
 	return { segmentId: segment.id, point: at.point, normal: at.normal };
 }
 
-// A segment's outer edges, kerbs and car lanes, across it from its own
-// centre.
-function edges(segment: Segment) {
-	const total = segment.totalWidth;
-	let x = -total / 2;
-	let lo = Infinity;
-	let hi = -Infinity;
-	const lanes: { lo: number; hi: number }[] = [];
-	for (const lane of segment.lanes) {
-		if (lane.role === 'vehicle') {
-			lo = Math.min(lo, x);
-			hi = Math.max(hi, x + lane.width);
-			lanes.push({ lo: x, hi: x + lane.width });
-		}
-		x += lane.width;
-	}
-	const outer = { lo: -total / 2, hi: total / 2 };
-	return { outer, kerb: lo <= hi ? { lo, hi } : outer, lanes };
-}
-
 // Reads the other road's edges across this one at their node: shifted by its
 // own shift there, and flipped when the two are drawn opposite ways through
 // the node (both start or both end there).
@@ -125,9 +106,9 @@ function acrossAt(end: EndName, other: Segment, otherEnd: EndName) {
 // there, or theirs within its own when it is the wider.
 function taperRange(segment: Segment, end: EndName, other: Segment, otherEnd: EndName) {
 	const at = acrossAt(end, other, otherEnd);
-	const theirs = edges(other).kerb;
+	const theirs = laneLayout(other.lanes).kerb;
 	const [lo, hi] = [at(theirs.lo), at(theirs.hi)].sort((p, q) => p - q);
-	const mine = edges(segment).kerb;
+	const mine = laneLayout(segment.lanes).kerb;
 	const a = lo - mine.lo;
 	const b = hi - mine.hi;
 	return { lo: Math.min(a, b), hi: Math.max(a, b) };
@@ -139,12 +120,12 @@ function taperRange(segment: Segment, end: EndName, other: Segment, otherEnd: En
 // road it meets there, sidewalks included, or at least the node within its
 // own width.
 function junctionRange(editor: Editor, segment: Segment, nodeId: string) {
-	const { outer, kerb, lanes } = edges(segment);
-	if (lanes.length) return { lo: -kerb.hi, hi: -kerb.lo };
+	const { outer, kerb, vehicles } = laneLayout(segment.lanes);
+	if (vehicles.length) return { lo: -kerb.hi, hi: -kerb.lo };
 	let widest = 0;
 	for (const id of editor.graph.nodes.get(nodeId)?.connectedSegments ?? []) {
 		const other = id !== segment.id && editor.graph.segments.get(id);
-		if (other) widest = Math.max(widest, edges(other).outer.hi);
+		if (other) widest = Math.max(widest, laneLayout(other.lanes).outer.hi);
 	}
 	const reach = Math.max(outer.hi, widest - outer.hi);
 	return { lo: -reach, hi: reach };
@@ -155,7 +136,7 @@ function junctionRange(editor: Editor, segment: Segment, nodeId: string) {
 // from it there, on either side.
 function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 	const targets = [0];
-	const mine = edges(segment);
+	const mine = laneLayout(segment.lanes);
 	const node = editor.graph.nodes.get(end.nodeId);
 	if (!node) return targets;
 	for (const id of node.connectedSegments) {
@@ -166,7 +147,7 @@ function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 		// Only roads carrying on from this one line up with it.
 		const dot = end.n.x * there.normal.x + end.n.y * there.normal.y;
 		if (Math.abs(dot) < 0.9) continue;
-		const theirs = edges(other);
+		const theirs = laneLayout(other.lanes);
 		const shift = offsetAt(other, other.startNodeId === node.id ? 'start' : 'end');
 		// Their edges across this road, nearest-side first.
 		const across = (lo: number, hi: number) => {
@@ -178,15 +159,15 @@ function snapTargets(editor: Editor, segment: Segment, end: EndAtStart) {
 			const e = across(theirs[key].lo, theirs[key].hi);
 			targets.push(e.lo - mine[key].lo, e.hi - mine[key].hi);
 		}
-		for (const lane of theirs.lanes) {
+		for (const lane of theirs.vehicles) {
 			const { lo, hi } = across(lane.lo, lane.hi);
-			for (const own of mine.lanes) {
+			for (const own of mine.vehicles) {
 				targets.push(lo - own.lo, hi - own.hi, (lo + hi - own.lo - own.hi) / 2);
 			}
 		}
 		if (end.taper?.segment !== other) continue;
 		const at = acrossAt(end.end, other, end.taper.end);
-		for (const lane of theirs.lanes) {
+		for (const lane of theirs.vehicles) {
 			const [lo, hi] = [at(lane.lo), at(lane.hi)].sort((p, q) => p - q);
 			targets.push(lo - mine.kerb.lo, hi - mine.kerb.hi);
 		}
@@ -273,13 +254,9 @@ export function beginOffsetDrag(
 		for (const t of snapTargets(editor, segment, e)) targets.push(t - e.shift);
 	}
 	// Every strip contributes, including buffers and sidewalks on a free road.
-	let edge = -segment.totalWidth / 2;
-	const stops = [edge];
-	for (const lane of segment.lanes) {
-		stops.push(edge + lane.width / 2);
-		edge += lane.width;
-		stops.push(edge);
-	}
+	const stops = [-segment.totalWidth / 2];
+	for (const { left, right } of laneLayout(segment.lanes).spans)
+		stops.push((left + right) / 2, right);
 	const reachable = (values: number[]) => [
 		...new Set(values.filter((by) => by >= limit.lo - 1e-9 && by <= limit.hi + 1e-9))
 	];
@@ -338,7 +315,7 @@ function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 	// The curve keeps the way it heads out of each end: its control point
 	// goes where those two lines, each moved with its end, now cross.
 	if (drag.control && across.every((d) => d === 0))
-		segment.setControlPoint(drag.control.x, drag.control.y);
+		setControlPoint(segment, drag.control.x, drag.control.y);
 	else if (drag.control) {
 		const [a, b] = drag.ends.map((e, i) => ({
 			x: e.at.x + e.n.x * across[i],
@@ -348,7 +325,7 @@ function shiftRoad(editor: Editor, drag: OffsetDrag, by: number) {
 			x: drag.control.x + (a.x - drag.ends[0].at.x + (b.x - drag.ends[1].at.x)) / 2,
 			y: drag.control.y + (a.y - drag.ends[0].at.y + (b.y - drag.ends[1].at.y)) / 2
 		};
-		segment.setControlPoint(c.x, c.y);
+		setControlPoint(segment, c.x, c.y);
 	}
 	for (const [id, frame] of drag.frames) {
 		const other = editor.graph.segments.get(id);

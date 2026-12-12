@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Editor } from '../src/lib/editor.svelte';
-import { Graph } from '../src/lib/core/graph.svelte';
+import { Graph, setControlPoint } from '../src/lib/core/graph';
 import { attachToEdge } from '../src/lib/core/attach';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { PlaceBuilder } from '../src/lib/core/place';
@@ -54,11 +54,11 @@ test('snap bounds cover shifted curves, node rings, crosswalk ends and a road at
 	const a = graph.createNode(-100, 0);
 	const b = graph.createNode(100, 0);
 	const curve = graph.createSegment(a.id, b.id, createLanesFrom('avenue'));
-	curve.setControlPoint(0, 80);
+	setControlPoint(curve, 0, 80);
 	curve.offsetStart = 20;
 	curve.offsetEnd = 40;
 	const crossing = graph.createNode(0, 0);
-	crossing.crosswalk = { road: curve.id, t: 0.5 };
+	graph.anchors.set(crossing, { crosswalk: { road: curve.id, t: 0.5 } });
 	const ramp = graph.createSegment(b.id, graph.createNode(220, -50).id, createLanesFrom('lane'));
 	attachToEdge(graph, ramp, b.id, curve.id, { x: 0, y: 1 });
 	const { editor } = picker(graph);

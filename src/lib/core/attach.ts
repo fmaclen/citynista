@@ -12,7 +12,8 @@
 // there, the attached road takes over that edge of it (one half of a split
 // road).
 
-import type { Graph } from './graph.svelte';
+import { setControlPoint, type Graph, type Segment } from './graph';
+import { laneLayout } from './lane-template';
 import type { Lane } from './types';
 
 interface Pt {
@@ -38,22 +39,6 @@ export interface SegmentLike {
 const shiftAt = (segment: SegmentLike, nodeId: string) =>
 	segment.startNodeId === nodeId ? segment.offsetStart : segment.offsetEnd;
 
-// Where a cross-section's roadway lies across it, from its centre.
-export function roadwayOf(lanes: Lane[]) {
-	const total = lanes.reduce((sum, l) => sum + l.width, 0);
-	let x = -total / 2;
-	let lo = Infinity;
-	let hi = -Infinity;
-	for (const lane of lanes) {
-		if (lane.role === 'vehicle') {
-			lo = Math.min(lo, x);
-			hi = Math.max(hi, x + lane.width);
-		}
-		x += lane.width;
-	}
-	return lo > hi ? { lo: -total / 2, hi: total / 2 } : { lo, hi };
-}
-
 // The leg from a node toward the segment's handle, or its far node.
 function legAt(graph: Graph, segment: SegmentLike, nodeId: string) {
 	const a = graph.nodes.get(segment.startNodeId);
@@ -73,7 +58,7 @@ function legAt(graph: Graph, segment: SegmentLike, nodeId: string) {
 
 // Even a very short handle gives a direction here. Discarding it would
 // move a ramp all the way to the centre of its host.
-function outOf(graph: Graph, segment: SegmentLike, nodeId: string) {
+export function outOf(graph: Graph, segment: SegmentLike, nodeId: string) {
 	const leg = legAt(graph, segment, nodeId);
 	if (!leg) return null;
 	const l = Math.hypot(leg.x, leg.y);
@@ -160,13 +145,13 @@ export function attachShift(graph: Graph, segment: SegmentLike, nodeId: string):
 	for (const main of mains) {
 		const n = normalAt(graph, main, nodeId);
 		if (!n) continue;
-		const r = roadwayOf(main.lanes);
+		const r = laneLayout(main.lanes).kerb;
 		const k = n.x * d.x + n.y * d.y;
 		const off = shiftAt(main, nodeId);
 		edge = Math.min(edge, k >= 0 ? r.hi + off : -(r.lo + off));
 	}
 	if (!Number.isFinite(edge)) return zero;
-	const mine = roadwayOf(segment.lanes);
+	const mine = laneLayout(segment.lanes).kerb;
 	const half = (mine.hi - mine.lo) / 2;
 	const beside = mains.length >= 2;
 	// Where its roadway's middle goes, measured from the node along d.
@@ -206,4 +191,30 @@ export function segmentEnds(graph: Graph, segment: SegmentLike) {
 		a: { x: a.x + sa.x, y: a.y + sa.y },
 		b: { x: b.x + sb.x, y: b.y + sb.y }
 	};
+}
+
+// A curved segment's control point in the frame of its nodes: along from
+// its start to its end, and across, both as fractions of that chord. Put
+// back with `toFrame` once the nodes have moved, the curve scales and turns
+// with them. Null for a straight segment or one whose nodes coincide.
+export function controlFrame(graph: Graph, segment: Segment) {
+	const a = graph.nodes.get(segment.startNodeId);
+	const b = graph.nodes.get(segment.endNodeId);
+	if (!a || !b || !segment.hasControlPoint) return null;
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	const lengthSq = dx * dx + dy * dy;
+	if (lengthSq < 1e-4) return null;
+	const rx = segment.controlX! - a.x;
+	const ry = segment.controlY! - a.y;
+	return { u: (rx * dx + ry * dy) / lengthSq, v: (dx * ry - dy * rx) / lengthSq };
+}
+
+export function toFrame(graph: Graph, segment: Segment, frame: { u: number; v: number }) {
+	const a = graph.nodes.get(segment.startNodeId);
+	const b = graph.nodes.get(segment.endNodeId);
+	if (!a || !b) return;
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	setControlPoint(segment, a.x + frame.u * dx - frame.v * dy, a.y + frame.u * dy + frame.v * dx);
 }

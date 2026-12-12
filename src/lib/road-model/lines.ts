@@ -1,3 +1,4 @@
+import { laneSpans } from '../core/lane-types';
 // Lane lines: what is painted between neighbours, across a road or across a
 // node. A road passes its lanes (laneLines); a node passes the car paths
 // crossing it, station by station, and chains each station's marks into
@@ -26,9 +27,9 @@
 
 import { curveBetween, offsetPoint, segmentsCross, TAPER, within } from './geometry';
 import type { Curve, EndInfo } from './ends';
-import type { LanePaint } from '../core/types';
+import type { Lane, LanePaint } from '../core/types';
 import { laneEdges } from './outline';
-import { type Lane, type Pt, isTravel } from './model';
+import { isHatched, type Pt, isTravel } from './model';
 import type { Mark } from './road';
 
 // Lines sit this far inside the travel lane they edge.
@@ -161,13 +162,14 @@ export function laneLines(spans: LaneSpan[]) {
 
 function sectionLines(spans: LaneSpan[]) {
 	const slots = spans.map(({ lane, left: lo, right: hi }): Slot => {
-		if (lane.kind === 'drive' && lane.dir === 'both') return { lo, hi, kind: 'both' };
-		if (lane.kind === 'drive' && lane.dir !== 'none')
-			return { lo, hi, kind: 'travel', way: lane.dir === 'fwd' ? 1 : -1 };
+		if (lane.role === 'vehicle' && lane.direction === 'bidirectional')
+			return { lo, hi, kind: 'both' };
+		if (lane.role === 'vehicle')
+			return { lo, hi, kind: 'travel', way: lane.direction === 'forward' ? 1 : -1 };
 		return {
 			lo,
 			hi,
-			kind: lane.surface === 'hatch' ? 'hatch' : lane.kind === 'walk' ? 'walk' : 'other'
+			kind: isHatched(lane) ? 'hatch' : lane.role === 'pedestrian' ? 'walk' : 'other'
 		};
 	});
 	let marks = linesAcross(slots);
@@ -182,10 +184,7 @@ function sectionLines(spans: LaneSpan[]) {
 // The lane editor uses the same marks as the map, grouped by the boundary
 // they follow. A centre stripe inside one two-way lane has no boundary.
 export function boundaryLines(lanes: Lane[]) {
-	let at = 0;
-	const { marks, slots } = sectionLines(
-		lanes.map((lane) => ({ lane, left: at, right: (at += lane.width) }))
-	);
+	const { marks, slots } = sectionLines(laneSpans(lanes));
 	const edges = Array.from({ length: lanes.length + 1 }, () => [] as RowMark[]);
 	for (const mark of marks) {
 		if (mark.side === 0 && mark.of.length === 1) continue;

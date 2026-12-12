@@ -55,7 +55,14 @@ test.describe('Roads that cross where they show', () => {
 		const canvas = page.locator('canvas');
 		await page.getByRole('button', { name: 'Street' }).click();
 		await canvas.click({ position: toScreen(-80, 0), force: true });
-		await canvas.click({ position: toScreen(80, 0), force: true });
+		const position = toScreen(80, 0);
+		await canvas.hover({ position, force: true });
+		const preview = await page.evaluate(() =>
+			(window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph()
+		);
+		expect(roadsAt(preview, 'bend')).toBe(4);
+		expect(roadsAt(await liveGraph(page), 'bend')).toBe(2);
+		await canvas.click({ position, force: true });
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');
 
