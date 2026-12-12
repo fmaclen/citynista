@@ -72,4 +72,12 @@ jobs:
         with:
           bun-version-file: .tool-versions
       - run: bun install --frozen-lockfile
+      - name: Prevent new jitter exceptions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          git show "$BASE:unit/jitter.ts" > "$RUNNER_TEMP/base-jitter.ts"
+          bun scripts/check-jitter.ts "$RUNNER_TEMP/base-jitter.ts"
       - run: bun run test:jitter
