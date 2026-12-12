@@ -242,6 +242,11 @@ export class Editor {
 	// Whether the camera was ever dragged in this browser: until then select
 	// mode at rest hints at how.
 	cameraMoved = $state(false);
+	private readonly handleKeyUp = (e: KeyboardEvent) => {
+		if (!this.modeHandlers?.onKeyUp || !fromPage(e)) return;
+		this.modeHandlers.onKeyUp(e);
+		this.handled++;
+	};
 	private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private boundHistoryKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private boundMouseUp: ((e: MouseEvent) => void) | null = null;
@@ -987,6 +992,7 @@ export class Editor {
 		}
 		if (this.boundKeyDown) {
 			window.removeEventListener('keydown', this.boundKeyDown);
+			window.removeEventListener('keyup', this.handleKeyUp);
 			this.boundKeyDown = null;
 		}
 		// Leaving the connector (Escape, a click on empty ground, another mode
@@ -1043,6 +1049,7 @@ export class Editor {
 				this.handled++;
 			};
 			window.addEventListener('keydown', this.boundKeyDown);
+			window.addEventListener('keyup', this.handleKeyUp);
 		}
 		this.handled++;
 	}
@@ -1332,6 +1339,7 @@ export class Editor {
 		}
 		if (this.boundKeyDown) {
 			window.removeEventListener('keydown', this.boundKeyDown);
+			window.removeEventListener('keyup', this.handleKeyUp);
 		}
 		window.removeEventListener('beforeunload', this.warnUnsaved);
 		if (this.boundMouseUp) window.removeEventListener('mouseup', this.boundMouseUp);

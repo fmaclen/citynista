@@ -1,0 +1,464 @@
+{
+	"version": 5,
+	"graph": {
+		"nodes": [
+			{
+				"id": "park-west",
+				"x": -115,
+				"y": -20
+			},
+			{
+				"id": "park-east",
+				"x": -15,
+				"y": -20
+			},
+			{
+				"id": "west",
+				"x": -165,
+				"y": 16
+			},
+			{
+				"id": "drive",
+				"x": -94,
+				"y": 16
+			},
+			{
+				"id": "pocket",
+				"x": -50,
+				"y": 16
+			},
+			{
+				"id": "main",
+				"x": 18,
+				"y": 16
+			},
+			{
+				"id": "east",
+				"x": 165,
+				"y": 16
+			},
+			{
+				"id": "entrance",
+				"x": -94,
+				"y": 65
+			},
+			{
+				"id": "north",
+				"x": -1,
+				"y": -93
+			},
+			{
+				"id": "south",
+				"x": 32,
+				"y": 97
+			},
+			{
+				"id": "zebra",
+				"x": 81,
+				"y": 16,
+				"crosswalk": {
+					"road": "eastbound",
+					"t": 0.42857142857142855
+				}
+			},
+			{
+				"id": "trail-top",
+				"x": 138,
+				"y": -52
+			},
+			{
+				"id": "trail-end",
+				"x": 128,
+				"y": 73
+			},
+			{
+				"id": "trail-a",
+				"x": 81,
+				"y": 10.5,
+				"joined": {
+					"crosswalk": "zebra",
+					"side": "left"
+				}
+			},
+			{
+				"id": "trail-b",
+				"x": 81,
+				"y": 21.5,
+				"joined": {
+					"crosswalk": "zebra",
+					"side": "right"
+				}
+			}
+		],
+		"segments": [
+			{
+				"id": "arc",
+				"startNodeId": "park-west",
+				"endNodeId": "park-east",
+				"lanes": [
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l0"
+					}
+				],
+				"controlX": -65,
+				"controlY": -95
+			},
+			{
+				"id": "western",
+				"startNodeId": "west",
+				"endNodeId": "drive",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l0"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l1"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l2"
+					},
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l3"
+					}
+				],
+				"alignmentId": "avenue"
+			},
+			{
+				"id": "approach",
+				"startNodeId": "drive",
+				"endNodeId": "pocket",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l0"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l1"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l2"
+					},
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l3"
+					}
+				],
+				"alignmentId": "avenue"
+			},
+			{
+				"id": "turn",
+				"startNodeId": "pocket",
+				"endNodeId": "main",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l0"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l1"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "pocket",
+						"leftPaint": "double",
+						"rightPaint": "dashed"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l2"
+					},
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l3"
+					}
+				],
+				"alignmentId": "avenue",
+				"offsetStart": 1.75,
+				"offsetEnd": 1.75
+			},
+			{
+				"id": "eastbound",
+				"startNodeId": "main",
+				"endNodeId": "east",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l0"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l1"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l2"
+					},
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l3"
+					}
+				],
+				"alignmentId": "avenue"
+			},
+			{
+				"id": "driveway",
+				"startNodeId": "drive",
+				"endNodeId": "entrance",
+				"lanes": [
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l0"
+					}
+				],
+				"controlX": -94,
+				"controlY": 54
+			},
+			{
+				"id": "northbound",
+				"startNodeId": "north",
+				"endNodeId": "main",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional",
+						"id": "l0"
+					},
+					{
+						"role": "buffer",
+						"material": "grass",
+						"width": 1,
+						"direction": "bidirectional",
+						"id": "l1"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l2"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l3"
+					},
+					{
+						"role": "buffer",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l4"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l5"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l6"
+					},
+					{
+						"role": "buffer",
+						"material": "grass",
+						"width": 1,
+						"direction": "bidirectional",
+						"id": "l7"
+					},
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional",
+						"id": "l8"
+					}
+				],
+				"alignmentId": "boulevard"
+			},
+			{
+				"id": "southbound",
+				"startNodeId": "main",
+				"endNodeId": "south",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional",
+						"id": "l0"
+					},
+					{
+						"role": "buffer",
+						"material": "grass",
+						"width": 1,
+						"direction": "bidirectional",
+						"id": "l1"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l2"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward",
+						"id": "l3"
+					},
+					{
+						"role": "buffer",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l4"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l5"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward",
+						"id": "l6"
+					},
+					{
+						"role": "buffer",
+						"material": "grass",
+						"width": 1,
+						"direction": "bidirectional",
+						"id": "l7"
+					},
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional",
+						"id": "l8"
+					}
+				],
+				"alignmentId": "boulevard"
+			},
+			{
+				"id": "trail-in",
+				"startNodeId": "trail-top",
+				"endNodeId": "trail-a",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l0"
+					}
+				],
+				"controlX": 81,
+				"controlY": -48
+			},
+			{
+				"id": "trail-out",
+				"startNodeId": "trail-b",
+				"endNodeId": "trail-end",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional",
+						"id": "l0"
+					}
+				],
+				"controlX": 81,
+				"controlY": 70
+			}
+		]
+	},
+	"camera": {
+		"zoom": 2.28,
+		"targetX": 0,
+		"targetZ": 0,
+		"azimuth": 0,
+		"polar": 0.001
+	}
+}

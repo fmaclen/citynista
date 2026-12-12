@@ -21,7 +21,10 @@ const EMPTY_GRAPH: GraphData = { nodes: [], segments: [] };
 // Examples are read-only files under static/examples/<id>.json, built by
 // their scripts under scripts/. Opening one never writes; saving it asks for a
 // name and stores it as a city of your own.
-export const EXAMPLES: CitySummary[] = [{ id: 'neighbourhood', name: 'Neighbourhood' }];
+export const EXAMPLES: CitySummary[] = [
+	{ id: 'neighbourhood', name: 'Neighbourhood' },
+	{ id: 'lane-workshop', name: 'Lane workshop' }
+];
 
 function slugify(name: string) {
 	const slug = name

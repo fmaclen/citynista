@@ -5,13 +5,14 @@ import type { Node } from '../core/node.svelte';
 import type { Graph } from '../core/graph.svelte';
 import type { GraphData, JoinData, Lane } from '../core/types';
 import { cloneLanes, getTotalWidth, oneWay, reverseLanes } from '../core/lane-template';
+import { applyParallel, folded, laneCentre, traceRoad, type Parallel } from '../core/parallel';
 import { splitSegment } from '../core/crossings';
 import { CORNER_PX, measureRoads, type Measure } from '../core/measure';
 import { closestOnRoad, nodePoint, roadAt } from '../core/road-line';
 import { attachShift, roadwayOf, attachToEdge } from '../core/attach';
 import { ghostCursor, joinMarks, roadGhost, type Arrow, type Join } from './ghost';
 import { endPlaces, placeAt, sidePlaces } from './lane-places';
-import { footJoinAt, holdsKind, nodeHitAt } from './picking';
+import { clearDrawIndex, drawIndex, footJoinAt, holdsKind, nodeHitAt } from './picking';
 import { carries } from '../core/lane-types';
 
 const MIN_PREVIEW_LENGTH = 1;
@@ -159,7 +160,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// For the hints: whether a piece was laid in this chain, and how the
 	// pending one lies, null while none shows.
 	let chained = false;
-	let pending: { snapped: boolean; curved: boolean } | null = null;
+	let pending: { snapped: boolean; curved: boolean; parallel?: boolean; blocked?: boolean } | null =
+		null;
 
 	const ghost = roadGhost(editor);
 	const cursor = ghostCursor(editor);
@@ -185,7 +187,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const floor = SEGMENT_SNAP_PX * worldPerPixel();
 		const endSnapDistance = editor.nodeRingRadius();
 
-		for (const segment of editor.graph.segments.values()) {
+		for (const segment of drawIndex(editor).segments(worldX, worldZ, floor)) {
 			if (carries(segment.lanes) !== drawsCar()) continue;
 			const startNode = editor.graph.nodes.get(segment.startNodeId);
 			const endNode = editor.graph.nodes.get(segment.endNodeId);
@@ -492,12 +494,18 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			y: n.y,
 			edge: nodeAttach(n, worldX, worldZ, from ?? null, !from)
 		});
-		const { node } = nodeHitAt(editor, worldX, worldZ, (n) => holdsKind(editor, n, car));
+		const { node } = nodeHitAt(
+			editor,
+			worldX,
+			worldZ,
+			(n) => holdsKind(editor, n, car),
+			drawIndex(editor)
+		);
 		if (node) return onNode(node);
 
 		// A footpath's end joins a car road there (footJoinAt in picking.ts).
 		const width = getTotalWidth(editor.activeBrush?.lanes ?? []);
-		const foot = car ? null : footJoinAt(editor, worldX, worldZ, width);
+		const foot = car ? null : footJoinAt(editor, worldX, worldZ, width, drawIndex(editor));
 		if (foot) return { kind: 'join', ...foot, edge: null };
 
 		const { snap, end } = findSegmentSnap(worldX, worldZ);
@@ -738,9 +746,56 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		if (node && node.connectedSegments.length === 0) {
 			editor.nodeRenderer.removeNode(node.id);
 			editor.graph.deleteNode(node.id);
+			clearDrawIndex(editor);
 			editor.graph.save();
 		}
 		startNodeId = null;
+	};
+
+	const parallelAt = (target: SnapResult, x: number, y: number) =>
+		startAt && startNodeId && target.kind === 'node'
+			? traceRoad(
+					editor.graph,
+					startNodeId,
+					target.nodeId,
+					startAt,
+					{ x, y },
+					editor.activeBrush?.lanes ?? [],
+					2 * worldPerPixel(),
+					flipped,
+					shiftHeld
+				)
+			: null;
+
+	const previewParallel = (startId: string, target: SnapResult, trace: Parallel) => {
+		const arrows: Arrow[] = [];
+		let blocked = false;
+		marks.show([]);
+		editor.readout = [];
+		ghost.show(
+			(graph) => {
+				const road = applyParallel(graph, trace);
+				blocked = folded(graph, road);
+				const point = (t: number) => laneCentre(graph, road, trace, t);
+				cursor.place(point(trace.backward ? 0 : 1), true);
+				const k = trace.lane.direction === 'forward' ? 1 : -1;
+				if (trace.lane.direction !== 'bidirectional') {
+					for (const t of Math.hypot(target.x - startAt!.x, target.y - startAt!.y) >
+					2 * ARROW_GAP_PX * worldPerPixel()
+						? [0.25, 0.5, 0.75]
+						: [0.5]) {
+						const dir = unit(point(t - 0.001), point(t + 0.001));
+						if (dir) arrows.push({ at: point(t), dir: { x: k * dir.x, y: k * dir.y } });
+					}
+				}
+				return { roads: [road.id], nodes: [road.startNodeId, road.endNodeId] };
+			},
+			touched(startId, target)
+		);
+		ghost.point(arrows);
+		ghost.block(blocked);
+		pending = { snapped: true, curved: false, parallel: true, blocked };
+		return !blocked;
 	};
 
 	const updatePreview = (worldX: number, worldZ: number) => {
@@ -765,6 +820,11 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		editor.setHoveredNode(target.kind === 'node' ? target.nodeId : null);
 		const joined = target.kind === 'join' && 'road' in target.join ? target.join.road : null;
 		editor.setHoveredSegment(target.kind === 'segment' ? target.snap.segment.id : joined);
+		const trace = parallelAt(target, worldX, worldZ);
+		if (trace && startNodeId) {
+			previewParallel(startNodeId, target, trace);
+			return;
+		}
 		const ends = [target.kind !== 'free' ? target.edge : null, startEdge];
 		marks.show(ends.flatMap((edge) => edge?.lit ?? []));
 
@@ -833,6 +893,20 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
 		lastWorld = { x: worldPos.x, z: worldPos.z };
 		const target = resolveTarget(worldPos.x, worldPos.z);
+		const trace = parallelAt(target, worldPos.x, worldPos.z);
+		if (trace && startNodeId) {
+			if (!previewParallel(startNodeId, target, trace)) return;
+			applyParallel(editor.graph, trace);
+			cutForStart = false;
+			startNodeId = null;
+			discardOrphanStart();
+			flipped = false;
+			editor.rebuildRoads();
+			editor.graph.save();
+			ghost.clear();
+			updatePreview(worldPos.x, worldPos.z);
+			return;
+		}
 
 		if (startNodeId === null) {
 			startNodeId = anchorIn(editor.graph, target);
@@ -907,7 +981,12 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			return;
 		}
 		if (event.key.toLowerCase() === 'f' && !event.metaKey && !event.ctrlKey) {
-			if (startNodeId === null || !lastWorld || editor.drawStyle === 'straight') return;
+			if (
+				startNodeId === null ||
+				!lastWorld ||
+				(!pending?.parallel && editor.drawStyle === 'straight')
+			)
+				return;
 			flipped = !flipped;
 			updatePreview(lastWorld.x, lastWorld.z);
 			return;
@@ -945,6 +1024,21 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// first piece of a road and Esc for every one after it.
 	const hints = () => {
 		if (startNodeId === null) return [];
+		if (pending?.parallel)
+			return [
+				{
+					keys: pending.blocked ? [] : ['Click'],
+					warning: pending.blocked,
+					label: pending.blocked
+						? 'Inside edge folds over'
+						: shiftHeld
+							? 'Add separate road'
+							: 'Add lane'
+				},
+				{ keys: ['F'], label: 'Flip side' },
+				...(!shiftHeld ? [{ keys: ['Shift'], label: 'Keep separate' }] : []),
+				{ keys: ['Esc'], label: 'Cancel' }
+			];
 		const reshape = pending?.curved
 			? [{ keys: ['F'], label: 'Flip the curve' }]
 			: pending && !pending.snapped
@@ -959,7 +1053,16 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		];
 	};
 
+	const onKeyUp = (event: KeyboardEvent) => {
+		if (!lastWorld) return;
+		if (event.key === 'Shift') shiftHeld = false;
+		else if (event.key === 'Control' || event.key === 'Meta')
+			freeHeld = event.metaKey || event.ctrlKey;
+		else return;
+		refresh();
+	};
 	return {
+		onKeyUp,
 		onMouseDown,
 		onMouseMove,
 		onKeyDown,

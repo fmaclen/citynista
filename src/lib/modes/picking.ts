@@ -5,6 +5,9 @@ import { closestOnRoad, crosswalkAt, nodePoint, roadAt, sidewalkAt } from '../co
 import { carries } from '../core/lane-types';
 import type { JoinData } from '../core/types';
 import { drawnCrosswalks } from '../core/crosswalks';
+import type { DrawIndex } from './draw-index';
+
+export { clearDrawIndex, drawIndex } from './draw-index';
 
 // A node's hit area is its ring, a fixed size on screen, so zooming in
 // uncovers the roads between close nodes. A crosswalk's, of either kind, is
@@ -20,13 +23,15 @@ export function nodeHitAt(
 	editor: Editor,
 	worldX: number,
 	worldZ: number,
-	takes?: (node: Node) => boolean
+	takes?: (node: Node) => boolean,
+	index?: DrawIndex
 ) {
 	const radius = editor.nodeRingRadius();
 	let best: Node | null = null;
 	let bestScore = 1;
-	const drawn = new Set(drawnCrosswalks(editor.roadRenderer.derived).map((cw) => cw.node));
-	for (const node of editor.graph.nodes.values()) {
+	const drawn =
+		index?.drawn ?? new Set(drawnCrosswalks(editor.roadRenderer.derived).map((cw) => cw.node));
+	for (const node of index?.nodes(worldX, worldZ, radius) ?? editor.graph.nodes.values()) {
 		if (takes && !takes(node)) continue;
 		if (node.crosswalk && drawn.has(node.id)) continue;
 		const p = nodePoint(editor.graph, node);
@@ -55,13 +60,14 @@ export function segmentHitAt(
 	editor: Editor,
 	worldX: number,
 	worldZ: number,
-	takes?: (segment: Segment) => boolean
+	takes?: (segment: Segment) => boolean,
+	index?: DrawIndex
 ) {
 	const floor = SEGMENT_HIT_PX * editor.sceneManager.worldPerPixel();
 	let best: Segment | null = null;
 	let bestScore = 1;
 	let near = { t: 0, distance: Infinity, x: 0, y: 0 };
-	for (const segment of editor.graph.segments.values()) {
+	for (const segment of index?.segments(worldX, worldZ, floor) ?? editor.graph.segments.values()) {
 		if (takes && !takes(segment)) continue;
 		// Where the road is drawn: its line moved by its offset.
 		const at = closestOnRoad(editor.graph, segment, worldX, worldZ);
@@ -140,10 +146,10 @@ export function quadContents(
 // end either), on its sidewalk on the pointer's side, nearest the pointer
 // (sidewalkAt in road-line.ts). Null over neither. Drawing and dragging a
 // footpath end both snap so.
-export function footJoinAt(editor: Editor, x: number, z: number, width: number) {
+export function footJoinAt(editor: Editor, x: number, z: number, width: number, index?: DrawIndex) {
 	let best: { x: number; y: number; join: JoinData } | null = null;
 	let reach = editor.nodeRingRadius();
-	for (const n of editor.graph.nodes.values()) {
+	for (const n of index?.nodes(x, z, reach) ?? editor.graph.nodes.values()) {
 		const at = crosswalkAt(editor.graph, editor.roadRenderer.derived, n);
 		for (const side of ['left', 'right'] as const) {
 			const p = at?.[side];
@@ -153,7 +159,7 @@ export function footJoinAt(editor: Editor, x: number, z: number, width: number) 
 			best = { ...p, join: { crosswalk: n.id, side } };
 		}
 	}
-	const { segment, near } = segmentHitAt(editor, x, z, (s) => carries(s.lanes));
+	const { segment, near } = segmentHitAt(editor, x, z, (s) => carries(s.lanes), index);
 	if (best || !segment || near.distance >= segment.totalWidth / 2) return best;
 	const { normal } = roadAt(editor.graph, segment, near.t)!;
 	const side = (x - near.x) * normal.x + (z - near.y) * normal.y < 0 ? 'left' : 'right';
