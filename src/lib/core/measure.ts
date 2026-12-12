@@ -10,7 +10,7 @@ import { roadAt, roadLine } from './road-line';
 import { STEPS } from './segment-curve';
 
 export interface Measure {
-	kind: 'length' | 'angle' | 'radius';
+	kind: 'length' | 'angle' | 'radius' | 'offset';
 	value: number;
 	x: number;
 	y: number;

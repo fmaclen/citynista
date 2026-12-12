@@ -400,3 +400,76 @@ test.describe('Lane Editor', () => {
 		await expect.poll(surfaces).toEqual(Array(4).fill('pavement'));
 	});
 });
+
+test('the lane window moves and resizes independently of the map and keeps both bars in reach', async ({
+	page
+}, info) => {
+	await seedGraph(page);
+	await selectSegment(page);
+	const panel = page.locator('aside');
+	const title = panel.getByRole('heading', { name: 'Lane editor' });
+	const footer = panel.locator('footer');
+	const add = footer.getByRole('button', { name: 'Add lane' });
+	const header = panel.locator('header');
+	const close = header.getByTitle('Close');
+	const spacing = (element: typeof header) =>
+		element.evaluate((node) => {
+			const { paddingTop, paddingBottom, paddingLeft, paddingRight } = getComputedStyle(node);
+			return [
+				node.getBoundingClientRect().height,
+				paddingTop,
+				paddingBottom,
+				paddingLeft,
+				paddingRight
+			];
+		});
+	expect(await spacing(header)).toEqual(await spacing(footer));
+	expect((await close.boundingBox())!.height).toBe((await add.boundingBox())!.height);
+	const start = (await panel.boundingBox())!;
+	const graph = await liveGraph(page);
+	const last = (await panel.getByRole('listitem').last().boundingBox())!;
+	expect((await footer.boundingBox())!.y - last.y - last.height).toBeGreaterThanOrEqual(10);
+	await page.mouse.move(100, 100);
+	await panel.screenshot({
+		path: info.outputPath('window.png'),
+		animations: 'disabled'
+	});
+	const before = await liveGraph(page);
+	const drag = async (handle: typeof title, dx: number, dy: number) => {
+		const box = (await handle.boundingBox())!;
+		const x = box.x + box.width / 2,
+			y = box.y + box.height / 2;
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x + dx, y + dy, { steps: 6 });
+		await page.mouse.up();
+	};
+	await drag(title, -425, 106);
+	const moved = (await panel.boundingBox())!;
+	expect(moved.x).toBeCloseTo(start.x - 425, 0);
+	expect(moved.y).toBeCloseTo(start.y + 106, 0);
+	await drag(panel.locator('[data-resize=se]'), 40, -85);
+	const small = (await panel.boundingBox())!;
+	expect(small.width).toBeCloseTo(start.width + 40, 0);
+	expect(small.height).toBeCloseTo(start.height - 85, 0);
+	expect(await liveGraph(page)).toEqual(before);
+	const bar = await footer.boundingBox();
+	await add.click();
+	await expect(panel.getByRole('listitem')).toHaveCount(5);
+	await expect(panel.getByRole('listitem').last()).toBeInViewport({ ratio: 0.99 });
+	await expect(panel.getByRole('listitem').first()).not.toBeInViewport();
+	expect(await footer.boundingBox()).toEqual(bar);
+	await expect(title).toBeVisible();
+	await page.mouse.move(80, 60);
+	await page.screenshot({ path: info.outputPath('window-resized.png'), animations: 'disabled' });
+	await panel.getByTitle('Close').click();
+	await selectSegment(page);
+	expect(await panel.boundingBox()).toEqual(small);
+	await title.dblclick();
+	const reset = (await panel.boundingBox())!;
+	expect(reset.x).toBe(start.x);
+	expect(reset.y).toBe(start.y);
+	expect(reset.width).toBe(start.width);
+	expect(reset.height).toBeGreaterThan(start.height);
+	expect((await liveGraph(page)).nodes).toEqual(graph.nodes);
+});

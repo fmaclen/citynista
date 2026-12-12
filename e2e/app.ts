@@ -97,11 +97,12 @@ export interface EditorLook {
 	lane: number | null;
 	handle: { ref: HandleRef; state: HandleState } | null;
 	guides: [Pt, Pt][];
+	offsetGuides: Pt[][];
 	nodes: { id: string; tone: string }[];
 	crosswalks: { key: string; tone: string }[];
 	preview: { band: Pt[] | null; blocked: boolean } | null;
 	loose: string[];
-	selection: { id: string; from: Pt; to: Pt }[];
+	selection: { id: string; from: Pt; to: Pt; guide: Pt[] }[];
 	refused: string[];
 	movements: { from: LaneRef; to: LaneRef }[];
 	hints: Hint[];

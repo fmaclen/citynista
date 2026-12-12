@@ -1,7 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
 import { shownAt } from '../src/lib/core/road-line';
-import { dragOffset, liveGraph, openScene, roadModel, screenAt, PX_PER_M } from './app';
-import { drawnCentre, nodeOf, segmentOf } from '../unit/model';
+import {
+	dragOffset,
+	editorLook,
+	liveGraph,
+	openGraph,
+	openScene,
+	roadModel,
+	screenAt,
+	PX_PER_M,
+	type Pt
+} from './app';
+import { createLanesFrom } from '../src/lib/core/lane-template';
+import { drawnCentre, nodeOf, segmentOf, readScene } from '../unit/model';
 
 // The offset handle slides a road sideways, parallel to where it was. An end
 // at a node of one or two roads takes its node along; an end at a junction
@@ -102,4 +113,62 @@ test('one undo puts the road, its nodes and its shifts back', async ({ page }) =
 
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect.poll(() => liveGraph(page)).toEqual(before);
+});
+
+function rightAngle(ring: Pt, corner: Pt, control: Pt) {
+	const a = { x: ring.x - corner.x, y: ring.y - corner.y };
+	const b = { x: control.x - corner.x, y: control.y - corner.y };
+	expect(Math.hypot(a.x, a.y)).toBeGreaterThan(1);
+	expect(a.x * b.x + a.y * b.y).toBeCloseTo(0, 7);
+}
+
+test('the dotted guide turns to the displayed junction rings as the offset changes', async ({
+	page
+}, info) => {
+	const graph = readScene('offset');
+	const road = segmentOf(graph, 'mid');
+	road.lanes = createLanesFrom('highway');
+	const at = screenAt(5.5, { x: 24, y: -10 });
+	await openGraph(page, graph, 'topdown&model&cam=24,-10,5.5');
+	await page.locator('canvas').click({ position: at(0, 1) });
+	const points = async () => (await editorLook(page)).selection.find((s) => s.id === 'mid')!.guide;
+	expect(await points()).toHaveLength(3);
+	const handle = at(0, -25);
+	await page.mouse.move(handle.x, handle.y);
+	await page.mouse.down();
+	await page.mouse.move(at(9, -25).x, handle.y, { steps: 8 });
+	await expect.poll(async () => (await points())[0].x).toBeCloseTo(3, 1);
+	const guide = await points();
+	// Three arms at the start, four at the far end. Neither ring is on the stored node.
+	expect(guide.at(-1)!.x).toBeCloseTo(2.25, 1);
+	rightAngle(guide[0], guide[1], guide[2]);
+	rightAngle(guide[4], guide[3], guide[2]);
+	await page.screenshot({ path: info.outputPath('offset-drag.png'), animations: 'disabled' });
+	await page.mouse.up();
+	await page.mouse.move(103, 275);
+	expect(await points()).toEqual(guide);
+	await page.screenshot({ path: info.outputPath('offset-guide.png'), animations: 'disabled' });
+	await page.keyboard.press('Escape');
+	expect((await editorLook(page)).selection).toEqual([]);
+});
+
+test('each end of a curved guide turns relative to its own leg', async ({ page }, info) => {
+	const graph = readScene('offset');
+	const mid = {
+		...segmentOf(graph, 'mid'),
+		controlX: 15,
+		controlY: -12,
+		offsetStart: -6,
+		offsetEnd: 7,
+		lanes: createLanesFrom('highway')
+	};
+	Object.assign(segmentOf(graph, 'mid'), mid);
+	await openGraph(page, graph, 'topdown&model&cam=24,-10,5');
+	const on = shownAt(mid, nodeOf(graph, 'j1'), nodeOf(graph, 'j2'), 0.6).point;
+	await page.locator('canvas').click({ position: screenAt(5, { x: 24, y: -10 })(on.x, on.y) });
+	await page.mouse.move(103, 275);
+	const guide = (await editorLook(page)).selection.find((s) => s.id === 'mid')!.guide;
+	rightAngle(guide[0], guide[1], guide[2]);
+	rightAngle(guide[4], guide[3], guide[2]);
+	await page.screenshot({ path: info.outputPath('curve-guide.png'), animations: 'disabled' });
 });

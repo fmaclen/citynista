@@ -3,7 +3,7 @@ import type { Pt as Point } from '../road-model/model';
 import { createEditorLineMaterial } from './editor-line';
 import { HANDLE_FILL, HANDLE_OUTLINE_COLOR, HANDLE_OUTLINE_PX } from './editor-palette';
 
-// Dashed guides for a selected node's handles: straight lines in the handle
+// Dashed guides for node handles and offset drags, drawn in the handle
 // fill over the handles' dark outline, each dash and gap a fixed size on
 // screen. A line keeps its length on the ground, so how many dashes it holds
 // changes with the zoom: the dashes are laid out again before any frame
@@ -24,25 +24,35 @@ export function frameHooks(): FrameHooks {
 }
 
 // Quads for the dashes along each line, `grow` pixels bigger all round.
-function dashes(lines: [Point, Point][], wpp: number, grow: number) {
+function dashes(lines: Point[][], wpp: number, grow: number) {
 	const positions: number[] = [];
 	const half = (WIDTH_PX / 2 + grow) * wpp;
-	for (const [a, b] of lines) {
-		const length = Math.hypot(b.x - a.x, b.y - a.y);
-		if (length < 1e-6) continue;
-		const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
-		const n = { x: -u.y * half, y: u.x * half };
-		const at = (d: number) => ({ x: a.x + u.x * d, y: a.y + u.y * d });
-		for (let s = 0; s < length; s += (DASH_PX + GAP_PX) * wpp) {
-			const p = at(Math.max(0, s - grow * wpp));
-			const q = at(Math.min(length, s + (DASH_PX + grow) * wpp));
-			const c = [
-				[p.x - n.x, p.y - n.y],
-				[q.x - n.x, q.y - n.y],
-				[q.x + n.x, q.y + n.y],
-				[p.x + n.x, p.y + n.y]
-			];
-			for (const i of [0, 1, 2, 0, 2, 3]) positions.push(c[i][0], Y, c[i][1]);
+	const period = (DASH_PX + GAP_PX) * wpp;
+	for (const line of lines) {
+		// Carry the dash phase across samples of a curve.
+		let along = 0;
+		for (let i = 1; i < line.length; i++) {
+			const a = line[i - 1],
+				b = line[i];
+			const length = Math.hypot(b.x - a.x, b.y - a.y);
+			if (length < 1e-6) continue;
+			const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+			const n = { x: -u.y * half, y: u.x * half };
+			const at = (d: number) => ({ x: a.x + u.x * d, y: a.y + u.y * d });
+			const end = i === line.length - 1 ? length : length + grow * wpp;
+			for (let s = -(along % period); s < end; s += period) {
+				if (s + (DASH_PX + grow) * wpp <= 0) continue;
+				const p = at(Math.max(0, s - grow * wpp));
+				const q = at(Math.min(length, s + (DASH_PX + grow) * wpp));
+				const c = [
+					[p.x - n.x, p.y - n.y],
+					[q.x - n.x, q.y - n.y],
+					[q.x + n.x, q.y + n.y],
+					[p.x + n.x, p.y + n.y]
+				];
+				for (const i of [0, 1, 2, 0, 2, 3]) positions.push(c[i][0], Y, c[i][1]);
+			}
+			along += length;
 		}
 	}
 	const geometry = new THREE.BufferGeometry();
@@ -51,9 +61,9 @@ function dashes(lines: [Point, Point][], wpp: number, grow: number) {
 }
 
 export class GuideRenderer {
-	private scene: THREE.Scene;
+	private scene: THREE.Object3D;
 	private beforeFrame: FrameHooks;
-	private lines: [Point, Point][] = [];
+	private lines: Point[][] = [];
 	private wpp = 0;
 	private outline: THREE.Mesh;
 	private fill: THREE.Mesh;
@@ -61,7 +71,12 @@ export class GuideRenderer {
 		if (this.lines.length && wpp !== this.wpp) this.layout(wpp);
 	};
 
-	constructor(scene: THREE.Scene, beforeFrame: FrameHooks) {
+	constructor(
+		scene: THREE.Object3D,
+		beforeFrame: FrameHooks,
+		private outlineWidth = HANDLE_OUTLINE_PX,
+		private opacity = 1
+	) {
 		this.scene = scene;
 		this.beforeFrame = beforeFrame;
 		this.outline = this.mesh(HANDLE_OUTLINE_COLOR, RENDER_ORDER);
@@ -70,7 +85,10 @@ export class GuideRenderer {
 	}
 
 	private mesh(color: number, order: number) {
-		const mesh = new THREE.Mesh(new THREE.BufferGeometry(), createEditorLineMaterial(color, 1));
+		const mesh = new THREE.Mesh(
+			new THREE.BufferGeometry(),
+			createEditorLineMaterial(color, this.opacity)
+		);
 		mesh.renderOrder = order;
 		mesh.visible = false;
 		this.scene.add(mesh);
@@ -80,7 +98,7 @@ export class GuideRenderer {
 	private layout(wpp: number) {
 		this.wpp = wpp;
 		for (const [mesh, grow] of [
-			[this.outline, HANDLE_OUTLINE_PX],
+			[this.outline, this.outlineWidth],
 			[this.fill, 0]
 		] as const) {
 			mesh.geometry.dispose();
@@ -94,7 +112,7 @@ export class GuideRenderer {
 	}
 
 	// Laid out at the next frame's zoom.
-	show(lines: [Point, Point][]) {
+	show(lines: Point[][]) {
 		this.lines = lines;
 		this.wpp = 0;
 		this.outline.visible = this.fill.visible = lines.length > 0;

@@ -1,13 +1,25 @@
 <script lang="ts">
 	import { getEditorContext } from '$lib/editor.svelte';
 	import { press } from '$lib/utils';
-	import { getTotalWidth, laneSwatchColor } from '$lib/core/lane-template';
+	import { getTotalWidth, laneSwatchColor, paintable } from '$lib/core/lane-template';
 	import type { Lane, LaneMaterial, LaneRole } from '$lib/core/types';
-	import { HOVER_COLOR } from '$lib/rendering/editor-palette';
 	import * as Select from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { ArrowLeft, ArrowRight, Copy, GripVertical, Plus, Trash2, X } from '@lucide/svelte';
+	import {
+		ArrowLeft,
+		ArrowRight,
+		Footprints,
+		Trees,
+		Copy,
+		GripVertical,
+		Plus,
+		Trash2
+	} from '@lucide/svelte';
+	import EditorWindow from './EditorWindow.svelte';
+	import BoundaryPaint from './BoundaryPaint.svelte';
+	import { boundaryLines } from '$lib/road-model/lines';
+	import { modelLane } from '$lib/core/place';
 	import { slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
 	import { cubicOut } from 'svelte/easing';
@@ -79,6 +91,11 @@
 	const DRAG_START_PX = 4;
 	let drag = $state<{ from: number; to: number } | null>(null);
 	const shown = $derived(drag ? moved(lanes, drag.from, drag.to) : lanes);
+	const section = $derived(shown.map((lane, i) => modelLane(lane, String(i))));
+	const marks = $derived(boundaryLines(section));
+	const automatic = $derived(
+		boundaryLines(section.map((l) => ({ ...l, leftPaint: undefined, rightPaint: undefined })))
+	);
 
 	let grabbed: {
 		from: number;
@@ -136,8 +153,9 @@
 	function dropIndex(event: PointerEvent) {
 		if (!grabbed || places.length === 0) return null;
 		const box = grabbed.list.getBoundingClientRect();
+		const viewport = grabbed.list.parentElement!.getBoundingClientRect();
 		const { clientX: x, clientY: y } = event;
-		if (x < box.left || x > box.right) return null;
+		if (x < box.left || x > box.right || y < viewport.top || y > viewport.bottom) return null;
 		if (y < places[0].top || y > places[places.length - 1].bottom) return null;
 		const index = places.findIndex((place) => y <= place.bottom);
 		return index === -1 ? places.length - 1 : index;
@@ -252,19 +270,6 @@
 
 	const totalWidth = $derived(getTotalWidth(lanes));
 
-	// A strip piece grows from nothing as its lane is added; the others give
-	// way through their width transition.
-	function grow(node: HTMLElement, { duration }: { duration: number }) {
-		const width = parseFloat(node.style.width);
-		return { duration, easing: cubicOut, css: (t: number) => `width: ${t * width}%` };
-	}
-
-	// The hovered lane is tinted as the map tints it (selection-renderer.ts):
-	// the hover cyan, faint behind a row's controls, stronger over its swatch.
-	const hoverTint = (alpha: number) =>
-		`rgb(${(HOVER_COLOR >> 16) & 255} ${(HOVER_COLOR >> 8) & 255} ${HOVER_COLOR & 255} / ${alpha})`;
-	const ROW_TINT = hoverTint(0.25);
-	const STRIP_TINT = hoverTint(0.55);
 	const MOVE_MS = 150;
 
 	// Icon buttons rest muted and darken under the pointer.
@@ -272,11 +277,26 @@
 		'size-7 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 </script>
 
+{#snippet marking(index: number)}
+	{@const left = paintable(shown[index - 1])}
+	{@const right = paintable(shown[index])}
+	{#if left || right}
+		<BoundaryPaint
+			{index}
+			marks={marks[index]}
+			automatic={automatic[index]}
+			value={shown[index]?.leftPaint ?? shown[index - 1]?.rightPaint}
+			offset={left === right ? 0 : left ? -4 : 4}
+			{menuClosed}
+		/>
+	{/if}
+{/snippet}
+
 <!-- The strip above each row: hovered a moment, a faint
      line with a + fades in, and a click inserts a lane there. -->
 {#snippet gap(index: number)}
 	<button
-		class="group relative col-span-full h-2"
+		class="group relative col-span-5 col-start-3 h-2"
 		onclick={press(() => insertLane(index))}
 		title="Insert a lane here"
 		aria-label="Insert a lane here"
@@ -295,190 +315,163 @@
 	</button>
 {/snippet}
 
-{#if source}
-	<aside
-		class="fixed top-4 right-4 z-40 flex max-h-[calc(100vh-2rem)] w-[31rem] max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-x-hidden overflow-y-auto rounded-lg border bg-background p-4 shadow-lg"
-	>
-		<div class="flex h-7 items-center justify-between">
-			<h2 class="text-sm font-semibold">Lane editor</h2>
-			<Button
-				variant="ghost"
-				size="icon"
-				class="-mr-1.5 {ICON_BUTTON}"
-				onclick={() => editor.closeLanes()}
-				title="Close"
-			>
-				<X class="size-4" />
-			</Button>
-		</div>
-
-		{#if source === 'mixed'}
-			<p class="text-xs text-muted-foreground">The selected roads have different lanes.</p>
-		{:else}
-			{#if lanes.length > 0}
+<EditorWindow
+	open={!!source}
+	title="Lane editor"
+	subtitle={editor.selectedSegments.size ? undefined : 'Drawing preset'}
+	onclose={() => editor.closeLanes()}
+	footer={source === 'mixed' ? undefined : actions}
+>
+	{#if source === 'mixed'}
+		<p class="p-4 text-xs text-muted-foreground">The selected roads have different lanes.</p>
+	{:else if lanes.length > 0}
+		<div
+			class="relative mx-4 mt-4 mb-5 grid min-w-[24rem] grid-cols-[auto_4.5rem_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto_auto] gap-x-1.5"
+		>
+			{#each shown as lane, i (lane)}
+				{@const slot = drag !== null && drag.to === i}
 				<div
-					class="flex h-6 w-full shrink-0 overflow-hidden rounded-md border border-border"
-					title="Cross-section preview"
+					class="col-span-full grid scroll-my-5 grid-cols-subgrid"
+					data-lane
+					animate:flip={{ duration: MOVE_MS, easing: cubicOut }}
+					in:slide={{ duration: i === addedAt ? MOVE_MS : 0 }}
+					out:slide={{ duration: lane === removed ? MOVE_MS : 0 }}
+					onintroend={(event) => {
+						if (i !== addedAt) return;
+						event.currentTarget.scrollIntoView({ block: 'nearest' });
+						addedAt = null;
+					}}
 				>
-					{#each shown as lane, i (lane)}
+					{@render gap(i)}
+					<div
+						class="col-span-full grid grid-cols-subgrid items-center rounded-md transition-colors duration-100 {slot
+							? 'outline-2 -outline-offset-2 outline-muted-foreground/40 outline-dashed *:invisible'
+							: ''}"
+						class:bg-neutral-100={!slot && editor.highlightedLane === i}
+						role="listitem"
+						data-drop-slot={slot ? '' : undefined}
+						onmouseenter={() => hover(i)}
+						onmouseleave={() => hover(null)}
+					>
+						<button
+							class="flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground transition-colors hover:text-foreground active:cursor-grabbing"
+							onpointerdown={(e) => grab(e, i)}
+							title="Drag to reorder"
+							aria-label="Drag to reorder"
+						>
+							<GripVertical class="size-4" />
+						</button>
+
 						<div
-							class="relative flex h-full shrink-0 items-center justify-center overflow-hidden text-[10px] text-white/70 transition-[width] duration-150 ease-out"
-							style="width: {(lane.width / totalWidth) * 100}%; background-color: {laneSwatchColor(
-								lane
-							)};"
-							role="presentation"
-							in:grow={{ duration: i === addedAt ? MOVE_MS : 0 }}
-							onmouseenter={() => hover(i)}
-							onmouseleave={() => hover(null)}
+							class="relative -my-1 grid h-10 grid-cols-[1.25rem_1fr] place-items-center text-white {i ===
+							0
+								? 'rounded-t-md'
+								: ''} {i === shown.length - 1 ? 'rounded-b-md' : ''}"
+							style:background-color={laneSwatchColor(lane)}
 						>
 							<span
-								class="pointer-events-none absolute inset-0 transition-opacity duration-100 {editor.highlightedLane ===
-								i
-									? 'opacity-100'
-									: 'opacity-0'}"
-								style="background-color: {STRIP_TINT};"
+								class="pointer-events-none absolute inset-0 rounded-[inherit]"
+								style:background-color={editor.highlightedLane === i ? 'rgb(0 0 0 / 30%)' : null}
 							></span>
-							<span class="relative">{lane.width}</span>
-						</div>
-					{/each}
-				</div>
-
-				<div
-					class="-mt-2 grid grid-cols-[auto_auto_minmax(0,1fr)_minmax(0,1fr)_auto_auto_auto_auto] gap-x-1.5"
-				>
-					{#each shown as lane, i (lane)}
-						{@const slot = drag !== null && drag.to === i}
-						<div
-							class="col-span-full grid grid-cols-subgrid"
-							data-lane
-							animate:flip={{ duration: MOVE_MS, easing: cubicOut }}
-							in:slide={{ duration: i === addedAt ? MOVE_MS : 0 }}
-							out:slide={{ duration: lane === removed ? MOVE_MS : 0 }}
-							onintroend={() => (addedAt = null)}
-						>
-							{@render gap(i)}
-							<div
-								class="col-span-full grid grid-cols-subgrid items-center rounded-md transition-colors duration-100 {slot
-									? 'outline-2 -outline-offset-2 outline-muted-foreground/40 outline-dashed *:invisible'
-									: ''}"
-								style:background-color={!slot && editor.highlightedLane === i ? ROW_TINT : null}
-								role="listitem"
-								data-drop-slot={slot ? '' : undefined}
-								onmouseenter={() => hover(i)}
-								onmouseleave={() => hover(null)}
+							<span class="justify-self-end text-[10px] font-medium tabular-nums opacity-80"
+								>{i + 1}</span
 							>
+							{#if lane.role === 'vehicle'}
 								<button
-									class="flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground transition-colors hover:text-foreground active:cursor-grabbing"
-									onpointerdown={(e) => grab(e, i)}
-									title="Drag to reorder"
-									aria-label="Drag to reorder"
+									title="Direction of travel (relative to drawing direction)"
+									aria-label="Reverse direction"
+									class="relative flex h-6 w-10 cursor-pointer items-center justify-center rounded-sm hover:bg-white/15"
+									onclick={press(() => flipDirection(i))}
 								>
-									<GripVertical class="size-4" />
+									{#if lane.direction === 'forward'}<ArrowRight class="size-5" />{:else}<ArrowLeft
+											class="size-5"
+										/>{/if}
 								</button>
-
-								<div
-									class="h-6 w-3 shrink-0 rounded-sm"
-									style="background-color: {laneSwatchColor(lane)};"
-								></div>
-
-								<Select.Root
-									type="single"
-									value={lane.role}
-									onValueChange={(v) => setRole(i, v)}
-									onOpenChangeComplete={menuClosed}
-								>
-									<Select.Trigger class="w-full" size="sm">
-										<span class="truncate"
-											>{ROLE_OPTIONS.find((o) => o.value === lane.role)?.label}</span
-										>
-									</Select.Trigger>
-									<Select.Content>
-										{#each ROLE_OPTIONS as option (option.value)}
-											<Select.Item value={option.value} label={option.label} />
-										{/each}
-									</Select.Content>
-								</Select.Root>
-
-								<Select.Root
-									type="single"
-									value={lane.material}
-									onValueChange={(v) => setMaterial(i, v)}
-									onOpenChangeComplete={menuClosed}
-								>
-									<Select.Trigger class="w-full" size="sm">
-										<span class="truncate"
-											>{MATERIAL_OPTIONS.find((o) => o.value === lane.material)?.label}</span
-										>
-									</Select.Trigger>
-									<Select.Content>
-										{#each MATERIAL_OPTIONS as option (option.value)}
-											<Select.Item value={option.value} label={option.label} />
-										{/each}
-									</Select.Content>
-								</Select.Root>
-
-								<Input
-									type="number"
-									step="0.5"
-									min={MIN_LANE_WIDTH}
-									max={MAX_LANE_WIDTH}
-									class="h-8 w-16 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-									value={lane.width}
-									onchange={(e) => setWidth(i, e.currentTarget.value)}
-									onkeydown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
-								/>
-
-								{#if lane.role === 'vehicle'}
-									<Button
-										variant="ghost"
-										size="icon"
-										class={ICON_BUTTON}
-										onclick={press(() => flipDirection(i))}
-										title="Direction of travel (relative to drawing direction)"
-									>
-										{#if lane.direction === 'forward'}
-											<ArrowRight class="size-4" />
-										{:else}
-											<ArrowLeft class="size-4" />
-										{/if}
-									</Button>
-								{:else}
-									<div class="size-7 shrink-0"></div>
-								{/if}
-
-								<Button
-									variant="ghost"
-									size="icon"
-									class={ICON_BUTTON}
-									onclick={press(() => copyLane(i))}
-									title="Copy lane"
-								>
-									<Copy class="size-4" />
-								</Button>
-
-								<Button
-									variant="ghost"
-									size="icon"
-									class={ICON_BUTTON}
-									disabled={lanes.length <= 1}
-									onclick={press(() => removeLane(i))}
-									title="Remove lane"
-								>
-									<Trash2 class="size-4" />
-								</Button>
-							</div>
+							{:else if lane.role === 'pedestrian'}<Footprints class="size-4 opacity-85" />
+							{:else if lane.material === 'grass'}<Trees class="size-4 opacity-85" />{/if}
+							{#if !drag}
+								{#if i === 0}{@render marking(0)}{/if}
+								{@render marking(i + 1)}
+							{/if}
 						</div>
-					{/each}
-				</div>
-			{/if}
+						<Select.Root
+							type="single"
+							value={lane.role}
+							onValueChange={(v) => setRole(i, v)}
+							onOpenChangeComplete={menuClosed}
+						>
+							<Select.Trigger class="w-full gap-0 px-1.5" size="sm">
+								<span class="truncate"
+									>{ROLE_OPTIONS.find((o) => o.value === lane.role)?.label}</span
+								>
+							</Select.Trigger>
+							<Select.Content>
+								{#each ROLE_OPTIONS as option (option.value)}
+									<Select.Item value={option.value} label={option.label} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
 
-			<div class="flex items-center justify-between">
-				<Button variant="outline" size="sm" onclick={press(() => insertLane(lanes.length))}>
-					<Plus class="size-4" />
-					Add lane
-				</Button>
-				<span class="text-xs text-muted-foreground">{totalWidth}m total</span>
-			</div>
-		{/if}
-	</aside>
-{/if}
+						<Select.Root
+							type="single"
+							value={lane.material}
+							onValueChange={(v) => setMaterial(i, v)}
+							onOpenChangeComplete={menuClosed}
+						>
+							<Select.Trigger class="w-full gap-0 px-1.5" size="sm">
+								<span class="truncate"
+									>{MATERIAL_OPTIONS.find((o) => o.value === lane.material)?.label}</span
+								>
+							</Select.Trigger>
+							<Select.Content>
+								{#each MATERIAL_OPTIONS as option (option.value)}
+									<Select.Item value={option.value} label={option.label} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+
+						<Input
+							type="number"
+							step="0.5"
+							min={MIN_LANE_WIDTH}
+							max={MAX_LANE_WIDTH}
+							class="h-8 w-14 [appearance:textfield] px-2 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+							value={lane.width}
+							onchange={(e) => setWidth(i, e.currentTarget.value)}
+							onkeydown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
+						/>
+
+						<Button
+							variant="ghost"
+							size="icon"
+							class={ICON_BUTTON}
+							onclick={press(() => copyLane(i))}
+							title="Copy lane"
+						>
+							<Copy class="size-4" />
+						</Button>
+
+						<Button
+							variant="ghost"
+							size="icon"
+							class={ICON_BUTTON}
+							disabled={lanes.length <= 1}
+							onclick={press(() => removeLane(i))}
+							title="Remove lane"
+						>
+							<Trash2 class="size-4" />
+						</Button>
+					</div>
+				</div>
+			{/each}
+		</div>
+	{/if}
+</EditorWindow>
+
+{#snippet actions()}
+	<Button variant="outline" size="sm" onclick={press(() => insertLane(lanes.length))}>
+		<Plus class="size-4" />
+		Add lane
+	</Button>
+	<span class="text-xs text-muted-foreground tabular-nums">{totalWidth}m total</span>
+{/snippet}

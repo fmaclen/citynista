@@ -1,6 +1,5 @@
 import type { Editor } from './editor.svelte';
 import type { JunctionData, NodeData, SegmentData } from './core/types';
-import { cloneLanes } from './core/lane-template';
 import { mapJunction } from './core/junction-data';
 import { outOf } from './core/segment-curve';
 import { holdsKind } from './modes/picking';
@@ -109,16 +108,19 @@ export function paste(editor: Editor, clipboard: Clipboard) {
 function pasteLanes(editor: Editor, clipboard: SegmentClipboard) {
 	const source = clipboard.segments[0];
 	if (!source) return;
-	for (const id of editor.selectedSegments) {
-		const segment = editor.graph.segments.get(id);
-		if (segment) segment.lanes = cloneLanes(source.lanes);
-	}
-	editor.graph.keepKinds(
-		[...editor.selectedSegments].flatMap((id) => editor.graph.segments.get(id) ?? [])
-	);
-	editor.rebuildRoads();
-	editor.refreshSelectionVisuals();
-	editor.graph.save();
+	editor.editSelectedLanes((lanes) => {
+		// Keep references to the destination lanes wherever the slots survive.
+		lanes.splice(source.lanes.length);
+		for (const [i, lane] of source.lanes.entries()) {
+			const old = lanes[i];
+			if (!old) lanes.push({ ...lane });
+			else {
+				delete old.leftPaint;
+				delete old.rightPaint;
+				Object.assign(old, lane, { id: old.id });
+			}
+		}
+	});
 }
 
 function pasteNodeConnections(editor: Editor, clipboard: NodeClipboard) {

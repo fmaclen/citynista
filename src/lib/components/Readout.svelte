@@ -8,9 +8,11 @@
 	const editor = getEditorContext();
 
 	const text = (m: Measure) =>
-		m.kind === 'angle'
-			? `${m.value}°`
-			: `${m.value.toFixed(1)} m${m.kind === 'radius' ? ' radius' : ''}`;
+		m.kind === 'offset'
+			? `${Number(m.value.toFixed(3))} m`
+			: m.kind === 'angle'
+				? `${m.value}°`
+				: `${m.value.toFixed(1)} m${m.kind === 'radius' ? ' radius' : ''}`;
 
 	let placed = $state.raw<{ x: number; y: number }[]>([]);
 
@@ -38,7 +40,7 @@
 	{#if at}
 		<div
 			class="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-1/2 tabular-nums {CHIP}"
-			style="left:{at.x}px;top:{at.y}px"
+			style="left:{at.x}px;top:{at.y - (measure.kind === 'offset' ? 36 : 0)}px"
 			data-testid="readout"
 		>
 			<span class={NOTE}>{text(measure)}</span>
