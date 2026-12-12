@@ -6,7 +6,10 @@ if [ ! -f .env ]; then
   # Slot rule: lowest slot in 1..20 whose PORT no other checkout's .env claims
   # (every worktree git knows of, wherever it lives) and whose dev (5300+slot)
   # and preview (6300+slot) ports have no listener.
-  mapfile -t claims < <(git worktree list --porcelain | sed -n 's|^worktree \(.*\)|\1/.env|p')
+  # A read loop, not mapfile: macOS runs this under its built-in bash 3.2.
+  claims=()
+  while IFS= read -r claim; do claims+=("$claim"); done \
+    < <(git worktree list --porcelain | sed -n 's|^worktree \(.*\)|\1/.env|p')
   slot=
   for i in $(seq 1 20); do
     port=$((5300 + i))
