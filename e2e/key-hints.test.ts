@@ -115,6 +115,7 @@ test('selecting shows how to select more, and a drag what Shift does to it', asy
 	await page.keyboard.press('Delete');
 	await expect.poll(shown).toEqual([]);
 	await page.mouse.up();
+	await expect.poll(shown).toEqual(CAMERA);
 });
 
 test('a dead end with nothing to line up with shows no Shift', async ({ page }) => {

@@ -38,7 +38,12 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let dragDistance = 0;
 	let onto: Node | null = null;
 	let destinations: ReturnType<typeof drawIndex> | undefined;
-	let found = { nodes: [] as string[], segments: [] as string[], crosswalk: null as string | null };
+	const selection = () => ({
+		nodes: [...editor.selectedNodes],
+		segments: [...editor.selectedSegments],
+		crosswalk: editor.selectedCrosswalk
+	});
+	let found = selection();
 	let check: ReturnType<typeof watchCrossings> | null = null;
 	const watch = (roads: Iterable<string>) => {
 		check = watchCrossings(editor.graph, roads, () => editor.roadRenderer.derived!);
@@ -372,11 +377,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
 		dragStartX = worldPos.x;
 		dragStartZ = worldPos.z;
-		found = {
-			nodes: [...editor.selectedNodes],
-			segments: [...editor.selectedSegments],
-			crosswalk: editor.selectedCrosswalk
-		};
+		found = selection();
 
 		editor.setHoveredSegment(null);
 		const active = handleAt(worldPos.x, worldPos.z);
@@ -626,16 +627,21 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		controlFrames.clear();
 	};
 
+	const moving = () => isDragging || taperDrag !== null || offsetDrag !== null;
+	const hasSelection = () =>
+		editor.selectedNodes.size || editor.selectedSegments.size || editor.selectedCrosswalk;
+
 	const cancel = () => {
-		if (!isDragging && !taperDrag && !offsetDrag) return false;
+		if (marquee.active) {
+			marquee.end();
+			if (!hasSelection()) editor.restoreSelection(found);
+			return true;
+		}
+		if (!moving()) return false;
 		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
 		check = null;
 		editor.showRefused([]);
-		editor.putBack({
-			nodes: [...editor.selectedNodes],
-			segments: [...editor.selectedSegments],
-			crosswalk: editor.selectedCrosswalk
-		});
+		editor.putBack(selection());
 		editor.lightHandle(null);
 		letGo();
 		return true;
@@ -707,8 +713,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	const onKeyDown = (event: KeyboardEvent) => {
 		offsetModifier(event);
 		if (event.key === 'Delete' || event.key === 'Backspace') {
-			if (editor.selectedNodes.size || editor.selectedSegments.size || editor.selectedCrosswalk) {
+			if (hasSelection()) {
 				event.preventDefault();
+				cancel();
 				editor.deleteSelected();
 			}
 		} else if (event.key === 'Escape' && !event.repeat) {
@@ -736,14 +743,13 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const ring = (id: string) => editor.graph.nodes.get(id)?.crosswalk;
 		if (editor.selectedSegments.size || [...editor.selectedNodes].some((id) => !ring(id)))
 			return [{ keys: ['Shift-click'], label: 'Add to the selection' }];
-		return editor.cameraMoved
+		return editor.cameraMoved || editor.pressedOnCanvas
 			? []
 			: [{ keys: ['Alt-drag', 'Space-drag'], label: 'Move the camera' }];
 	};
 
 	const cleanup = () => {
-		if (refusedAtEnd()) editor.putBack(found);
-		if (scene.nextFrame === applyChanges) scene.nextFrame = null;
+		if (moving()) settle(onto);
 		letGo();
 		editor.setHoveredNode(null);
 		editor.setHoveredSegment(null);

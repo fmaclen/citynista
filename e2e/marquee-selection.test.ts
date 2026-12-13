@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { openGraph, liveGraph, toScreen } from './app';
+import { editorLook, openGraph, liveGraph, toScreen } from './app';
 
 const GRAPH_DATA = {
 	nodes: [
@@ -25,6 +25,29 @@ const GRAPH_DATA = {
 };
 
 test.describe('Marquee Selection', () => {
+	test('Escape restores the previous selection and stops the marquee', async ({ page }) => {
+		await openGraph(page, GRAPH_DATA);
+		const first = toScreen(-100, 0);
+		await page.mouse.click(first.x, first.y);
+		const selected = async () => (await editorLook(page)).selection.map((s) => s.id);
+		expect(await selected()).toEqual(['segment-0']);
+
+		const start = toScreen(-30, -60);
+		const end = toScreen(220, 60);
+		for (const additive of [false, true]) {
+			if (additive) await page.keyboard.down('Shift');
+			await page.mouse.move(start.x, start.y);
+			await page.mouse.down();
+			await page.mouse.move(end.x, end.y);
+			await page.keyboard.press('Escape');
+			expect(await selected()).toEqual(['segment-0']);
+			await page.mouse.move(end.x + 20, end.y + 20);
+			await page.mouse.up();
+			if (additive) await page.keyboard.up('Shift');
+			expect(await selected()).toEqual(['segment-0']);
+		}
+	});
+
 	test('dragging a rectangle selects the contained nodes and segments', async ({ page }) => {
 		await openGraph(page, GRAPH_DATA);
 
