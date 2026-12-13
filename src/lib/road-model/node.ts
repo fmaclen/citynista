@@ -156,8 +156,10 @@ export function describeJunction(
 	let across: Across;
 	let outline: { corners: Outline['corners']; curbs: Iterable<Curb> };
 	let asphalt: Paths;
+	let hasSeams = false;
 	if (sides) {
 		const lanes = lanesAcross(ends, sides, routes, faults);
+		hasSeams = lanes.seams.length > 0;
 		const outlines = outlinesAcross(lanes.between);
 		asphalt = union([...outlines.polygons, ...lanes.seams].map(toPath));
 		[across, outline] = [lanes, outlines];
@@ -185,10 +187,15 @@ export function describeJunction(
 		...new Map(curbs.flatMap((c) => c.mouth).map((p) => [`${p.x},${p.y}`, p])).values()
 	];
 	const rings = clippedRings(asphalt, faults, mouths);
-	// Opening the paving can move a mouth by the full trimming radius.
-	const bare = across.banded.length
-		? clippedRings(open(subtract(asphalt, across.banded), SLIVER), faults, mouths, SLIVER)
-		: rings;
+	let bare = rings;
+	if (across.banded.length) {
+		const uncovered = subtract(asphalt, across.banded);
+		// The seam between diverging lanes tapers to a point. Trimming slivers
+		// there would cut off its tip and expose the ground between the lanes.
+		bare = hasSeams
+			? clippedRings(uncovered, faults, mouths)
+			: clippedRings(open(uncovered, SLIVER), faults, mouths, SLIVER);
+	}
 	const surfaces: Ground[] = [
 		{ role: uncurbed ? 'walk' : 'paving', material: paving, shape: bare },
 		...across.surfaces
