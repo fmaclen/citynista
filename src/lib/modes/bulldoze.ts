@@ -1,6 +1,6 @@
 import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
-import { pickAt } from './picking';
+import { pickAt, roadPoint } from './picking';
 import { createMarquee } from './marquee';
 import { DANGER_COLOR } from '../rendering/editor-palette';
 
@@ -17,8 +17,8 @@ export function setupBulldozeMode(editor: Editor): ModeHandlers {
 		if (event.button !== 0) return;
 		if (event.altKey) return;
 
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z);
+		const worldPos = roadPoint(editor, event);
+		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
 
 		if (node || crosswalk || segment) {
 			editor.clearSelection();
@@ -38,8 +38,8 @@ export function setupBulldozeMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z);
+		const worldPos = roadPoint(editor, event);
+		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
 		return editor.hover(node?.id ?? null, segment?.id ?? null, crosswalk?.key ?? null);
 	};
 

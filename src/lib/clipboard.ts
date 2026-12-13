@@ -1,4 +1,5 @@
 import { nodeData, segmentData } from './core/graph';
+import { nodeHeight } from './core/elevation';
 import type { Editor } from './editor.svelte';
 import type { JunctionData, NodeData, SegmentData } from './core/types';
 import { mapJunction } from './core/junction-data';
@@ -35,7 +36,11 @@ export function copySegments(editor: Editor): SegmentClipboard | null {
 		const segment = graph.segments.get(id);
 		const ends = segment && [segment.startNodeId, segment.endNodeId].map((n) => graph.nodes.get(n));
 		if (!segment || !ends?.[0] || !ends[1]) continue;
-		for (const node of ends) if (node && !nodes.has(node.id)) nodes.set(node.id, nodeData(node));
+		for (const node of ends) {
+			if (!node || nodes.has(node.id)) continue;
+			// A copied path may be pasted without its host.
+			nodes.set(node.id, nodeData({ ...node, height: nodeHeight(graph, node) }));
+		}
 		segments.push(segmentData(segment));
 	}
 	for (const segment of segments)

@@ -21,6 +21,11 @@ export interface Band {
 	bars: Paths;
 }
 
+const singleLaneFork = (ends: EndInfo[], far: EndInfo[]) =>
+	far.length === 2 &&
+	ends.length === 3 &&
+	ends.every((e) => e.lanes.length === 1 && isTravel(e.lanes[0].lane));
+
 // Build the physical continuations once from the resolved movements.
 // One wide carriageway can face several branches, but a narrower ramp
 // beside a full continuation only joins it.
@@ -42,7 +47,10 @@ export function carriedRoads(ends: EndInfo[], routes: Route[], free: (end: EndIn
 		(e.roadway.hi - e.roadway.lo < NARROW &&
 			!facing.get(e)!.some((f) => facing.get(f)!.includes(e)));
 	return [...facing].filter(([a, far]) => {
-		if (!a.roadway || !far.length || !free(a) || !far.every(free)) return false;
+		if (!a.roadway || !far.length || !free(a)) return false;
+		// A yield on one arm of a single-lane merge still leaves both
+		// outside edges continuous around the junction.
+		if (!far.every(free) && !singleLaneFork(ends, far)) return false;
 		// Lay a crossing once, from the single road or the smaller key.
 		if (far.length === 1) {
 			const back = facing.get(far[0])!;
@@ -96,6 +104,7 @@ export function carry(
 		.map((r) => r.curve);
 	const into = neg(a.frame.out);
 	const turn = dot({ x: -into.y, y: into.x }, a.frame.n) > 0 ? 1 : -1;
+	const fork = singleLaneFork(ends, far);
 	const frameOf = (end: EndInfo) => {
 		if (end === a) return { shift: 0, sign: 1 };
 		// Across the heading halfway between A's and the far road's.
@@ -104,7 +113,7 @@ export function carry(
 		const n = { x: (-h.y / l) * turn, y: (h.x / l) * turn };
 		const sign = dot(end.frame.n, n) > 0 ? 1 : -1;
 		const measured = dot({ x: end.frame.p.x - a.frame.p.x, y: end.frame.p.y - a.frame.p.y }, n);
-		if (dot(into, end.frame.out) > STRAIGHT_ON) return { shift: measured, sign };
+		if (!fork && dot(into, end.frame.out) > STRAIGHT_ON) return { shift: measured, sign };
 		const gaps: number[] = [];
 		for (const { fromEnd, toEnd, curve, travel } of routes) {
 			if (!travel) continue;
@@ -257,8 +266,12 @@ export function carry(
 	});
 	for (const { m, o } of pairs) {
 		const p = offsetPoint(a.frame.p, a.frame.n, m.o);
-		// The far mark sits on whichever far road spans its offset.
-		const host = other.find((s) => o >= s.left - 0.3 && o <= s.right + 0.3)?.end ?? far[0];
+		// Both branches can inherit the same lane offset. Follow the
+		// physical outside edge instead of painting across the other exit.
+		const candidates = other.filter((s) => o >= s.left - 0.3 && o <= s.right + 0.3);
+		if (m.outer && candidates.length > 1)
+			candidates.sort((x, y) => m.side * (lateral(a, y.own.point) - lateral(a, x.own.point)));
+		const host = candidates[0]?.end ?? far[0];
 		const { shift, sign } = frames.get(host)!;
 		const q = offsetPoint(host.frame.p, host.frame.n, sign * (o - shift));
 		const pts = along(p, q, host.frame.run);

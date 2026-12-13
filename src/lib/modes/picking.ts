@@ -1,3 +1,4 @@
+import { heightAt, nodeHeight } from '../core/elevation';
 import type { Editor } from '../editor.svelte';
 import type { Segment, Node } from '../core/graph';
 import { closestOnRoad, crosswalkAt, nodePoint, roadAt, sidewalkAt } from '../core/road-line';
@@ -47,7 +48,9 @@ export function segmentHitAt(
 	worldZ: number,
 	takes?: (segment: Segment) => boolean,
 	index?: DrawIndex,
-	pixels = SEGMENT_HIT_PX
+	pixels = SEGMENT_HIT_PX,
+	height?: number,
+	tolerance = 0.01
 ) {
 	const floor = pixels * editor.sceneManager.worldPerPixel();
 	let best: Segment | null = null;
@@ -56,6 +59,11 @@ export function segmentHitAt(
 	for (const segment of index?.segments(worldX, worldZ, floor) ?? editor.graph.segments.values()) {
 		if (takes && !takes(segment)) continue;
 		const at = closestOnRoad(editor.graph, segment, worldX, worldZ);
+		if (
+			height !== undefined &&
+			Math.abs(heightAt(editor.graph, segment, at.t) - height) > tolerance
+		)
+			continue;
 		const score = at.distance / Math.max(segment.totalWidth / 2, floor);
 		if (score < bestScore) {
 			bestScore = score;
@@ -66,17 +74,35 @@ export function segmentHitAt(
 	return { segment: best, score: bestScore, near };
 }
 
-export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number) =>
-	editor.crosswalks.find((cw) => pointInQuad(worldX, worldZ, cw.corners)) ?? null;
+export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number, height: number) =>
+	editor.crosswalks.find(
+		(cw) =>
+			pointInQuad(worldX, worldZ, cw.corners) &&
+			Math.abs(editor.crosswalkSurface(cw)({ x: worldX, y: worldZ }) - height) < 1
+	) ?? null;
 
-export function pickAt(editor: Editor, worldX: number, worldZ: number) {
+export function roadPoint(editor: Editor, event: MouseEvent) {
+	return editor.sceneManager.roadPoint(event.clientX, event.clientY, editor.roadRenderer.raised);
+}
+
+export function pickAt(editor: Editor, worldX: number, worldZ: number, height = 0) {
 	const none = { node: null, crosswalk: null, segment: null };
 	const index = drawIndex(editor);
-	const node = nodeHitAt(editor, worldX, worldZ, undefined, index).node;
+	const node = nodeHitAt(
+		editor,
+		worldX,
+		worldZ,
+		(n) => Math.abs(nodeHeight(editor.graph, n) - height) < 1,
+		index
+	).node;
 	if (node) return { ...none, node };
-	const crosswalk = crosswalkHitAt(editor, worldX, worldZ);
+	const crosswalk = crosswalkHitAt(editor, worldX, worldZ, height);
 	if (crosswalk) return { ...none, crosswalk };
-	return { ...none, segment: segmentHitAt(editor, worldX, worldZ, undefined, index).segment };
+	return {
+		...none,
+		segment: segmentHitAt(editor, worldX, worldZ, undefined, index, SEGMENT_HIT_PX, height, 1)
+			.segment
+	};
 }
 
 function pointInQuad(px: number, py: number, quad: { x: number; y: number }[]) {
@@ -104,7 +130,13 @@ export function quadContents(
 	const inside = new Set<string>();
 	for (const node of editor.graph.nodes.values()) {
 		const p = nodePoint(editor.graph, node);
-		if (!node.crosswalk && pointInQuad(p.x, p.y, quad)) inside.add(node.id);
+		if (node.crosswalk) continue;
+		const height = nodeHeight(editor.graph, node);
+		if (height) {
+			const screen = editor.sceneManager.worldToScreen(p.x, p.y, height);
+			const ground = editor.sceneManager.screenToWorld(screen.x, screen.y);
+			if (pointInQuad(ground.x, ground.z, quad)) inside.add(node.id);
+		} else if (pointInQuad(p.x, p.y, quad)) inside.add(node.id);
 	}
 	nodeIds.push(...inside);
 	for (const segment of editor.graph.segments.values()) {
@@ -114,27 +146,46 @@ export function quadContents(
 	return { nodeIds, segmentIds };
 }
 
-export function footJoinAt(editor: Editor, x: number, z: number, width: number, index?: DrawIndex) {
-	let best: { x: number; y: number; join: JoinData } | null = null;
+export function footJoinAt(
+	editor: Editor,
+	x: number,
+	z: number,
+	width: number,
+	index?: DrawIndex,
+	height?: number,
+	tolerance = 0.01
+) {
+	let best: { x: number; y: number; join: JoinData; height: number } | null = null;
 	let reach = editor.nodeRingRadius();
 	for (const n of index?.nodes(x, z, reach) ?? editor.graph.nodes.values()) {
+		if (height !== undefined && Math.abs(nodeHeight(editor.graph, n) - height) > tolerance)
+			continue;
 		const at = crosswalkAt(editor.graph, editor.roadRenderer.derived, n);
 		for (const side of ['left', 'right'] as const) {
 			const p = at?.[side];
 			const d = p ? Math.hypot(p.x - x, p.y - z) : Infinity;
 			if (!p || d >= reach) continue;
 			reach = d;
-			best = { ...p, join: { crosswalk: n.id, side } };
+			best = { ...p, join: { crosswalk: n.id, side }, height: nodeHeight(editor.graph, n) };
 		}
 	}
 	if (best) return best;
-	const { segment, near } = segmentHitAt(editor, x, z, (s) => carries(s.lanes), index, 0);
+	const { segment, near } = segmentHitAt(
+		editor,
+		x,
+		z,
+		(s) => carries(s.lanes),
+		index,
+		0,
+		height,
+		tolerance
+	);
 	if (!segment) return null;
 	const { normal } = roadAt(editor.graph, segment, near.t)!;
 	const side = (x - near.x) * normal.x + (z - near.y) * normal.y < 0 ? 'left' : 'right';
 	const join = { road: segment.id, t: near.t, side } as const;
 	const p = sidewalkAt(editor.graph, editor.roadRenderer.derived, join, width);
-	return p && { ...p, join };
+	return p && { ...p, join, height: heightAt(editor.graph, segment, near.t) };
 }
 
 // Draw, move and paste all target visible rings. Path ends can also land
@@ -143,9 +194,11 @@ export function endpointAt(
 	editor: Editor,
 	p: Pt,
 	lanes: Lane[],
+	height: number,
 	pathWidth?: number,
 	omit?: Node,
-	index = drawIndex(editor)
+	index = drawIndex(editor),
+	tolerance = 0.01
 ) {
 	const { primary } = laneLayout(lanes);
 	const { node, score } = nodeHitAt(
@@ -154,6 +207,7 @@ export function endpointAt(
 		p.y,
 		(n) => {
 			if (n === omit || n.crosswalk) return false;
+			if (Math.abs(nodeHeight(editor.graph, n) - height) > tolerance) return false;
 			if (!n.connectedSegments.length) return true;
 			// A sidewalk is a lane target, not the street's centre ring.
 			return n.connectedSegments.some((id) => {
@@ -165,14 +219,14 @@ export function endpointAt(
 	);
 	const foot =
 		!node && primary === 'pedestrian' && pathWidth !== undefined
-			? footJoinAt(editor, p.x, p.y, pathWidth, index)
+			? footJoinAt(editor, p.x, p.y, pathWidth, index, height, tolerance)
 			: null;
 	return { node, score, foot };
 }
 
 // The entire end of a wide road snaps to its node. Compare the projection
 // with the visible endpoints, which can be metres away from the stored node.
-export function roadSnapAt(editor: Editor, p: Pt, lanes: Lane[]) {
+export function roadSnapAt(editor: Editor, p: Pt, lanes: Lane[], height: number, tolerance = 0.01) {
 	const { primary } = laneLayout(lanes);
 	const { segment, near } = segmentHitAt(
 		editor,
@@ -180,7 +234,9 @@ export function roadSnapAt(editor: Editor, p: Pt, lanes: Lane[]) {
 		p.y,
 		(s) => laneLayout(s.lanes).primary === primary,
 		drawIndex(editor),
-		17
+		17,
+		height,
+		tolerance
 	);
 	if (!segment) return null;
 	const at = roadAt(editor.graph, segment, near.t);
@@ -192,7 +248,8 @@ export function roadSnapAt(editor: Editor, p: Pt, lanes: Lane[]) {
 	const a = distance(0),
 		b = distance(1);
 	const end =
-		Math.min(a, b) < editor.nodeRingRadius()
+		Math.min(a, b) < editor.nodeRingRadius() &&
+		Math.abs(heightAt(editor.graph, segment, a <= b ? 0 : 1) - height) <= tolerance
 			? editor.graph.nodes.get(a <= b ? segment.startNodeId : segment.endNodeId)
 			: null;
 	return { segment, t: near.t, shown: at.point, line: at.line, end };

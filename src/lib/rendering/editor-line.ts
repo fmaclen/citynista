@@ -35,7 +35,8 @@ export function editPositions(
 export function editorLineGeometry(
 	points: { x: number; y: number }[],
 	y: number,
-	geometry = new THREE.BufferGeometry()
+	geometry = new THREE.BufferGeometry(),
+	heights?: number[]
 ): THREE.BufferGeometry {
 	const centers: number[] = [];
 	const r = BEAD_DIAMETER / 2;
@@ -50,12 +51,16 @@ export function editorLineGeometry(
 		if (len < 1e-6) continue;
 		while (next <= acc + len) {
 			const t = (next - acc) / len;
-			centers.push(a.x + dx * t, a.y + dy * t);
+			centers.push(
+				a.x + dx * t,
+				a.y + dy * t,
+				heights ? y + heights[i] + (heights[i + 1] - heights[i]) * t : y
+			);
 			next += BEAD_SPACING;
 		}
 		acc += len;
 	}
-	const count = (centers.length / 2) * BEAD_VERTICES;
+	const count = (centers.length / 3) * BEAD_VERTICES;
 	const positions = editPositions(geometry, count, () => {
 		const indices: number[] = [];
 		for (let i = 0; i < count; i += BEAD_VERTICES)
@@ -63,11 +68,12 @@ export function editorLineGeometry(
 		return indices;
 	});
 	let vertex = 0;
-	for (let i = 0; i < centers.length; i += 2) {
+	for (let i = 0; i < centers.length; i += 3) {
 		const x = centers[i],
-			z = centers[i + 1];
-		positions.setXYZ(vertex++, x, y, z);
-		for (const { c, s } of UNIT_CIRCLE) positions.setXYZ(vertex++, x + c * r, y, z + s * r);
+			z = centers[i + 1],
+			level = centers[i + 2];
+		positions.setXYZ(vertex++, x, level, z);
+		for (const { c, s } of UNIT_CIRCLE) positions.setXYZ(vertex++, x + c * r, level, z + s * r);
 	}
 	return geometry;
 }

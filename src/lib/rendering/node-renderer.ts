@@ -1,3 +1,4 @@
+import { nodeHeight } from '../core/elevation';
 import * as THREE from 'three';
 import type { Graph } from '../core/graph';
 import { loose } from '../core/anchors';
@@ -79,7 +80,7 @@ export class NodeRenderer {
 			if (!node) this.removeNode(id);
 			else {
 				const p = nodePoint(graph, node);
-				mesh.position.set(p.x, NODE_Y_OFFSET, p.y);
+				mesh.position.set(p.x, NODE_Y_OFFSET + nodeHeight(graph, node), p.y);
 			}
 		}
 		for (const [id, marker] of this.markers) {
@@ -91,9 +92,15 @@ export class NodeRenderer {
 			if (!loose(graph, node)) continue;
 			const p = nodePoint(graph, node);
 			const marker = this.markers.get(node.id);
-			if (marker) marker.position.set(p.x, NODE_Y_OFFSET, p.y);
+			if (marker) marker.position.set(p.x, NODE_Y_OFFSET + nodeHeight(graph, node), p.y);
 			else {
-				const badge = handleObject(DEAD_END_BADGE, p, { x: 1, y: 0 }, NODE_Y_OFFSET, LOOSE_ORDER);
+				const badge = handleObject(
+					DEAD_END_BADGE,
+					p,
+					{ x: 1, y: 0 },
+					NODE_Y_OFFSET + nodeHeight(graph, node),
+					LOOSE_ORDER
+				);
 				badge.quaternion.copy(this.facing);
 				this.scene.add(badge);
 				this.screenSized.set(badge, Infinity);
@@ -131,7 +138,7 @@ export class NodeRenderer {
 			const p = nodePoint(graph, node);
 			const mesh = new THREE.Mesh(this.geometry, this.materials[tone]);
 			mesh.rotation.x = -Math.PI / 2;
-			mesh.position.set(p.x, NODE_Y_OFFSET, p.y);
+			mesh.position.set(p.x, NODE_Y_OFFSET + nodeHeight(graph, node), p.y);
 			this.scene.add(mesh);
 			this.screenSized.set(mesh, Infinity);
 			this.rings.set(id, { mesh, tone });

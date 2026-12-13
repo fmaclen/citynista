@@ -116,7 +116,11 @@ type Body = ReturnType<typeof bodyOf>;
 
 function overlapOf(arm: Arm, own: Body, other: Arm, theirs: Body, to = Infinity) {
 	const { line } = theirs;
-	const [span, over] = arm.walks ? [theirs.span, 0] : [theirs.roadway, OVER];
+	// A fork has no shared curb. Cut both branches clear of one another
+	// so the junction and its banks can meet each whole end face.
+	const fork = !arm.walks && !other.walks && dot(arm.out, other.out) > 0.9;
+	const span = arm.walks ? theirs.span : theirs.roadway;
+	const over = arm.walks ? 0 : fork ? -0.05 : OVER;
 	return (d: number) => {
 		const s = arm.end === 'start' ? d : own.line.length - d;
 		const f = frameAt(own.line, s);
@@ -191,6 +195,19 @@ export function taperFor(junction: Junction, ends: EndInfo[]) {
 			: Math.abs(lateral(a.end, a.lane, true) - lateral(b.end, b.lane, false));
 		if (walk) walkShift = Math.max(walkShift, moved);
 		else shift = Math.max(shift, moved);
+	}
+	// On a bridge the outside edge carries a barrier even when an
+	// unconnected sidewalk ends. Allow room for it to change width.
+	if (ends.length === 2 && ends.some((e) => e.road.elevated)) {
+		const extent = (e: EndInfo, into: boolean, side: number) =>
+			e.lanes.length
+				? Math.max(...e.lanes.map((l) => side * lateral(e, l, into) + (l.right - l.left) / 2))
+				: 0;
+		for (const side of [-1, 1]) {
+			const delta = Math.abs(extent(ends[0], true, side) - extent(ends[1], false, side));
+			if (roadway) shift = Math.max(shift, delta);
+			else walkShift = Math.max(walkShift, delta);
+		}
 	}
 	const [s, along, least] = roadway
 		? [shift, TAPER.ALONG_PER_SHIFT, TAPER.LEAST_ALONG_PER_SHIFT]

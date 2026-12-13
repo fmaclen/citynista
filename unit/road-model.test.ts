@@ -69,6 +69,21 @@ function crossroads(ew: () => Lane[], ns: () => Lane[], junction?: JunctionData)
 const avenue = () => createLanesFrom('avenue');
 const street = () => createLanesFrom('street');
 
+test('a deck clears the street below but a ramp can overlap either landing', () => {
+	const graph = graphOf({ w: [-60, 0], e: [60, 0], n: [0, -60], s: [0, 60] }, [
+		{ id: 'deck', from: 'w', to: 'e', lanes: street() },
+		{ id: 'street', from: 'n', to: 's', lanes: avenue() }
+	]);
+	nodeOf(graph, 'w').height = nodeOf(graph, 'e').height = 6;
+	expect(check(buildModel(graph).scene)).toEqual([]);
+
+	graph.nodes.push({ id: 'a', x: -30, y: -2, height: 6 }, { id: 'b', x: 2, y: 30 });
+	graph.segments.push({ id: 'ramp', startNodeId: 'a', endNodeId: 'b', lanes: street() });
+	const problems = check(buildModel(graph).scene);
+	for (const road of ['deck', 'street'])
+		expect(problems.some((p) => p.startsWith(`double cover: ${road} and ramp `))).toBe(true);
+});
+
 test('a seam a hair open or a crack a centimetre wide between a junction and its roads is found', () => {
 	const { scene } = buildModel(crossroads(avenue, avenue));
 	expect(check(scene)).toEqual([]);

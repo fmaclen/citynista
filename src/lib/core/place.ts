@@ -21,6 +21,7 @@ import {
 import { work } from '../road-model/work';
 import { laneLayout } from './lane-template';
 import { segmentEnds } from './attach';
+import { GRADE_EASE, nodeHeight } from './elevation';
 
 import type { Graph, Segment } from './graph';
 import {
@@ -398,10 +399,16 @@ export class Network {
 				endNodeId
 			} = segment;
 			const lean = (offsetEnd - offset) / (curve.length || 1);
+			const start = nodeHeight(graph, graph.nodes.get(startNodeId)!);
+			const end = nodeHeight(graph, graph.nodes.get(endNodeId)!);
+			const elevated = start || end ? true : undefined;
+			const sloped = start !== end ? true : undefined;
 			let road = this.sources.get(segment);
 			if (
 				!road ||
 				road.path.curve !== curve ||
+				road.elevated !== elevated ||
+				road.sloped !== sloped ||
 				road.lanes !== lanes ||
 				road.offset !== offset ||
 				road.lean !== lean ||
@@ -413,6 +420,8 @@ export class Network {
 					lanes,
 					offset,
 					lean,
+					elevated,
+					sloped,
 					path: { curve, from: 0, length: curve.length },
 					key: String(++this.version)
 				};
@@ -551,6 +560,8 @@ export class Network {
 			const rooms = groups.map((group) => Math.min(...group.map((arm) => roomOf(arm))));
 			const shared = Math.min(...rooms);
 			const limits = new Map<string, { min: number; max: number }>();
+			const ease =
+				arms.length === 2 && arms.some((a) => whole.get(a.segment.id)?.sloped) ? GRADE_EASE : 0;
 			const reach = lead.map((arm, k) => {
 				const id = arm.segment.id;
 				const max = Math.max(0, rooms[k]);
@@ -560,7 +571,8 @@ export class Network {
 				const far = (value: number) => Math.min(max, Math.max(value, link.clear[k]));
 				if (set !== undefined) return { value: far(Math.max(min, set)), room: rooms[k] };
 				const held = this.held?.node === nodeId ? this.held.setbacks.get(id) : undefined;
-				const rest = held ?? link.need - Math.min(Math.max(0, shared), link.need / 2);
+				const rest =
+					held ?? Math.max(ease, link.need - Math.min(Math.max(0, shared), link.need / 2));
 				const value = far(rest);
 				return { value, room: Math.max(shared, value) };
 			});

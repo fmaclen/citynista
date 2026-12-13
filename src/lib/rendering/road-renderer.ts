@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { nodeHeight } from '../core/elevation';
+import { roadProfile, junctionProfile, followGrade, type SurfaceProfile } from './surface-profile';
+import { SupportRenderer } from './road-supports';
 import type { Graph } from '../core/graph';
 import { Network, type Derived } from '../core/place';
 import type { Description } from '../road-model/description';
@@ -14,9 +17,17 @@ export class RoadRenderer {
 	scene: Drawing | null = null;
 	derived: Derived | null = null;
 	private root = new THREE.Group();
+	private supports = new SupportRenderer(this.root);
+	readonly raised = new Set<THREE.Group>();
 	private pieces = new Map<
 		string,
-		{ description: Description; group: THREE.Group; overlay?: THREE.Group }
+		{
+			description: Description;
+			start: number;
+			profile?: SurfaceProfile;
+			group: THREE.Group;
+			overlay?: THREE.Group;
+		}
 	>();
 	private materials = new Map<string, THREE.MeshBasicMaterial>();
 	private connections?: ReturnType<typeof connectionStyle>;
@@ -40,29 +51,41 @@ export class RoadRenderer {
 		scene.build(only);
 
 		const live = new Set<string>();
+		const profiles = new Map<Description, SurfaceProfile>();
 		for (const road of derived.place.roads) {
 			const description = scene.road(road.id);
 			if (!description) continue;
 			live.add(`road:${road.id}`);
-			this.place(`road:${road.id}`, description);
+			const segment = graph.segments.get(road.id)!;
+			const start = nodeHeight(graph, graph.nodes.get(segment.startNodeId)!);
+			const end = nodeHeight(graph, graph.nodes.get(segment.endNodeId)!);
+			const profile = start === end ? undefined : roadProfile(graph, segment, description);
+			if (profile) profiles.set(description, profile);
+			this.place(`road:${road.id}`, description, start, profile);
 		}
 		for (const j of derived.place.junctions) {
 			const description = scene.node(j.id);
 			if (!description || (only && !j.members.some((id) => only.nodes.has(id)))) continue;
 			live.add(`junction:${j.id}`);
-			this.place(`junction:${j.id}`, description);
+			const height = nodeHeight(graph, graph.nodes.get(j.members[0])!);
+			const profile = junctionProfile(graph, description, height);
+			if (profile) profiles.set(description, profile);
+			this.place(`junction:${j.id}`, description, height, profile);
 		}
 		for (const [id, piece] of this.pieces) {
 			if (live.has(id)) continue;
+			this.raised.delete(piece.group);
 			this.dispose(piece.group);
 			this.pieces.delete(id);
 		}
+		if (this.raised.size) this.supports.update(graph, scene, this.look.opacity, only, profiles);
+		else this.supports.clear();
 	}
 
 	tint(colour: number | null) {
 		if (colour === this.tinted) return;
 		this.tinted = colour;
-		for (const [colour, m] of this.materials) m.color.copy(this.colourOf(colour));
+		for (const m of this.materials.values()) m.color.copy(this.colourOf(m.name));
 	}
 
 	private colourOf(colour: string) {
@@ -83,7 +106,12 @@ export class RoadRenderer {
 		if (show) {
 			this.connections = connectionStyle();
 			for (const piece of this.pieces.values())
-				piece.overlay = this.drawConnections(piece.group, piece.description);
+				piece.overlay = this.drawConnections(
+					piece.group,
+					piece.description,
+					piece.start,
+					piece.profile
+				);
 		} else {
 			for (const piece of this.pieces.values()) {
 				if (piece.overlay) this.dispose(piece.overlay);
@@ -94,27 +122,41 @@ export class RoadRenderer {
 		}
 	}
 
-	private place(id: string, description: Description) {
+	private place(id: string, description: Description, start: number, profile?: SurfaceProfile) {
 		const existing = this.pieces.get(id);
-		if (existing?.description === description) return;
+		if (
+			existing?.description === description &&
+			existing.start === start &&
+			existing.profile?.key === profile?.key
+		)
+			return;
 		if (id.startsWith('road:')) work.roads++;
 		else if (id.startsWith('junction:')) work.junctions++;
 		if (existing?.overlay) this.dispose(existing.overlay);
 		const group = existing?.group ?? new THREE.Group();
-		const batches = trianglesOf(description);
+		const raised = !!(start || profile);
+		// Finish the flat map in its usual paint order before drawing decks with depth testing.
+		group.renderOrder = raised ? 1 : 0;
+		if (raised) this.raised.add(group);
+		else this.raised.delete(group);
+
+		const batches = trianglesOf(description, !!profile?.approach);
 		while (group.children.length > batches.length) this.dispose(group.children.at(-1)!);
 		for (const [i, batch] of batches.entries()) {
-			const material = this.material(batch.colour);
+			const material = this.material(batch.colour, raised);
 			let mesh = group.children[i] as THREE.Mesh;
 			if (!mesh) {
 				mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
-				mesh.position.y = ROAD_Y;
+
 				group.add(mesh);
 			}
 			mesh.material = material;
+			mesh.position.y = ROAD_Y + (raised ? batch.level * 0.003 : 0);
 			mesh.renderOrder = batch.level - LAYERS.length;
 			// Keep the GPU buffer while the number of triangles is unchanged.
-			const count = batch.tris.length / 2;
+			const surface = batch.approach ? profile?.approach?.(batch.approach) : profile;
+			const lifted = surface && followGrade(batch.tris, surface);
+			const count = lifted ? lifted.length / 3 : batch.tris.length / 2;
 			let position = mesh.geometry.getAttribute('position');
 			if (!position || position.count !== count) {
 				if (position) {
@@ -124,32 +166,48 @@ export class RoadRenderer {
 				position = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
 				mesh.geometry.setAttribute('position', position);
 			}
-			for (let k = 0; k < count; k++)
-				position.setXYZ(k, batch.tris[k * 2], 0, batch.tris[k * 2 + 1]);
+			if (lifted) position.array.set(lifted);
+			else
+				for (let k = 0; k < count; k++) {
+					const x = batch.tris[k * 2],
+						z = batch.tris[k * 2 + 1];
+					position.setXYZ(k, x, start, z);
+				}
 			position.needsUpdate = true;
 			mesh.geometry.boundingSphere = mesh.geometry.boundingBox = null;
 		}
 		if (!existing) this.root.add(group);
-		const overlay = this.connections && this.drawConnections(group, description);
-		this.pieces.set(id, { description, group, overlay });
+		const overlay = this.connections && this.drawConnections(group, description, start, profile);
+		this.pieces.set(id, { description, start, profile, group, overlay });
 	}
 
-	private material(colour: string) {
-		let m = this.materials.get(colour);
+	private material(colour: string, raised: boolean) {
+		const key = raised ? colour + '|raised' : colour;
+		let m = this.materials.get(key);
 		if (!m) {
+			const transparent = this.look.opacity < 1;
 			m = new THREE.MeshBasicMaterial({
+				name: colour,
 				color: this.colourOf(colour),
 				side: THREE.DoubleSide,
-				transparent: this.look.opacity < 1,
+				transparent,
 				opacity: this.look.opacity,
-				depthFunc: THREE.AlwaysDepth
+				// A flat preview tests against the city, but its coplanar layers
+				// must paint in order without masking one another in the depth buffer.
+				depthWrite: raised || !transparent,
+				depthFunc: raised || transparent ? THREE.LessEqualDepth : THREE.AlwaysDepth
 			});
-			this.materials.set(colour, m);
+			this.materials.set(key, m);
 		}
 		return m;
 	}
 
-	private drawConnections(parent: THREE.Group, d: Description) {
+	private drawConnections(
+		parent: THREE.Group,
+		d: Description,
+		start: number,
+		profile?: SurfaceProfile
+	) {
 		const style = this.connections!;
 		const junction = 'paths' in d;
 		const lines = junction ? d.paths : d.crossings;
@@ -157,7 +215,8 @@ export class RoadRenderer {
 		const group = new THREE.Group();
 		group.renderOrder = 10;
 		parent.add(group);
-		const y = ROAD_Y + 0.2;
+		const y = ROAD_Y + 0.2 + start;
+		const surface = profile?.height;
 		// A single set of segments per junction, with a fresh dash phase for every route.
 		if (lines.length) {
 			const positions: number[] = [];
@@ -173,7 +232,7 @@ export class RoadRenderer {
 						indices.push(k - 1, k);
 						distance += Math.hypot(x - positions[3 * k - 3], z - positions[3 * k - 1]);
 					}
-					positions.push(x, y, z);
+					positions.push(x, surface ? ROAD_Y + 0.2 + surface(x, z) : y, z);
 					distances.push(distance);
 				}
 			}
@@ -196,7 +255,14 @@ export class RoadRenderer {
 				if (!points.length) continue;
 				const mesh = new THREE.InstancedMesh(shape, material, points.length);
 				points.forEach(({ point }, i) =>
-					mesh.setMatrixAt(i, matrix.setPosition(point.x, y + lift, point.y))
+					mesh.setMatrixAt(
+						i,
+						matrix.setPosition(
+							point.x,
+							(surface ? ROAD_Y + 0.2 + surface(point.x, point.y) : y) + lift,
+							point.y
+						)
+					)
 				);
 				mesh.renderOrder = order;
 				group.add(mesh);
@@ -215,6 +281,8 @@ export class RoadRenderer {
 
 	clear() {
 		for (const piece of this.pieces.values()) this.dispose(piece.group);
+		this.raised.clear();
+		this.supports.clear();
 		this.pieces.clear();
 		this.scene = null;
 		this.builder = new Network();
@@ -222,6 +290,7 @@ export class RoadRenderer {
 
 	destroy() {
 		this.clear();
+		this.supports.destroy();
 		for (const m of this.materials.values()) m.dispose();
 		this.root.removeFromParent();
 		this.setShowConnections(false);

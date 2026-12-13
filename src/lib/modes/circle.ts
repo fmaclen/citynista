@@ -10,6 +10,7 @@ import {
 	serializeLanes
 } from '../core/lane-template';
 import { nodePoint, type Pt } from '../core/road-line';
+import { CLEARANCE, heightAt, nodeHeight } from '../core/elevation';
 import { ENDPOINT_EXCLUSION, splitSegment } from '../core/crossings';
 import { segmentEnds } from '../core/attach';
 import { circleIntersections, curveOf } from '../geometry/alignment';
@@ -40,6 +41,9 @@ interface RingPoint {
 export function setupCircleMode(editor: Editor): ModeHandlers {
 	let centre: Pt | null = null;
 	let clockwise = false;
+	let height = 0;
+	let explicitHeight = false;
+	let blocked = false;
 	let lastWorld: Pt | null = null;
 	let freeHeld = false;
 
@@ -75,19 +79,26 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 	// gets a crosswalk during placement, just as a straight path does.
 	const crossingsOf = (c: Pt, r: number, mode: Mode | null) => {
 		const found: Crossing[] = [];
+		blocked = false;
 		const { graph } = editor;
 		for (const segment of drawIndex(editor).segments(c.x, c.y, r)) {
-			if (laneLayout(segment.lanes).primary !== mode) continue;
+			const sameMode = laneLayout(segment.lanes).primary === mode;
 			const ends = segmentEnds(graph, segment);
 			if (!ends) continue;
 			const curve = curveOf(segment, ends.a, ends.b);
 			for (const { point, t } of circleIntersections(curve, segment, c, r)) {
+				const gap = Math.abs(heightAt(graph, segment, t) - height);
+				if (gap > 1e-6) {
+					if (gap < CLEARANCE - 1e-6) blocked = true;
+					continue;
+				}
+				if (!sameMode) continue;
 				let distance = ENDPOINT_EXCLUSION;
 				let endNodeId: string | null = null;
 				for (const id of [segment.startNodeId, segment.endNodeId]) {
 					const p = nodePoint(graph, graph.nodes.get(id)!);
 					const d = Math.hypot(p.x - point.x, p.y - point.y);
-					if (d < distance) {
+					if (d < distance && Math.abs(editor.heightOf(id) - height) < 1e-6) {
 						distance = d;
 						endNodeId = id;
 					}
@@ -168,7 +179,13 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 	const centreAt = (x: number, y: number) => {
 		if (freeHeld) return { at: { x, y }, snapped: false };
-		const node = nodeHitAt(editor, x, y, undefined, drawIndex(editor)).node;
+		const node = nodeHitAt(
+			editor,
+			x,
+			y,
+			(n) => nodeHeight(editor.graph, n) === height,
+			drawIndex(editor)
+		).node;
 		if (node) return { at: nodePoint(editor.graph, node), snapped: true };
 		return { at: editor.gridPoint(x, y), snapped: false };
 	};
@@ -200,7 +217,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 				const nodes = ring.map(({ crossing }, i) =>
 					crossing
 						? graph.nodes.get(cuts.get(crossing)!)!
-						: graph.createNode(points[i].x, points[i].y)
+						: graph.createNode(points[i].x, points[i].y, height)
 				);
 				return ring.map((point, i) => {
 					const j = (i + 1) % ring.length;
@@ -220,22 +237,27 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 	const updatePreview = (x: number, y: number) => {
 		if (!centre) {
 			const { at, snapped } = centreAt(x, y);
-			cursor.place(at, snapped);
+			cursor.place(at, snapped, height, explicitHeight);
 			return;
 		}
+		cursor.place(centre, false, height, explicitHeight);
 		const ring = pendingRing(x, y);
 		if (!ring) {
+			blocked = false;
 			ghost.clear();
 			return;
 		}
 		ghost.preview(ring.edit);
+		blocked ||= ghost.lowClearance || ghost.overlaps(true);
+		ghost.block(blocked);
 		const across = onRing(ring.c, ring.r, ring.angle + Math.PI);
-		editor.readout = [{ kind: 'radius', value: metres(ring.r), ...across }];
+		editor.readout = [{ kind: 'radius', height, value: metres(ring.r), ...across }];
 		ghost.point(
 			ring.oneWay
 				? [
 						{
 							at: onRing(ring.c, ring.r, ring.angle),
+							height,
 							dir: {
 								x: -Math.sin(ring.angle) * turn(),
 								y: Math.cos(ring.angle) * turn()
@@ -244,10 +266,13 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 					]
 				: []
 		);
+		return ring;
 	};
 
 	const cancel = () => {
 		centre = null;
+		explicitHeight = false;
+		blocked = false;
 		ghost.clear();
 	};
 
@@ -263,8 +288,8 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
-		const ring = pendingRing(world.x, world.z);
-		if (!ring) return;
+		const ring = updatePreview(world.x, world.z);
+		if (!ring || blocked) return;
 		editor.clearSelection();
 		commitEdit(editor, ring.edit);
 		cancel();
@@ -273,7 +298,13 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 	const onMouseMove = (event: MouseEvent) => {
 		freeHeld = event.metaKey || event.ctrlKey;
-		const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		refresh();
+	};
+
+	const refresh = () => {
+		const pointer = editor.drawPointer;
+		if (!pointer) return;
+		const world = editor.sceneManager.screenToWorld(pointer.x, pointer.y);
 		lastWorld = { x: world.x, y: world.z };
 		updatePreview(world.x, world.z);
 	};
@@ -299,7 +330,24 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		cursor.destroy();
 	};
 
-	const hints = () => (centre && !mirrored() ? [{ keys: ['F'], label: 'Flip direction' }] : []);
+	const hints = () =>
+		blocked
+			? [{ keys: [], warning: true, label: `Leave ${CLEARANCE} m between roads` }]
+			: centre && !mirrored()
+				? [{ keys: ['F'], label: 'Flip direction' }]
+				: [];
 
-	return { onMouseDown, onMouseMove, onKeyDown, hints, cleanup };
+	return {
+		adjustElevation(delta) {
+			height = Math.max(0, height + delta);
+			explicitHeight = true;
+			refresh();
+		},
+		refresh,
+		onMouseDown,
+		onMouseMove,
+		onKeyDown,
+		hints,
+		cleanup
+	};
 }

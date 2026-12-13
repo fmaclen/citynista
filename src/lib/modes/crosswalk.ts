@@ -48,6 +48,7 @@ export function widthHandles(editor: Editor) {
 	const l = Math.hypot(ahead.x - behind.x, ahead.y - behind.y) || 1;
 	const dir = { x: (ahead.x - behind.x) / l, y: (ahead.y - behind.y) / l };
 	const out = (TAPER_HANDLE.along + 2) * editor.sceneManager.worldPerPixel();
+	const height = editor.crosswalkSurface(cw);
 	return [
 		{ key: cw.key, side: 1 as const, at: offsetPoint(ahead, dir, out), dir },
 		{
@@ -56,15 +57,18 @@ export function widthHandles(editor: Editor) {
 			at: offsetPoint(behind, dir, -out),
 			dir: { x: -dir.x, y: -dir.y }
 		}
-	];
+	].map((handle, index) => ({ ...handle, index, height: height(handle.at) }));
 }
 
-export function widthHandleAt(editor: Editor, x: number, z: number) {
+export function widthHandleAt(
+	editor: Editor,
+	pointer: (height: number) => { x: number; z: number }
+) {
 	const scale = editor.sceneManager.worldPerPixel();
-	const index = widthHandles(editor).findIndex((h) =>
-		hitsHandle(TAPER_HANDLE, h.at, h.dir, x, z, scale)
-	);
-	return index < 0 ? null : index;
+	return widthHandles(editor).find((h) => {
+		const { x, z } = pointer(h.height);
+		return hitsHandle(TAPER_HANDLE, h.at, h.dir, x, z, scale);
+	});
 }
 
 export function grabWidth(editor: Editor, index: number, x: number, z: number) {

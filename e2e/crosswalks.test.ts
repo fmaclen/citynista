@@ -629,3 +629,49 @@ test('a footpath across two ramps just past their split crosses each', async ({ 
 	await page.mouse.move(640, 700);
 	await page.screenshot({ path: 'test-results/crosswalk-ramps.png' });
 });
+
+test('a junction zebra moved uphill can be deleted without removing the ramp', async ({ page }) => {
+	// Centre the view on the destination so its screen position is independent of height.
+	const view = screenAt(4, { x: 58, y: 0 });
+	const ends = [
+		{ id: 'east', x: 100, y: 0, height: 10 },
+		{ id: 'west', x: -100, y: 0 },
+		{ id: 'north', x: 0, y: -100 },
+		{ id: 'south', x: 0, y: 100 }
+	];
+	await openGraph(
+		page,
+		{
+			nodes: [{ id: 'j', x: 0, y: 0 }, ...ends],
+			segments: ends.map(({ id }) => ({
+				id: 'j-' + id,
+				startNodeId: 'j',
+				endNodeId: id,
+				lanes: createLanesFrom('street')
+			}))
+		},
+		'topdown&model&cam=58,0,4'
+	);
+	await drag(page, view(10.5, 0), view(58, 0));
+	const east = async () =>
+		nodeOf(await liveGraph(page), 'j').junction?.crossings?.find((c) => c.road === 'j-east');
+	await expect.poll(async () => (await east())?.at).toBeCloseTo(58, 0);
+	await page.keyboard.press('Escape');
+	await page.locator('canvas').click({ position: view(58, 0) });
+	await page.keyboard.press('Delete');
+	expect((await liveGraph(page)).segments).toHaveLength(4);
+	expect((await east())?.on).toBe(false);
+});
+
+test('both ends of a deep zebra on a steep ramp pick the crossing', async ({ page }) => {
+	const data = streetOf('street');
+	data.nodes[1].height = 30;
+	data.nodes.push({ id: 'cw', x: 0, y: 0, crosswalk: { road: 'street', t: 0.5, depth: 12 } });
+	await openGraph(page, data, 'topdown&model&cam=0,0,4');
+	for (const x of [-5, 5]) {
+		await page.locator('canvas').hover({ position: at(x, 0) });
+		await expect
+			.poll(async () => (await editorLook(page)).crosswalks)
+			.toEqual([{ key: 'cw', tone: 'hover' }]);
+	}
+});

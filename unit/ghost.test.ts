@@ -30,6 +30,11 @@ test('the cursor carries a circle as wide as the armed preset', () => {
 	expect(narrow.centre.y).toBeCloseTo(4, 6);
 	for (const r of narrow.radius) expect(r).toBeCloseTo(3.5 / 2, 6);
 
+	const ground = scene.children.map((mesh) => mesh.position.y);
+	cursor.place({ x: 3, y: 4 }, false, 6);
+	expect(scene.children.map((mesh) => mesh.position.y)).toEqual(ground);
+	expect(editor).toMatchObject({ elevationCursor: { x: 3, y: 4, height: 6 } });
+
 	for (const r of placed(createLanesFrom('highway')).radius) expect(r).toBeCloseTo(24 / 2, 6);
 
 	expect(placed(null).visible).toBe(false);

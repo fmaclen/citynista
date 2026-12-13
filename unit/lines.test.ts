@@ -94,6 +94,34 @@ test('the solid edge through a rotated T meets both road lines at the mouths', (
 	expect(edges(scene.road('two')!).map((m) => m.line[0])).toContainEqual(through[0].line.at(-1)!);
 });
 
+test('the two edges of a single-lane fork follow different branches, even at a yield merge', () => {
+	for (const y of [4, 17]) {
+		for (const merge of [false, true]) {
+			const lanes = createLanesFrom('lane');
+			if (merge) lanes[0].direction = 'backward';
+			const graph = twoRoads(lanes);
+			graph.nodes[2].y = -y;
+			graph.nodes.push({ id: 'c', x: 50, y });
+			graph.segments.push({ id: 'branch', startNodeId: 'm', endNodeId: 'c', lanes });
+			if (merge) graph.segments.reverse();
+			const { scene } = buildModel(graph);
+			const fork = scene.node('m')!;
+			const edge = (colour: 'white' | 'yellow') =>
+				fork.markings.find((m) => m.colour === colour)!.line;
+			const upper = edge(merge ? 'white' : 'yellow');
+			const lower = edge(merge ? 'yellow' : 'white');
+			expect(upper[0].y).toBeCloseTo(-1.55);
+			expect(lower[0].y).toBeCloseTo(1.55);
+			expect(upper.at(-1)!.y).toBeLessThan(-3);
+			expect(lower.at(-1)!.y).toBeGreaterThan(3);
+			if (merge) {
+				const yielding = fork.approaches.find((a) => a.control === 'yield')!;
+				expect(fork.cuts.get(yielding.end)!.paint).toBeGreaterThan(0);
+			}
+		}
+	}
+});
+
 test('a boundary edit replaces both yellow lines, and Auto restores them only on that road', () => {
 	const graph = liveShape(twoRoads(createLanesFrom('street')));
 	const draw = editorDrawing();

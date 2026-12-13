@@ -92,6 +92,8 @@ export interface NodeData {
 	id: string;
 	x: number;
 	y: number;
+	// Metres above ground. Omitted on flat cities.
+	height?: number;
 	junction?: JunctionData;
 	crosswalk?: CrosswalkData;
 	joined?: JoinData;

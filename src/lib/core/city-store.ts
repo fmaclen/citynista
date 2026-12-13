@@ -15,7 +15,8 @@ const EMPTY_GRAPH: GraphData = { nodes: [], segments: [] };
 
 export const EXAMPLES: CitySummary[] = [
 	{ id: 'neighbourhood', name: 'Neighbourhood' },
-	{ id: 'lane-workshop', name: 'Lane workshop' }
+	{ id: 'lane-workshop', name: 'Lane workshop' },
+	{ id: 'overpass', name: 'Overpass' }
 ];
 
 function slugify(name: string) {

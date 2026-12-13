@@ -13,7 +13,11 @@
 </script>
 
 {#each editor.controlBadges as badge (badge.key)}
-	{@const at = editor.sceneManager.worldToScreen(badge.x, badge.y)}
+	{@const at = editor.sceneManager.worldToScreen(
+		badge.x,
+		badge.y,
+		editor.heightOf(editor.connectorNodeId)
+	)}
 	<button
 		type="button"
 		class="fixed z-40 -translate-x-1/2 -translate-y-1/2 rounded-full px-2 py-0.5 text-[11px] font-semibold shadow ring-1 ring-black/30 {LOOK[

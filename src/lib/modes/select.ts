@@ -8,11 +8,12 @@ import { setControlPoint, type Segment, type Node } from '../core/graph';
 
 import { HOVER_COLOR } from '../rendering/editor-palette';
 import { laneLayout } from '../core/lane-template';
-import { directionFrom, drawIndex, endpointAt, nodeLanes, pickAt } from './picking';
+import { directionFrom, drawIndex, endpointAt, nodeLanes, pickAt, roadPoint } from './picking';
 import { createMarquee } from './marquee';
 import { openConnector } from './connector';
 import { dragCrosswalk, dragWidth, grabCrosswalk, grabWidth, widthHandleAt } from './crosswalk';
-import { watchCrossings } from '../core/crossings';
+import { CLEARANCE, nodeHeight } from '../core/elevation';
+import { hasLowClearance, watchCrossings, watchGrades } from '../core/crossings';
 import { CORNER_PX, measureRoads } from '../core/measure';
 
 const STRAIGHT_SNAP_PX = 14;
@@ -31,6 +32,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let dragTarget: DragTarget = null;
 	let dragStartX = 0;
 	let dragStartZ = 0;
+	let dragHeight = 0;
 	// Defer deselection until release so Shift-drag can still smooth a selected node.
 	let pendingShiftToggle: string | null = null;
 	let taperDrag: SetbackHandle | null = null;
@@ -55,7 +57,14 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const held = refused().size > 0;
 		check = null;
 		editor.showRefused([]);
-		return held;
+		if (!taperDrag) return held;
+		// Either handle can change the height where a ramp crosses another road.
+		const node = editor.graph.nodes.get(taperDrag.nodeId)!;
+		const ramps = node.connectedSegments
+			.filter((id) => editor.roadRenderer.derived?.roadsById.get(id)?.sloped)
+			.map((id) => editor.graph.segments.get(id)!);
+		clearanceWarning = ramps.length > 0 && hasLowClearance(editor.graph, ramps, true);
+		return held || clearanceWarning;
 	};
 
 	const marquee = createMarquee(editor, MARQUEE_COLOR, 0.4);
@@ -106,14 +115,25 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 	const worldPerPixel = () => editor.sceneManager.worldPerPixel();
 
-	const handleAt = (worldX: number, worldZ: number): HandleRef | null => {
-		const taper = editor.selectedNodes.size === 1 && setbackHandleAt(editor, worldX, worldZ);
-		if (taper) return { kind: 'taper', index: taper.index };
-		if (editor.offsetHandleAt(worldX, worldZ)) return { kind: 'offset', index: 0 };
-		const width = widthHandleAt(editor, worldX, worldZ);
-		if (width !== null) return { kind: 'width', index: width };
-		const segmentId = editor.selectionRenderer.controlAt(worldX, worldZ, worldPerPixel());
-		return segmentId ? { kind: 'curve', segmentId } : null;
+	// A control can sit entirely off the asphalt. Intersect the pointer with
+	// the handle's plane, independent of the road (or ground) behind it.
+	const handleAt = (event: MouseEvent): { ref: HandleRef; height: number } | null => {
+		const pointer = (height: number) =>
+			editor.sceneManager.screenToWorld(event.clientX, event.clientY, height);
+		const taper = editor.selectedNodes.size === 1 && setbackHandleAt(editor, pointer);
+		if (taper) return { ref: { kind: 'taper', index: taper.index }, height: taper.height };
+		const offset = editor.currentOffsetHandle;
+		if (offset) {
+			const { x, z } = pointer(offset.height);
+			if (editor.offsetHandleAt(x, z))
+				return { ref: { kind: 'offset', index: 0 }, height: offset.height };
+		}
+		if (editor.selectedCrosswalk) {
+			const width = widthHandleAt(editor, pointer);
+			if (width) return { ref: { kind: 'width', index: width.index }, height: width.height };
+		}
+		const hit = editor.selectionRenderer.controlAt(pointer, worldPerPixel());
+		return hit ? { ref: { kind: 'curve', segmentId: hit.id }, height: hit.height } : null;
 	};
 
 	const moveControlPoint = (segmentId: string, dx: number, dz: number, factor: number) => {
@@ -374,17 +394,26 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (event.button !== 0) return;
 		if (event.altKey) return;
 
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		const handle = handleAt(event);
+		const worldPos = handle
+			? {
+					...editor.sceneManager.screenToWorld(event.clientX, event.clientY, handle.height),
+					height: handle.height
+				}
+			: roadPoint(editor, event);
 		dragStartX = worldPos.x;
+		dragHeight = worldPos.height;
 		dragStartZ = worldPos.z;
 		found = selection();
+		clearanceWarning = false;
 
 		editor.setHoveredSegment(null);
-		const active = handleAt(worldPos.x, worldPos.z);
+		const active = handle?.ref ?? null;
 		editor.lightHandle(active, 'active');
 
 		if (active?.kind === 'taper') {
 			taperDrag = editor.currentTaperHandles[active.index];
+			watch(editor.graph.nodes.get(taperDrag.nodeId)!.connectedSegments);
 			return;
 		}
 
@@ -416,7 +445,11 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
-		const { node, crosswalk, segment: pickedSegment } = pickAt(editor, worldPos.x, worldPos.z);
+		const {
+			node,
+			crosswalk,
+			segment: pickedSegment
+		} = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
 		if (node) {
 			if (event.shiftKey && !node.crosswalk) {
 				if (editor.selectedNodes.has(node.id)) {
@@ -472,10 +505,17 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	const onMouseMove = (event: MouseEvent) => {
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		const worldPos =
+			isDragging || offsetDrag || taperDrag
+				? {
+						...editor.sceneManager.screenToWorld(event.clientX, event.clientY, dragHeight),
+						height: dragHeight
+					}
+				: roadPoint(editor, event);
 
 		if (taperDrag) {
 			dragSetback(editor, taperDrag, worldPos.x, worldPos.z, event.shiftKey);
+			scheduleApply();
 			return;
 		}
 
@@ -490,13 +530,13 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		}
 
 		if (!isDragging || !dragTarget) {
-			const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z);
+			const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
 			// Keep the focus on selected nodes until the next click.
 			return editor.hover(
 				node?.id ?? null,
 				editor.selectedNodes.size ? null : (segment?.id ?? null),
 				crosswalk?.key ?? null,
-				handleAt(worldPos.x, worldPos.z)
+				handleAt(event)?.ref ?? null
 			);
 		}
 
@@ -517,6 +557,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 						editor,
 						{ x, y: z },
 						lanes,
+						nodeHeight(editor.graph, node),
 						widestAt(editor.graph, node),
 						node,
 						(destinations ??= drawIndex(editor))
@@ -583,12 +624,6 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	const release = (event: MouseEvent) => {
-		if (taperDrag) {
-			editor.graph.save();
-			taperDrag = null;
-			return;
-		}
-
 		if (offsetDrag) {
 			const { origin, by } = offsetDrag;
 			if (settle() && by !== 0) editor.offsetOrigin = { width: origin.width, by: origin.by + by };
@@ -609,7 +644,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			pendingShiftToggle = null;
 		}
 
-		if (isDragging) settle(onto);
+		if (isDragging || taperDrag) settle(onto);
 		letGo();
 	};
 
@@ -652,7 +687,11 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			editor.putBack(found);
 			return false;
 		}
-		if (to) weld(to);
+		if (to) {
+			const refused = editor.guardGrades(found);
+			weld(to);
+			if (refused()) return false;
+		}
 		editor.graph.save();
 		return true;
 	};
@@ -686,15 +725,17 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 	const onMouseUp = (event: MouseEvent) => {
 		release(event);
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		editor.lightHandle(handleAt(worldPos.x, worldPos.z));
-		editor.setHoveredCrosswalk(pickAt(editor, worldPos.x, worldPos.z).crosswalk?.key ?? null);
+		const worldPos = roadPoint(editor, event);
+		editor.lightHandle(handleAt(event)?.ref ?? null);
+		editor.setHoveredCrosswalk(
+			pickAt(editor, worldPos.x, worldPos.z, worldPos.height).crosswalk?.key ?? null
+		);
 	};
 
 	const onDoubleClick = (event: MouseEvent) => {
 		if (event.button !== 0) return;
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		const { node, crosswalk } = pickAt(editor, worldPos.x, worldPos.z);
+		const worldPos = roadPoint(editor, event);
+		const { node, crosswalk } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
 		if (crosswalk) openConnector(editor, crosswalk.node);
 		else if (node && (node.crosswalk || node.connectedSegments.length >= 2)) {
 			openConnector(editor, node.id);
@@ -725,7 +766,28 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (editor.readout.length) editor.readout = reshaped();
 	};
 
+	let clearanceWarning = false;
+	const adjustElevation = (delta: number) => {
+		if (moving() || marquee.active) return;
+		const nodes = editor.elevationNodes;
+		const heights = nodes.map((n) => n.height);
+		if (!nodes.length || (delta < 0 && !heights.some((h) => h > 0))) return;
+		const blocked = watchGrades(editor.graph);
+		for (const node of nodes) node.height = Math.max(0, node.height + delta);
+		clearanceWarning = blocked(editor.roadRenderer.derived!, undefined, drawIndex(editor).nearRoad);
+		if (clearanceWarning) {
+			nodes.forEach((node, i) => (node.height = heights[i]));
+			return;
+		}
+		editor.setHoveredSegment(null);
+		editor.rebuildRoads();
+		editor.refreshSelectionVisuals();
+		editor.graph.save();
+	};
+
 	const hints = () => {
+		if (clearanceWarning && hasSelection())
+			return [{ keys: [], warning: true, label: `Leave ${CLEARANCE} m between roads` }];
 		if (editor.moveWarning) return [{ keys: [], warning: true, label: editor.moveWarning }];
 		const shift = (label: string) => [{ keys: ['Shift'], label }];
 		if (taperDrag) return shift('Set back every road');
@@ -759,6 +821,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	return {
+		adjustElevation,
 		onMouseDown,
 		onMouseMove,
 		onMouseUp,

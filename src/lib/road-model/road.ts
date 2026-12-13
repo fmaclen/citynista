@@ -63,10 +63,11 @@ export interface Row {
 
 export function roadRows(road: Road, from = 0, to = road.path.length): Row[] {
 	const { path } = road;
-	// Offsets vary linearly, so a straight road only needs its two ends.
-	// Keep a bend on its sampling grid even when drawing a clipped interval.
+	// Keep bends and vertically curved decks on their sampling grid even
+	// when drawing a clipped interval. Flat straights only need their ends.
 	const distances = [from];
-	if (path.curve.c) for (let d = 2 * (Math.floor(from / 2) + 1); d < to; d += 2) distances.push(d);
+	if (road.elevated || path.curve.c)
+		for (let d = 2 * (Math.floor(from / 2) + 1); d < to; d += 2) distances.push(d);
 	if (to !== from) distances.push(to);
 	const fixed = !road.lean ? crossSection(road, 0) : null;
 	return distances.map((d) => {
@@ -281,6 +282,12 @@ export function describeRoad(
 	const { path } = road;
 	const length = path.length;
 	const rows = roadRows(road);
+	// The road and the landing must share the same section on curves.
+	for (const d of [cut.start.landing, cut.end.landing && length - cut.end.landing]) {
+		if (!d) continue;
+		const i = rows.findIndex((row) => row.d >= d);
+		if (i > 0 && rows[i].d !== d) rows.splice(i, 0, roadRows(road, d, d)[0]);
+	}
 	const lanes = rows[0].spans;
 	const lean = road.lean ?? 0;
 	const edges = lanes.map((_, k) => rows.map((r) => offsetPoint(r.p, r.n, r.spans[k].left)));

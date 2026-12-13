@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
 import type { Segment } from '../core/graph';
 import type { ModeHandlers } from './types';
-import { drawIndex, crosswalkHitAt, nodeHitAt, segmentHitAt } from './picking';
+import { drawIndex, crosswalkHitAt, nodeHitAt, segmentHitAt, roadPoint } from './picking';
+import { splitBlocked } from './placement';
 import { splitSegment } from '../core/crossings';
 import {
 	addCrosswalk,
@@ -51,12 +52,19 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		editor.setHoveredSegment(null);
 	};
 
-	const updateTarget = (worldX: number, worldZ: number) => {
+	const updateTarget = (worldX: number, worldZ: number, height: number) => {
+		marker.position.y = MARKER_Y + height;
 		clear();
 		const index = drawIndex(editor);
 		if (crosswalk) {
-			const ring = nodeHitAt(editor, worldX, worldZ, (n) => !!n.crosswalk, index).node;
-			const on = !ring && crosswalkHitAt(editor, worldX, worldZ);
+			const ring = nodeHitAt(
+				editor,
+				worldX,
+				worldZ,
+				(n) => !!n.crosswalk && Math.abs(editor.heightOf(n.id) - height) < 1,
+				index
+			).node;
+			const on = !ring && crosswalkHitAt(editor, worldX, worldZ, height);
 			editor.setHoveredNode(ring?.id ?? null);
 			editor.setHoveredCrosswalk(on ? on.key : null);
 			if (ring || on) return;
@@ -66,7 +74,10 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			worldX,
 			worldZ,
 			crosswalk ? (s) => carries(s.lanes) : undefined,
-			index
+			index,
+			undefined,
+			height,
+			1
 		);
 		if (!segment || score >= 1) return;
 		const on = roadAt(editor.graph, segment, near.t);
@@ -89,11 +100,15 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			markerMaterial.color.setHex(blocked ? DANGER_COLOR : SELECT_COLOR);
 			if (band) {
 				outline.geometry.dispose();
-				outline.geometry = bandOutline(band, editor.sceneManager.worldPerPixel());
+				outline.geometry = bandOutline(
+					band,
+					editor.sceneManager.worldPerPixel(),
+					editor.crosswalkSurface({ road: segment.id })
+				);
 				outline.visible = true;
 			}
 			const ring = shown?.point ?? on.point;
-			marker.position.set(ring.x, MARKER_Y, ring.y);
+			marker.position.set(ring.x, MARKER_Y + height, ring.y);
 			marker.visible = !band;
 			if (!blocked) target = { segment, x: on.line.x, y: on.line.y, t: near.t };
 			return;
@@ -107,20 +122,23 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		}
 
 		editor.setHoveredSegment(segment.id);
-		marker.position.set(on.point.x, MARKER_Y, on.point.y);
+		marker.position.set(on.point.x, MARKER_Y + height, on.point.y);
 		marker.visible = true;
+		const blocked = splitBlocked(editor, segment, near.t, on.line);
+		markerMaterial.color.setHex(blocked ? DANGER_COLOR : SELECT_COLOR);
+		if (blocked) return;
 		target = { segment, x: on.line.x, y: on.line.y, t: near.t };
 	};
 
 	const onMouseMove = (event: MouseEvent) => {
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		updateTarget(worldPos.x, worldPos.z);
+		const worldPos = roadPoint(editor, event);
+		updateTarget(worldPos.x, worldPos.z, worldPos.height);
 	};
 
 	const onMouseDown = (event: MouseEvent) => {
 		if (event.button !== 0) return;
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		updateTarget(worldPos.x, worldPos.z);
+		const worldPos = roadPoint(editor, event);
+		updateTarget(worldPos.x, worldPos.z, worldPos.height);
 		if (!target) return;
 
 		const node = crosswalk

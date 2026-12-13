@@ -570,15 +570,32 @@ export class SceneManager {
 		return this.getFrustumWidth() / height;
 	}
 
-	screenToWorld(screenX: number, screenY: number, height = 0): { x: number; z: number } {
+	private pointerRay(screenX: number, screenY: number) {
 		const rect = this.renderer.domElement.getBoundingClientRect();
 		const ndcX = ((screenX - rect.left) / rect.width) * 2 - 1;
 		const ndcY = -((screenY - rect.top) / rect.height) * 2 + 1;
 
 		this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+		return this.raycaster;
+	}
+
+	roadPoint(screenX: number, screenY: number, raised: Set<THREE.Group>) {
+		if (raised.size) {
+			const ray = this.pointerRay(screenX, screenY);
+			const hit = ray
+				.intersectObjects([...raised])
+				.find((h) => h.object instanceof THREE.Mesh && !(h.object instanceof THREE.InstancedMesh));
+			if (hit)
+				return { x: hit.point.x, z: hit.point.z, height: hit.point.y - hit.object.position.y };
+		}
+		return { ...this.screenToWorld(screenX, screenY), height: 0 };
+	}
+
+	screenToWorld(screenX: number, screenY: number, height = 0): { x: number; z: number } {
+		const raycaster = this.pointerRay(screenX, screenY);
 		const hit = new THREE.Vector3();
 		const plane = height ? new THREE.Plane(this.groundPlane.normal, -height) : this.groundPlane;
-		if (this.raycaster.ray.intersectPlane(plane, hit)) {
+		if (raycaster.ray.intersectPlane(plane, hit)) {
 			return { x: hit.x, z: hit.z };
 		}
 
@@ -587,10 +604,10 @@ export class SceneManager {
 		return { x: this.targetX, z: this.targetZ };
 	}
 
-	worldToScreen(worldX: number, worldZ: number): { x: number; y: number } {
+	worldToScreen(worldX: number, worldZ: number, height = 0): { x: number; y: number } {
 		void this.viewRevision;
 		const rect = this.renderer.domElement.getBoundingClientRect();
-		const ndc = new THREE.Vector3(worldX, 0, worldZ).project(this.camera);
+		const ndc = new THREE.Vector3(worldX, height, worldZ).project(this.camera);
 		return {
 			x: rect.left + ((ndc.x + 1) / 2) * rect.width,
 			y: rect.top + ((1 - ndc.y) / 2) * rect.height

@@ -28,6 +28,7 @@ function shapeOf(kind: HandleKind, hollow: boolean): HandleShape {
 
 export interface Handle {
 	at: Point;
+	height?: number;
 	dir: Point;
 	stem?: [Point, Point];
 	// A crossing that is switched off.
@@ -49,13 +50,14 @@ export class HandleRenderer {
 		this.kind = kind;
 	}
 
-	show(handles: Handle[]) {
+	show(handles: Handle[], height = 0) {
 		const lit = this.lit;
 		this.clear();
 		this.lit = lit;
 		if (handles.length === 0) return;
 
 		const group = new THREE.Group();
+		group.position.y = height;
 		handles.forEach((h, i) => {
 			if (h.stem) {
 				const stem = new THREE.Mesh(editorLineGeometry(h.stem, STEM_Y), this.lineMaterial);
@@ -66,7 +68,7 @@ export class HandleRenderer {
 				shapeOf(this.kind, !!h.hollow),
 				h.at,
 				h.dir,
-				HANDLE_Y,
+				HANDLE_Y + (h.height ?? 0),
 				RENDER_ORDER,
 				lit?.index === i ? lit.state : 'rest'
 			);

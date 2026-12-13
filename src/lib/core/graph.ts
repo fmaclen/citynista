@@ -6,6 +6,7 @@ import type { GraphData, IdentifiedLane, Lane, NodeData, SegmentData } from './t
 
 export interface Node extends NodeData {
 	readonly id: string;
+	height: number;
 	readonly connectedSegments: string[];
 	readonly crosswalk?: Readonly<NodeData['crosswalk']>;
 	readonly joined?: Readonly<NodeData['joined']>;
@@ -24,8 +25,9 @@ export interface Segment extends SegmentData {
 	readonly hasControlPoint: boolean;
 }
 
-export function nodeData({ id, x, y, junction, crosswalk, joined }: NodeData): NodeData {
+export function nodeData({ id, x, y, height, junction, crosswalk, joined }: NodeData): NodeData {
 	const data: NodeData = { id, x, y };
+	if (height && Number.isFinite(height)) data.height = height;
 	if (junction) data.junction = structuredClone(junction);
 	if (crosswalk) data.crosswalk = { ...crosswalk };
 	if (joined) data.joined = { ...joined };
@@ -90,12 +92,12 @@ export class Graph {
 	private readonly segmentIndex = new Map<string, Segment>();
 	readonly nodes: ReadonlyMap<string, Node> = this.nodeIndex;
 	readonly segments: ReadonlyMap<string, Segment> = this.segmentIndex;
-	anchors = new Anchors();
+	anchors = new Anchors(this);
 	private nextNode = 0;
 	private nextSegment = 0;
 
 	private insertNode(data: NodeData) {
-		const node: Node = { ...data, connectedSegments: [] };
+		const node: Node = { ...data, height: data.height ?? 0, connectedSegments: [] };
 		this.nodeIndex.set(node.id, node);
 		this.anchors.adopt(node);
 		return node;
@@ -119,8 +121,8 @@ export class Graph {
 		return segment;
 	}
 
-	createNode(x: number, y: number) {
-		return this.insertNode({ id: `node-${this.nextNode++}`, x, y });
+	createNode(x: number, y: number, height = 0) {
+		return this.insertNode({ id: `node-${this.nextNode++}`, x, y, height });
 	}
 
 	private detachLandings(start: string, end: string) {
@@ -212,7 +214,7 @@ export class Graph {
 	clear() {
 		this.nodeIndex.clear();
 		this.segmentIndex.clear();
-		this.anchors = new Anchors();
+		this.anchors = new Anchors(this);
 		this.nextNode = this.nextSegment = 0;
 	}
 
