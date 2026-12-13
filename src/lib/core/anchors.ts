@@ -12,18 +12,11 @@ interface Refs {
 
 const joinedTo = (j: JoinData) => ('crosswalk' in j ? j.crosswalk : j.road);
 
-// The ids a node names: its crosswalk's street, and what it is joined to.
 export const hostsOf = ({ crosswalk, joined }: Refs) => [
 	...(crosswalk ? [crosswalk.road] : []),
 	...(joined ? [joinedTo(joined)] : [])
 ];
 
-// An end that connects to nothing: one road ends at the node, and it is
-// joined to no crosswalk's end and no sidewalk (a path joined to a road's
-// side with no sidewalk there meets bare asphalt). A footpath meeting
-// another path connects; a car road end connects only where it meets
-// another road, since nothing builds a turnaround yet, so every dead end,
-// one-way or two-way, is loose. A crosswalk point holds no road.
 export function loose(graph: Graph, node: Node) {
 	if (node.connectedSegments.length !== 1) return false;
 	const j = node.joined;
@@ -36,7 +29,6 @@ export function loose(graph: Graph, node: Node) {
 export class Anchors {
 	private by = new Map<string, Set<Node>>();
 
-	// A node joining the graph, or leaving it.
 	adopt(node: Node) {
 		this.track(node, [], hostsOf(node));
 	}
@@ -62,26 +54,15 @@ export class Anchors {
 		}
 	}
 
-	// The crosswalk points on a street and the ends joined to its sides, or
-	// the ends joined to a crosswalk point.
 	on(id: string) {
 		return [...(this.by.get(id) ?? [])];
 	}
 
-	// Every street and crosswalk something names.
 	hosts() {
 		return [...this.by.keys()];
 	}
 }
 
-// Crosswalks on the roads `from`, and footpath ends joined to their sides,
-// move onto whichever of the roads `onto` passes nearest where each is
-// drawn, at its place on it nearest there, each joined end kept on its side
-// of the road: so a road split in two, or two joined into one, leaves every
-// crosswalk and joined end where it was seen. A crosswalk is where the last
-// build (`drawn`) drew it; one it did not draw (cut again in the same edit,
-// or laid since) is at its stored place on its road. Call it before the old
-// roads are deleted.
 export function rehome(graph: Graph, drawn: Drawn | null, from: string[], onto: Segment[]) {
 	const other = (side: 'left' | 'right') => (side === 'left' ? 'right' : 'left');
 	// The nearest place on `onto` to p, and whether that road's right is the
@@ -116,9 +97,6 @@ export function rehome(graph: Graph, drawn: Drawn | null, from: string[], onto: 
 	}
 }
 
-// A copied node's crosswalk and join, naming the copies `ids` gives of their
-// street or crosswalk; one whose street or crosswalk was not copied is left
-// out.
 export function remap({ crosswalk, joined }: Refs, ids: ReadonlyMap<string, string>): Refs {
 	const road = crosswalk && ids.get(crosswalk.road);
 	const to = joined && ids.get(joinedTo(joined));
@@ -133,9 +111,7 @@ export function remap({ crosswalk, joined }: Refs, ids: ReadonlyMap<string, stri
 	};
 }
 
-// A street going, or no longer carrying cars, takes the crosswalk points on
-// it; a street or crosswalk going leaves the footpath ends joined to it
-// where they lie, free.
+// Removing a host frees path ends but keeps the paths.
 export function drop(graph: Graph, id: string) {
 	for (const node of graph.anchors.on(id)) {
 		if (node.crosswalk?.road === id) graph.deleteNode(node.id);

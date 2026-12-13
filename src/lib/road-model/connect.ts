@@ -19,14 +19,11 @@ export function turnFrom(from: EndInfo, to: EndInfo) {
 // A small move or a change of insertion order should not swap all the lanes.
 export const TURN_TIE = Math.PI / 180;
 
-// Lanes of one kind connect only to each other.
 export function kindOf(lane: Lane) {
 	if (lane.role === 'buffer') return lane.material === 'grass' ? 'grass' : 'buffer';
 	return lane.role === 'vehicle' ? 'drive' : 'walk';
 }
 
-// A lane's position across its road, measured to the right of a driver
-// heading into the node (`into`) or out of it along the road.
 export function lateral(end: EndInfo, lane: LaneEnd, into: boolean) {
 	const mid = (lane.left + lane.right) / 2 - end.centre;
 	// Offsets grow to the right of the drawing direction; a road's start faces
@@ -35,8 +32,6 @@ export function lateral(end: EndInfo, lane: LaneEnd, into: boolean) {
 	return along ? mid : -mid;
 }
 
-// How far a travel lane is from the kerb on the driver's right, heading into
-// the node (`into`) or out of it.
 function fromKerb(end: EndInfo, into: boolean) {
 	const kerb = Math.max(
 		...end.lanes
@@ -48,8 +43,6 @@ function fromKerb(end: EndInfo, into: boolean) {
 
 type Position = (l: LaneEnd) => number;
 
-// Lanes in order across, paired so the order is kept and the pairs sit as
-// close as they can: the shorter list lines up against a run of the longer.
 function pairInOrder(a: LaneEnd[], b: LaneEnd[], pa: Position, pb: Position, tie = 0) {
 	const short = a.length <= b.length;
 	const [s, l] = short ? [a, b] : [b, a];
@@ -96,8 +89,6 @@ function straight(from: EndInfo, to: EndInfo) {
 	return { pairs: fixed.concat(fit.pairs), spare: fit.restA, extra: fit.restB };
 }
 
-// Walkways, buffers and verges use the same fit on ordinary links and
-// split carriageways. Preserve the host's own sidewalks past a ramp.
 function matchSurfaces(
 	out: Connection[],
 	a: LaneEnd[],
@@ -183,9 +174,6 @@ export function defaultConnections(ends: EndInfo[]): Connection[] {
 	return out;
 }
 
-// Where a lane of an end attached at an edge lies, read at the point it
-// joins the other road (its anchor) instead of where the node trims it back
-// to; other lanes lie where they end.
 export function sidePoint(end: EndInfo, lane: LaneEnd, anchors: Record<string, Pt>) {
 	const anchor = anchors[end.key];
 	if (!anchor) return lane.point;
@@ -217,8 +205,6 @@ export function sideConnections(
 		g.flatMap((e) => e.lanes.filter(keep)).sort((x, y) => pos(x) - pos(y));
 	const travel = (flow: string) => (l: LaneEnd) => isTravel(l.lane) && l.flow === flow;
 	const attached = (l: LaneEnd) => !!anchors[endOf.get(l)!.key];
-	// The travel lanes of the roads carrying on through, where there is one
-	// on each side, each with the side its traffic comes in on.
 	const hosts = groups.flatMap((g, side) =>
 		lanes(
 			g.filter((e) => !anchors[e.key]),
@@ -226,10 +212,6 @@ export function sideConnections(
 		).map((lane) => ({ lane, from: lane.flow === 'in' ? side : 1 - side }))
 	);
 	const through = groups.every((g) => g.some((e) => !anchors[e.key]));
-	// Whether a lane left over is next to the lane nearest it: within their
-	// two widths (never across the road). A lane of a road attached beside
-	// roads carrying on is read at its road's middle, however wide that road
-	// is: it is next to the lane at the edge it is attached at and no other.
 	const beside = (x: LaneEnd, y: LaneEnd) => {
 		const [own, host] = attached(x) ? [x, y] : [y, x];
 		if (!through || !attached(own) || attached(host))

@@ -5,75 +5,55 @@ import { screenSizedMap } from './handle-shapes';
 import { frameHooks } from './guide-renderer';
 import { fromPage } from '$lib/utils';
 
-// Extent of the buildable world, in metres (world units). The map is a finite
-// diorama slab rather than an endless plane.
 const WORLD_SIZE = 5000;
 // How deep the slab sits below the ground surface — only visible once the camera
 // can tilt, but it gives the world a solid edge instead of a paper-thin plane.
 const GROUND_DEPTH = 200;
-// The slab's top face, grass.
 const GROUND_COLOR = 0x52a06b;
-// Earthy tone for the slab's sides and underside.
 const SOIL_COLOR = 0x5c4a37;
-// Map-wide snapping grid: fine sub lines every GRID_SUB metres, bolder main lines
-// every GRID_MAIN. Fixed for now — a settings UI can expose these later.
 export const GRID_SUB = 10;
 const GRID_MAIN = 50;
 const GRID_COLOR = 0xffffff;
 const GRID_SUB_OPACITY = 0.09;
 const GRID_MAIN_OPACITY = 0.26;
-// Vertical world units the viewport spans at zoom 1.
 const BASE_FRUSTUM = 500;
 // How far past the world edge you can zoom out — 1.1 leaves a slim margin of
 // void around the diorama at full zoom-out so the whole slab stays framed.
 const WORLD_VIEW_MARGIN = 1.1;
-// Perspective camera. A narrow-ish field of view keeps distortion mild, so a
-// top-down view reads as a flat map and tilting reveals depth. logarithmicDepthBuffer keeps the road's plane and the grid, a few
-// centimetres apart, from z-fighting across the much larger depth range a tilted perspective view spans.
 const CAMERA_FOV = 45;
 const CAMERA_NEAR = 1;
 const CAMERA_FAR = 50000;
 // Distance from the target at zoom 1, chosen so a top-down view frames
 // BASE_FRUSTUM world units of height.
 const BASE_DISTANCE = BASE_FRUSTUM / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360));
-// Orbit tilt limits: a hair off straight-down (avoids the look-straight-down
-// singularity) up to a steep oblique that keeps the horizon off-screen.
 const MIN_POLAR = 0.001;
 const MAX_POLAR = (70 * Math.PI) / 180;
 // Start tilted so it reads as 3D right away, while staying comfortable to edit.
 const DEFAULT_POLAR = (45 * Math.PI) / 180;
 // Start rotated 45° as well, so the square diorama faces the viewer corner-on.
 const DEFAULT_AZIMUTH = Math.PI / 4;
-// Radians of orbit per pixel of middle-mouse drag.
 const ORBIT_SPEED = 0.0035;
-// Keyboard camera speeds: WASD pans by this fraction of the view height per
-// second; Q/E orbit by this many radians per second.
 const KEY_PAN_SPEED = 1.2;
 const KEY_ORBIT_SPEED = 4.0;
-// Keyboard motion uses a momentum model so it can ramp up fast yet coast a long
-// way: velocity attacks its target with KEY_ATTACK_TIME and, on release, decays
-// with the longer KEY_COAST_TIME (both smoothing time constants, in seconds).
 const KEY_ATTACK_TIME = 0.05;
-// Also how long a flicked drag-pan coasts after release.
 const KEY_COAST_TIME = 0.2;
-// Velocities below these thresholds snap to rest (world units/s, radians/s).
 const PAN_VEL_EPSILON = 0.01;
 const ORBIT_VEL_EPSILON = 0.0005;
-// Middle-mouse orbit eases toward its goal with this time constant.
 const DRAG_SMOOTH_TIME = 0.1;
 // Each wheel notch scales zoom by this factor (reciprocal in/out, so zooming in
 // and out feel symmetric in log-space); zoom then eases in with a little inertia.
 const ZOOM_FACTOR = 1.12;
 const ZOOM_SMOOTH_TIME = 0.08;
-// Held keys that drive the camera (WASD pan, Q/E orbit).
 const CAMERA_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE']);
+
+// Stop easing once the remaining motion is too small to see.
+const ease = (from: number, to: number, k: number) =>
+	Math.abs(to - from) < 1e-6 ? to : from + (to - from) * k;
 
 export class SceneManager {
 	scene: THREE.Scene;
 	camera: THREE.PerspectiveCamera;
 	renderer: THREE.WebGLRenderer;
-	// Editor handles drawn at a fixed size on screen (see handle-shapes.ts):
-	// each is scaled to world units per pixel, at most its value, every frame.
 	readonly screenSized = screenSizedMap();
 	// Called with world units per pixel before each frame draws, for overlays
 	// laid out in screen pixels that a scale alone can't keep (dashed guides).
@@ -85,12 +65,12 @@ export class SceneManager {
 	private container: HTMLElement;
 	private animationFrameId: number | null = null;
 	private onFps: ((fps: number) => void) | null = null;
+	private dirty = true;
+	private lastView = new THREE.Matrix4();
+	private viewRevision = $state(0);
 	private frameCount = 0;
 	private fpsWindowStart = 0;
 
-	// Camera state: the camera orbits a target point on the ground (y=0). Each
-	// rendered value eases toward its goal* counterpart every frame for inertia —
-	// input writes the goals, the render loop smooths and applies them.
 	private zoom = 1;
 	private targetX = 0;
 	private targetZ = 0;
@@ -101,26 +81,19 @@ export class SceneManager {
 	private goalTargetZ = 0;
 	private goalAzimuth = DEFAULT_AZIMUTH;
 	private goalPolar = DEFAULT_POLAR;
-	// Keyboard momentum velocities (world units/s for pan, radians/s for orbit).
 	private panVelX = 0;
 	private panVelZ = 0;
 	private orbitVel = 0;
-	// Pan-drag flick tracking: recent drag velocity (world units/s) and timestamp.
 	private dragVelX = 0;
 	private dragVelZ = 0;
 	private lastMoveTime = 0;
 	// Test/deep-link mode (?topdown) snaps instantly instead of easing.
 	private instantCamera = false;
 
-	// Camera persistence. The editor owns it: it restores a city's camera via
-	// setCameraState and `onCameraPersist` saves moves back into the current city.
-	// ?topdown and the screenshot camera set instantCamera, which disables persist
-	// so deterministic test/deep-link renders never write a camera back.
 	private lastPersisted = '';
 	private lastPersistTime = 0;
 	onCameraPersist: ((camera: CameraState) => void) | null = null;
 
-	// Interaction state
 	private isPanning = false;
 	private isOrbiting = false;
 	private spaceDown = false;
@@ -135,40 +108,28 @@ export class SceneManager {
 		this.container = container;
 		this.onFps = onFps ?? null;
 
-		// Create scene
 		this.scene = new THREE.Scene();
 
-		// Create perspective camera orbiting a ground target
 		const aspect = container.clientWidth / container.clientHeight;
 		this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, CAMERA_NEAR, CAMERA_FAR);
 		this.camera.up.set(0, 1, 0);
 
-		// Create renderer
 		this.renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
 		this.renderer.setSize(container.clientWidth, container.clientHeight);
 		this.renderer.setPixelRatio(window.devicePixelRatio);
 		container.appendChild(this.renderer.domElement);
 
-		// Create ground plane
 		this.createGround();
 		this.createGrid();
 
-		// Set up event listeners
 		this.setupEventListeners();
 
-		// Position the camera from the initial orbit state (the editor applies the
-		// current city's saved camera once it has loaded).
 		this.updateCamera();
 
-		// Start render loop
 		this.animate();
 	}
 
 	private createGround() {
-		// A finite slab: the top face is grass at y=0 (where all road geometry sits
-		// just above), the sides and underside are soil so the world reads as a
-		// diorama block once the camera tilts. BoxGeometry face order is
-		// [+X, -X, +Y, -Y, +Z, -Z], so index 2 is the top.
 		const geometry = new THREE.BoxGeometry(WORLD_SIZE, GROUND_DEPTH, WORLD_SIZE);
 		const grass = new THREE.MeshBasicMaterial({ color: GROUND_COLOR });
 		const soil = new THREE.MeshBasicMaterial({ color: SOIL_COLOR });
@@ -208,23 +169,27 @@ export class SceneManager {
 		this.scene.add(group);
 	}
 
+	invalidate = () => {
+		this.dirty = true;
+	};
+
 	setGridVisible(visible: boolean) {
 		if (this.grid) this.grid.visible = visible;
+		this.invalidate();
 	}
 
 	private setupEventListeners() {
 		const canvas = this.renderer.domElement;
 
+		canvas.addEventListener('webglcontextrestored', this.invalidate);
 		canvas.addEventListener('wheel', this.handleWheel.bind(this), { passive: false });
 		canvas.addEventListener('mousedown', this.handleMouseDown.bind(this));
 		canvas.addEventListener('mousemove', this.handleMouseMove.bind(this));
-		// A pan or orbit ends on mouse-up anywhere, not only over the canvas.
 		window.addEventListener('mouseup', this.handleWindowMouseUp);
 		canvas.addEventListener('mouseleave', this.handleMouseUp.bind(this));
-		// The editor canvas has no use for the browser context menu.
 		canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
-		window.addEventListener('resize', this.handleResize.bind(this));
+		window.addEventListener('resize', this.handleResize);
 		window.addEventListener('keydown', this.handleKeyDown);
 		window.addEventListener('keyup', this.handleKeyUp);
 		window.addEventListener('blur', this.handleBlur);
@@ -272,7 +237,6 @@ export class SceneManager {
 
 	private handleMouseDown(event: MouseEvent) {
 		if (event.button === 1) {
-			// Middle mouse orbits.
 			event.preventDefault();
 			this.isOrbiting = true;
 			this.lastMouseX = event.clientX;
@@ -284,7 +248,6 @@ export class SceneManager {
 			this.isPanning = true;
 			this.lastMouseX = event.clientX;
 			this.lastMouseY = event.clientY;
-			// Reset flick tracking and cancel any existing coast.
 			this.panVelX = 0;
 			this.panVelZ = 0;
 			this.dragVelX = 0;
@@ -307,10 +270,6 @@ export class SceneManager {
 		}
 
 		if (this.isPanning) {
-			// Drag the grabbed ground point 1:1 with the cursor — direct manipulation
-			// must track exactly, so move both rendered and goal with no smoothing lag.
-			// Directions are the camera's screen-right/forward projected onto the
-			// ground, so panning follows the current orbit angle.
 			const wpp = this.worldPerPixel();
 			const rightX = Math.cos(this.azimuth);
 			const rightZ = -Math.sin(this.azimuth);
@@ -403,7 +362,6 @@ export class SceneManager {
 		this.updateCamera();
 	}
 
-	// Snap back to the default framed view (a fresh city).
 	resetCamera() {
 		this.setCameraState({
 			zoom: 1,
@@ -441,7 +399,7 @@ export class SceneManager {
 		this.onCameraPersist?.(this.getCameraState());
 	}
 
-	private handleResize() {
+	private handleResize = () => {
 		const width = this.container.clientWidth;
 		const height = this.container.clientHeight;
 
@@ -449,13 +407,14 @@ export class SceneManager {
 		this.camera.aspect = width / height;
 		this.camera.updateProjectionMatrix();
 		this.updateCamera();
-	}
+		this.invalidate();
+		this.viewRevision++;
+	};
 
 	private getFrustumWidth() {
 		return BASE_FRUSTUM / this.zoom;
 	}
 
-	// Lowest zoom: frames the whole world plus a slim margin of void around it.
 	private minZoom() {
 		return BASE_FRUSTUM / (WORLD_SIZE * WORLD_VIEW_MARGIN);
 	}
@@ -471,8 +430,6 @@ export class SceneManager {
 	}
 
 	private integrateKeyboardMomentum(dt: number) {
-		// Pan: derive a target velocity from WASD (screen-relative, follows the
-		// heading), ramp the velocity toward it fast, and coast on release.
 		let forward = 0;
 		let strafe = 0;
 		if (this.heldKeys.has('KeyW')) forward += 1;
@@ -541,18 +498,16 @@ export class SceneManager {
 		// doesn't keep drifting after the wheel stops.
 		const kDrag = dt > 0 ? 1 - Math.exp(-dt / DRAG_SMOOTH_TIME) : 1;
 		const kZoom = dt > 0 ? 1 - Math.exp(-dt / ZOOM_SMOOTH_TIME) : 1;
-		this.zoom += (this.goalZoom - this.zoom) * kZoom;
-		this.targetX += (this.goalTargetX - this.targetX) * kDrag;
-		this.targetZ += (this.goalTargetZ - this.targetZ) * kDrag;
-		this.azimuth += (this.goalAzimuth - this.azimuth) * kDrag;
-		this.polar += (this.goalPolar - this.polar) * kDrag;
+		this.zoom = ease(this.zoom, this.goalZoom, kZoom);
+		this.targetX = ease(this.targetX, this.goalTargetX, kDrag);
+		this.targetZ = ease(this.targetZ, this.goalTargetZ, kDrag);
+		this.azimuth = ease(this.azimuth, this.goalAzimuth, kDrag);
+		this.polar = ease(this.polar, this.goalPolar, kDrag);
 
 		this.updateCamera();
 	}
 
 	private updateCamera() {
-		// Place the camera on a sphere around the target: zoom sets the distance,
-		// azimuth the heading, polar the tilt from straight-down.
 		const distance = BASE_DISTANCE / this.zoom;
 		const sinPolar = Math.sin(this.polar);
 		const offsetX = distance * sinPolar * Math.sin(this.azimuth);
@@ -563,8 +518,8 @@ export class SceneManager {
 		this.camera.lookAt(this.targetX, 0, this.targetZ);
 	}
 
-	private animate() {
-		this.animationFrameId = requestAnimationFrame(this.animate.bind(this));
+	private animate = () => {
+		this.animationFrameId = requestAnimationFrame(this.animate);
 
 		const now = performance.now();
 		// Clamp dt so a backgrounded tab doesn't resume with a huge camera jump.
@@ -581,25 +536,30 @@ export class SceneManager {
 			this.lastPersistTime = now;
 		}
 
-		const worldPerPixel = this.worldPerPixel();
-		for (const [object, most] of this.screenSized) {
-			object.scale.setScalar(Math.min(worldPerPixel, most));
-		}
-		for (const hook of this.beforeFrame) hook(worldPerPixel);
-
-		this.renderer.render(this.scene, this.camera);
-
-		if (this.onFps) {
+		this.camera.updateMatrix();
+		const moved = !this.lastView.equals(this.camera.matrix);
+		if (this.dirty || moved || work) {
+			this.dirty = false;
+			const worldPerPixel = this.worldPerPixel();
+			// Zoom can replace handles. Size the ones this frame will actually draw.
+			for (const hook of this.beforeFrame) hook(worldPerPixel);
+			for (const [object, most] of this.screenSized)
+				object.scale.setScalar(Math.min(worldPerPixel, most));
+			this.renderer.render(this.scene, this.camera);
 			this.frameCount++;
-			if (this.fpsWindowStart === 0) {
-				this.fpsWindowStart = now;
-			} else if (now - this.fpsWindowStart >= 500) {
-				this.onFps(Math.round((this.frameCount * 1000) / (now - this.fpsWindowStart)));
-				this.frameCount = 0;
-				this.fpsWindowStart = now;
+			if (moved) {
+				this.lastView.copy(this.camera.matrix);
+				this.viewRevision++;
 			}
 		}
-	}
+
+		if (!this.fpsWindowStart) this.fpsWindowStart = now;
+		if (now - this.fpsWindowStart >= 500) {
+			this.onFps?.(Math.round((this.frameCount * 1000) / (now - this.fpsWindowStart)));
+			this.frameCount = 0;
+			this.fpsWindowStart = now;
+		}
+	};
 
 	// World units per screen pixel at the current zoom — hit areas and snap
 	// radii are sized in pixels and converted through this, so they stay a
@@ -615,9 +575,6 @@ export class SceneManager {
 		const ndcX = ((screenX - rect.left) / rect.width) * 2 - 1;
 		const ndcY = -((screenY - rect.top) / rect.height) * 2 + 1;
 
-		// Cast a ray through the pixel and intersect the ground plane (y=0) — under
-		// a tilted perspective the screen no longer maps linearly to the ground.
-		// An overlay drawn above the ground is met at its own `height`.
 		this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
 		const hit = new THREE.Vector3();
 		const plane = height ? new THREE.Plane(this.groundPlane.normal, -height) : this.groundPlane;
@@ -630,8 +587,8 @@ export class SceneManager {
 		return { x: this.targetX, z: this.targetZ };
 	}
 
-	// Project a ground point (graph x, y stored as z) to viewport pixels.
 	worldToScreen(worldX: number, worldZ: number): { x: number; y: number } {
+		void this.viewRevision;
 		const rect = this.renderer.domElement.getBoundingClientRect();
 		const ndc = new THREE.Vector3(worldX, 0, worldZ).project(this.camera);
 		return {
@@ -649,6 +606,7 @@ export class SceneManager {
 			cancelAnimationFrame(this.animationFrameId);
 		}
 
+		window.removeEventListener('resize', this.handleResize);
 		window.removeEventListener('keydown', this.handleKeyDown);
 		window.removeEventListener('keyup', this.handleKeyUp);
 		window.removeEventListener('blur', this.handleBlur);

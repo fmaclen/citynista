@@ -38,10 +38,12 @@
 				if (params.has('stats')) {
 					const w = window as Window & {
 						__renderStats?: () => unknown;
+						__renderFrame?: () => number;
 						__perfMove?: (what: string) => void;
 						__work?: typeof takeWork;
 					};
 					w.__renderStats = () => editor.renderStats();
+					w.__renderFrame = () => editor.sceneManager.renderer.info.render.frame;
 					w.__perfMove = (what) => editor.perfMove(what);
 					w.__work = takeWork;
 				}

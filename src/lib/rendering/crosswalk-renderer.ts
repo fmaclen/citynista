@@ -4,7 +4,6 @@ import { DANGER_COLOR, HOVER_COLOR, RING_THICKNESS_PX, SELECT_COLOR } from './ed
 import type { FrameHooks } from './guide-renderer';
 import { NODE_Y_OFFSET, type NodeTone } from './node-renderer';
 
-// A rectangle's corners, `g` further out all round.
 const grown = (r: Pt[], g: number) =>
 	r.map((p, i) => {
 		const out = [r[(i + 3) % 4], r[(i + 1) % 4]].map((q) => {
@@ -14,9 +13,6 @@ const grown = (r: Pt[], g: number) =>
 		return { x: p.x + out[0].x + out[1].x, y: p.y + out[0].y + out[1].y };
 	});
 
-// A crosswalk's outline (`inner`, its four corners in order round it): a
-// node ring's stroke at `wpp` world units per pixel, just outside it, on the
-// ground plane.
 export function bandOutline(inner: Pt[], wpp: number) {
 	const out = grown(inner, RING_THICKNESS_PX * wpp);
 	const positions = [0, 1, 2, 3].flatMap((i) => {
@@ -34,10 +30,6 @@ const TONES: Record<NodeTone, number> = {
 	danger: DANGER_COLOR
 };
 
-// The crosswalk under the pointer and the one selected, each outlined round
-// its stripes (DrawnCrosswalk's `corners`) in a node ring's tones and
-// stroke. The stroke is a fixed width on screen, so a shown outline is laid
-// out again before any frame drawn at a new zoom.
 export class CrosswalkRenderer {
 	private outlines = (['hover', 'selected'] as const).map((slot, order) => {
 		const mesh = new THREE.Mesh(
@@ -66,13 +58,10 @@ export class CrosswalkRenderer {
 		});
 	}
 
-	// What is outlined, by crosswalk key, for ?model scripts.
 	get shown() {
 		return this.outlines.flatMap((o) => (o.key ? [{ key: o.key, tone: o.tone }] : []));
 	}
 
-	// Outlines a crosswalk (`key`, round `corners`) as hovered, in `tone`, or
-	// as selected; null for none.
 	show(slot: 'hover' | 'selected', cw: { key: string; corners: Pt[] } | null, tone?: NodeTone) {
 		const o = this.outlines.find((x) => x.slot === slot)!;
 		o.key = cw?.key ?? null;

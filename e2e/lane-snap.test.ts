@@ -3,14 +3,8 @@ import { createLanesFrom } from '../src/lib/core/lane-template';
 import { shownAt } from '../src/lib/core/road-line';
 import type { GraphData } from '../src/lib/core/types';
 import { nodeOf } from '../unit/model';
-import { editorLook, liveGraph, openGraph, roadModel, screenAt, type Pt } from './app';
+import { editorLook, liveGraph, openGraph, roadModel, screenAt, type Pt, ghostGraph } from './app';
 
-// A new road running with the road it meets takes a place on its lanes
-// (modes/lane-places.ts); one arriving across it joins at its middle. The
-// angle between the two decides which.
-
-// Four one-way lanes from a (0, 0) east to b (100, 0), 3.5 m each: h0 to h3
-// from north to south, their middles at z = -5.25, -1.75, 1.75 and 5.25.
 const HOST: GraphData = {
 	nodes: [
 		{ id: 'a', x: 0, y: 0 },
@@ -39,7 +33,6 @@ const click = (page: Page, p: Pt) => page.locator('canvas').click({ position: p,
 
 // The lanes lit as the ones the road in hand would join.
 const joined = async (page: Page) => (await editorLook(page)).joined;
-// The way the arrows on the pending road point: the way its traffic will run.
 const runs = (page: Page) =>
 	page.evaluate(
 		() =>
@@ -47,7 +40,6 @@ const runs = (page: Page) =>
 				.arrow?.dir
 	);
 
-// Where the one road attached at an edge of `nodeId` has its end drawn.
 const attachedEnd = async (page: Page, nodeId: string) => {
 	const place = await roadModel(page);
 	return Object.values(place!.junctions.find((j) => j.id === nodeId)!.anchors!)[0];
@@ -74,7 +66,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 
 		const data = await liveGraph(page);
 		const [road] = added(data);
-		// Neither edge: no side is recorded, and its end shows on h1's middle.
 		expect(sidesAt(data, 'a')).toEqual({});
 		const shifted = { ...road, offsetStart: road.offsetStart ?? 0, offsetEnd: road.offsetEnd ?? 0 };
 		const end = shownAt(shifted, nodeOf(data, 'a'), nodeOf(data, road.endNodeId), 0).point;
@@ -86,8 +77,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 	test('a road drawn onto a lane from either end is the same road, its traffic run by the lane', async ({
 		page
 	}, testInfo) => {
-		// The host's lanes run east, out of a: h1 takes the new road's traffic,
-		// so it runs east into a whichever end is drawn first.
 		const directions = (data: GraphData) => added(data)[0].lanes.map((l) => l.direction);
 		await open(page);
 		await click(page, at(-0.5, -1.75));
@@ -111,7 +100,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		const [road] = added(toward);
 		expect(road.endNodeId).toBe('a');
 		expect(directions(toward)).toEqual(['forward']);
-		// It ends on h1's middle, as the one started there starts on it.
 		const shifted = { ...road, offsetStart: road.offsetStart ?? 0, offsetEnd: road.offsetEnd ?? 0 };
 		const end = shownAt(shifted, nodeOf(toward, road.startNodeId), nodeOf(toward, 'a'), 1).point;
 		expect(end.y).toBeCloseTo(-1.75, 1);
@@ -133,8 +121,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 	test('the 30° is read from the lane joined, at each end, not from the middle of its road', async ({
 		page
 	}) => {
-		// From h0's middle, 5.25 m north of a, to a point 26° off the road
-		// from there (37° from a itself): it runs with the road.
 		await open(page);
 		await click(page, at(-0.5, -5.25));
 		await click(page, at(-20, -15));
@@ -142,9 +128,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		const one = await liveGraph(page);
 		expect(Object.keys(sidesAt(one, 'a'))).toEqual([added(one)[0].id]);
 
-		// A second road like the host, ending 20 m west and 10 m south of a:
-		// between the two north lanes the line is 27° off the roads, though 37°
-		// from the host's lane to the other road's middle.
 		const far = { ...HOST.segments[0], id: 'far', startNodeId: 'c', endNodeId: 'd' };
 		const two: GraphData = {
 			nodes: [...HOST.nodes, { id: 'c', x: -60, y: 10 }, { id: 'd', x: -20, y: 10 }],
@@ -189,8 +172,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 	}, testInfo) => {
 		await open(page);
 		await click(page, at(20, -14));
-		// The cursor on the south half of the road; the new road comes from
-		// the north, 19° off the road's direction.
 		await hover(page, at(60, 4));
 		expect(await joined(page)).toEqual([{ id: 'host', lanes: ['h0'] }]);
 		await page.screenshot({ path: testInfo.outputPath('alongside.png') });
@@ -199,8 +180,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 
 		const data = await liveGraph(page);
 		const ramp = data.segments.find((s) => s.lanes.length === 1)!;
-		// The road is cut there, as before, and the ramp sits just outside its
-		// north edge: 7 m of roadway and half its own 3.5 m.
 		expect(data.segments).toHaveLength(3);
 		expect(Object.keys(sidesAt(data, ramp.endNodeId))).toEqual([ramp.id]);
 		expect((await attachedEnd(page, ramp.endNodeId)).y).toBeCloseTo(-8.75, 6);
@@ -209,8 +188,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 	test('a ramp beside a road merges into its lane whichever end is drawn first, the lane it feeds lit', async ({
 		page
 	}) => {
-		// The host runs east: a ramp from the north-west feeds h0 east of
-		// where they meet. Drawn toward the road it runs as drawn.
 		const ramp = (data: GraphData) => data.segments.find((s) => s.lanes.length === 1)!;
 		await open(page);
 		await click(page, at(20, -14));
@@ -222,8 +199,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		expect(ramp(toward).lanes.map((l) => l.direction)).toEqual(['forward']);
 		expect(Object.keys(sidesAt(toward, ramp(toward).endNodeId))).toEqual([ramp(toward).id]);
 
-		// Drawn away from the road, from a click that cuts it, it is turned
-		// round, and the half lit is the one east of the cut.
 		await open(page);
 		await click(page, at(60, -5));
 		await hover(page, at(20, -14));
@@ -243,8 +218,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 	test('where two roads meet at a bend, a third in line with one of them joins at the middle', async ({
 		page
 	}) => {
-		// A street west from n (0, 0) and one north from it: neither carries
-		// on through n, so a road from the east has no edge to run beside.
 		const lanes = createLanesFrom('street').map((l, i) => ({ ...l, id: `s${i}` }));
 		const bend: GraphData = {
 			nodes: [
@@ -272,9 +245,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 	test('the edge a road comes in from is read where the road shows, not on its line', async ({
 		page
 	}) => {
-		// The host shifted 20 m south of its line: its roadway shows from
-		// z = 13 to 27. A road from between the line and the roadway comes in
-		// from the north, 19° off it.
 		const shifted: GraphData = {
 			...HOST,
 			segments: [{ ...HOST.segments[0], offsetStart: 20, offsetEnd: 20 }]
@@ -296,7 +266,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		page
 	}) => {
 		await open(page);
-		// From the south, clear of the lane panel.
 		await click(page, at(60, 30));
 		await hover(page, at(60, 5.25));
 		expect(await joined(page)).toEqual([]);
@@ -312,8 +281,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 	test('a road joining lanes at both its ends lights both, and Escape puts them out', async ({
 		page
 	}, testInfo) => {
-		// A second road like the host, from c (-80, 0) east to d (-45, 0): its
-		// lanes run into d, the host's out of a.
 		const far = { ...HOST.segments[0], id: 'far', startNodeId: 'c', endNodeId: 'd' };
 		const two: GraphData = {
 			nodes: [...HOST.nodes, { id: 'c', x: -80, y: 0 }, { id: 'd', x: -45, y: 0 }],
@@ -338,7 +305,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		await click(page, at(-0.5, -1.75));
 		await page.keyboard.press('Escape');
 
-		// From f1 to h1, each end kept as the road's shift, running east.
 		await page.screenshot({ path: testInfo.outputPath('lane-to-lane.png') });
 		const data = await liveGraph(page);
 		const [road] = data.segments.filter((s) => s.lanes.length === 1);
@@ -347,8 +313,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		expect(road.offsetStart).toBeCloseTo(-1.75, 6);
 		expect(road.offsetEnd).toBeCloseTo(-1.75, 6);
 
-		// From f1 to the host's edge lane h0: that end moves to the edge, which
-		// turns the road, and its start still shows on f1's middle.
 		await open(page, two);
 		await page.getByRole('button', { name: 'Straight', exact: true }).click();
 		await click(page, at(-45.5, -1.75));
@@ -358,7 +322,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		const [link] = turned.segments.filter((s) => s.lanes.length === 1);
 		expect(Object.keys(sidesAt(turned, 'a'))).toEqual([link.id]);
 		await page.screenshot({ path: testInfo.outputPath('lane-to-edge-lane.png') });
-		// Its end at a sits on h0's middle, as an edge lane's does.
 		const end = { x: 0, y: -5.25 };
 		const laid = { ...link, offsetStart: link.offsetStart ?? 0, offsetEnd: 0 };
 		const start = shownAt(laid, nodeOf(turned, 'd'), end, 0).point;
@@ -385,14 +348,10 @@ test.describe('Drawing onto the lanes of a road', () => {
 			segments: [{ ...HOST.segments[0], lanes: HOST.segments[0].lanes.slice(0, 2) }]
 		};
 		expect(await sides(narrow)).toEqual([]);
-		// Four lanes, about 20 px: its edge still attaches, though its lanes
-		// are too narrow to pick at its end.
 		expect(await sides(HOST)).toHaveLength(1);
 	});
 
 	test('zoomed out, a lone place that fits attaches at the middle too', async ({ page }) => {
-		// Three lanes, the north one running west: a Street carried on from a
-		// fits its north pair only, 1.75 m off the middle.
 		const ways = ['backward', 'forward', 'forward'] as const;
 		const three: GraphData = {
 			...HOST,
@@ -428,9 +387,7 @@ test('a plain connection anchors to the visible end or cut of a shifted road in 
 			const [a, b] = [at(x, 20), at(x, -30)];
 			await click(page, backward ? b : a);
 			await hover(page, backward ? a : b);
-			const preview = await page.evaluate(() =>
-				(window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph()
-			);
+			const preview = await ghostGraph(page);
 			const branch = (data: GraphData) =>
 				data.segments.find((s) => s.lanes.some((l) => l.role === 'pedestrian'))!;
 			const visible = branch(preview);

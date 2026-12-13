@@ -1,9 +1,4 @@
-// A road's or a node's description (road-model/description.ts) as flat triangles,
-// one list per layer and colour; rendering/road-renderer.ts makes the meshes.
-// Rings are triangulated by three's earcut (ShapeUtils) exactly as
-// THREE.ShapeGeometry does it, but nothing here touches a scene.
-
-import { ShapeUtils, Vector2 } from 'three';
+import { Earcut } from 'three/src/extras/Earcut.js';
 import { arrowOutline } from '../road-model/arrows';
 import type { Description, Ribbon, Ring, Sign, Surface } from '../road-model/description';
 import { offsetPoint, quad } from '../road-model/geometry';
@@ -18,15 +13,7 @@ import {
 } from '../road-model/paint';
 import { COLOURS } from './road-palette';
 
-// The order layers are painted in, bottom first (all lie in one plane:
-// rendering/road-renderer.ts). Footpaths lie beneath everything, whatever
-// they are made of: their joints lowest, then the paths. The car pieces'
-// ground surfaces stack by what they are made of: concrete lanes and
-// sidewalks lowest, then asphalt (with every node's paving, in whatever
-// material), dirt, grass, raised concrete. Then hatch bars, crossings, paint.
 export const LAYERS = [
-	'joint',
-	'path',
 	'pavement',
 	'asphalt',
 	'dirt',
@@ -47,11 +34,6 @@ export function layerOf(s: Surface): Layer {
 	return s.material;
 }
 
-// The one layer all of a footpath's surfaces paint in (a road with no car
-// lane, or a footpath node's joint); null for a car piece.
-export const footLayer = (d: Description): Layer | null =>
-	'outline' in d ? null : 'lanes' in d ? (d.foot ? 'path' : null) : 'joint';
-
 // Within a layer, colours in this order, bottom first: where two of them
 // share ground (a node paved in concrete lapping a road's asphalt), the order
 // decides, never which was drawn first.
@@ -67,23 +49,18 @@ const RANK = [
 export interface Batch {
 	layer: Layer;
 	colour: string;
-	// When it is painted: its layer's index, plus a fraction for its colour's
-	// rank within the layer.
 	level: number;
-	// x, y of each corner, three corners a triangle.
 	tris: number[];
 }
 
-// A simple polygon's triangles, as THREE.ShapeGeometry makes them.
 function fill(ring: Pt[], out: number[]) {
-	let contour: Vector2[] = [];
+	const coords: number[] = [];
 	for (const p of ring) {
-		const v = new Vector2(p.x, p.y);
-		if (!contour.length || !contour[contour.length - 1].equals(v)) contour.push(v);
+		const n = coords.length;
+		if (n && p.x === coords[n - 2] && p.y === coords[n - 1]) continue;
+		coords.push(p.x, p.y);
 	}
-	if (!ShapeUtils.isClockWise(contour)) contour = contour.reverse();
-	for (const face of ShapeUtils.triangulateShape(contour, []))
-		for (const i of face) out.push(contour[i].x, contour[i].y);
+	for (const i of Earcut.triangulate(coords, [])) out.push(coords[2 * i], coords[2 * i + 1]);
 }
 
 function strip({ left, right }: Ribbon, out: number[]) {
@@ -93,7 +70,6 @@ function strip({ left, right }: Ribbon, out: number[]) {
 	}
 }
 
-// A sign's white polygons.
 export function signShapes(sign: Sign): Pt[][] {
 	if (sign.kind === 'arrow') {
 		const side = { x: -sign.dir.y, y: sign.dir.x };
@@ -105,7 +81,6 @@ export function signShapes(sign: Sign): Pt[][] {
 	}
 	if (sign.kind !== 'yield')
 		return [quad(sign.a, sign.b, (sign.kind === 'stop' ? STOP_LINE : LINE) / 2)];
-	// A row of teeth across a to b, centred, each pointing `toward`.
 	const { a, b, toward } = sign;
 	const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
 	const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
@@ -124,17 +99,40 @@ export function signShapes(sign: Sign): Pt[][] {
 	});
 }
 
-// Everything painted but hatching: the markings stroked, and the signs.
-export function paintOf(d: Description) {
+type Arrow = Extract<Sign, { kind: 'arrow' }>;
+
+export function paintOf(d: Description, arrow?: (sign: Arrow) => void) {
 	const white: Pt[][] = [];
 	const yellow: Pt[][] = [];
 	for (const m of d.markings)
 		paintLine(m.line, m.along, m.dashed, m.colour === 'white' ? white : yellow, m.rhythm);
-	for (const sign of ('signs' in d && d.signs) || []) white.push(...signShapes(sign));
+	for (const sign of d.signs ?? []) {
+		if (arrow && sign.kind === 'arrow') arrow(sign);
+		else white.push(...signShapes(sign));
+	}
 	return [
 		{ colour: 'white' as const, rings: white },
 		{ colour: 'yellow' as const, rings: yellow }
 	];
+}
+
+// Arrow outlines are shared. Triangulate each once in lane coordinates.
+const arrows = new WeakMap<Pt[], number[]>();
+
+function drawArrow(sign: Arrow, out: number[]) {
+	const outline = arrowOutline(new Set(sign.moves));
+	let tris = arrows.get(outline);
+	if (!tris) {
+		tris = [];
+		fill(outline, tris);
+		arrows.set(outline, tris);
+	}
+	const { at, dir, scale } = sign;
+	for (let i = 0; i < tris.length; i += 2) {
+		const x = tris[i] * scale,
+			y = tris[i + 1] * scale;
+		out.push(at.x - dir.y * x + dir.x * y, at.y + dir.x * x + dir.y * y);
+	}
 }
 
 export function trianglesOf(d: Description): Batch[] {
@@ -150,9 +148,8 @@ export function trianglesOf(d: Description): Batch[] {
 	};
 	const rings = (rings: Ring[], out: number[]) => rings.forEach((r) => fill(r, out));
 
-	const foot = footLayer(d);
 	for (const s of d.surfaces) {
-		const out = into(foot ?? layerOf(s), COLOURS[s.material]);
+		const out = into(layerOf(s), COLOURS[s.material]);
 		if ('left' in s.shape) strip(s.shape, out);
 		else rings(s.shape, out);
 		if (s.bars) rings(s.bars.rings, into('bars', COLOURS[s.bars.colour]));
@@ -163,6 +160,14 @@ export function trianglesOf(d: Description): Batch[] {
 				run.rings,
 				run.kind === 'zebra' ? into('zebra', COLOURS.white) : into('refuge', COLOURS.concrete)
 			);
-	for (const p of paintOf(d)) rings(p.rings, into(p.colour, COLOURS[p.colour]));
+	const white = into('white', COLOURS.white);
+	for (const p of paintOf(d, (arrow) => drawArrow(arrow, white))) {
+		const out = into(p.colour, COLOURS[p.colour]);
+		// All remaining paint is rectangular, except for triangular yield teeth.
+		for (const [a, b, c, fourth] of p.rings) {
+			out.push(a.x, a.y, b.x, b.y, c.x, c.y);
+			if (fourth) out.push(a.x, a.y, c.x, c.y, fourth.x, fourth.y);
+		}
+	}
 	return [...batches.values()].filter((b) => b.tris.length > 0);
 }

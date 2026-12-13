@@ -1,7 +1,4 @@
-// A node's road ends: each end's frame and the lanes that reach it
-// (`endsOf`), a lane end looked up by reference, and the curve a
-// connection drives from one lane end to another.
-
+import { flowAt } from '../core/lane-types';
 import { toPath } from './clip';
 import {
 	crosses,
@@ -73,13 +70,9 @@ export function endsOf(junction: Junction, roads: Map<string, Road>): EndInfo[] 
 		const frame = endFrame(road, ref.end);
 		const lanes = frame.spans
 			.filter((span) => span.right - span.left > 0.05)
-			.map((span) => {
+			.map((span): LaneEnd => {
 				const lane = span.lane;
-				let flow: LaneEnd['flow'] = 'none';
-				if (lane.role !== 'vehicle') flow = 'none';
-				else if (lane.direction === 'bidirectional') flow = 'both';
-				else if (lane.direction === 'forward') flow = ref.end === 'end' ? 'in' : 'out';
-				else if (lane.direction === 'backward') flow = ref.end === 'start' ? 'in' : 'out';
+				const flow = flowAt(lane, ref.end);
 				return {
 					ref: { ...ref, lane: lane.id },
 					lane,
@@ -94,8 +87,8 @@ export function endsOf(junction: Junction, roads: Map<string, Road>): EndInfo[] 
 		const outgoing: LaneEnd[] = [];
 		let walkLeft, walkRight;
 		for (const lane of lanes) {
-			if (lane.flow === 'in') incoming.push(lane);
-			if (lane.flow === 'out') outgoing.push(lane);
+			if (lane.lane.role === 'vehicle' && lane.flow === 'in') incoming.push(lane);
+			if (lane.lane.role === 'vehicle' && lane.flow === 'out') outgoing.push(lane);
 			if (isWalk(lane.lane)) {
 				if (!roadway || lane.right <= roadway.lo + 0.01) walkLeft ??= lane;
 				if (!roadway || lane.left >= roadway.hi - 0.01) walkRight = lane;
@@ -157,13 +150,10 @@ export function connectionCurve(
 	const points = curveBetween(p0, neg(fromEnd.frame.run), p3, toEnd.frame.run, samples);
 	const w0 = from.right - from.left;
 	const w1 = to.right - to.left;
-	// Widths blend as the path moves across (TAPER.EASE).
 	const widths = points.map((_, i) => w0 + (w1 - w0) * TAPER.EASE(i / samples));
 	return { from, to, points, widths };
 }
 
-// The ground a car path sweeps, as wide as its widths, run 0.3 m back over
-// the road at either end: what lies beside a line is asked of it.
 export function band(curve: Curve) {
 	const pts = curve.points;
 	const last = pts.length - 1;
@@ -184,10 +174,6 @@ export function band(curve: Curve) {
 	return { left, right, path: toPath([...right, ...[...left].reverse()]) };
 }
 
-// A node's two sides, when its lanes find their way across it from one to
-// the other: its two ends, or the sides core/place.ts sorted its ends into
-// (`junction.link`), each led by its first. Nothing here reads a heading:
-// where the roads are trimmed back to must never change which side one is on.
 export function linkSides(junction: Junction, ends: EndInfo[]): [EndInfo[], EndInfo[]] | null {
 	if (ends.length === 2) return [[ends[0]], [ends[1]]];
 	if (!junction.link) return null;
@@ -196,8 +182,6 @@ export function linkSides(junction: Junction, ends: EndInfo[]): [EndInfo[], EndI
 	return a.length && b.length ? [a, b] : null;
 }
 
-// Whether a polyline crosses any of the curves (a turning movement over a
-// lane line).
 export function crossesAny(pts: Pt[], curves: Curve[]) {
 	for (const c of curves)
 		for (let i = 1; i < pts.length; i++)
@@ -209,7 +193,10 @@ export function crossesAny(pts: Pt[], curves: Curve[]) {
 // One cyclic order and one orientation for both curbs and sidewalks.
 // For a taper only lanes physically connected to the opposite end count.
 export function perimeter(ends: EndInfo[], counts?: (lane: LaneEnd) => boolean) {
+	const open = !counts && ends.every((e) => !e.roadway);
 	const mouths = ends.flatMap((end) => {
+		if (open && end.lanes.length)
+			return [{ end, lo: end.lanes[0].left, hi: end.lanes.at(-1)!.right }];
 		const span = counts ? roadwayOf(end.lanes, counts) : end.roadway;
 		return span ? [{ end, ...span }] : [];
 	});

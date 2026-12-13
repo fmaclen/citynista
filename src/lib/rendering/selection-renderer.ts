@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import type { Segment } from '../core/graph';
 import { GuideRenderer, type FrameHooks } from './guide-renderer';
 import { shownAt, shownLine, type Pt } from '../core/road-line';
-import { editorLineGeometry, createEditorLineMaterial, trimEditorLine } from './editor-line';
+import {
+	editPositions,
+	editorLineGeometry,
+	createEditorLineMaterial,
+	trimEditorLine
+} from './editor-line';
 import {
 	HOVER_COLOR,
 	SELECT_COLOR,
@@ -15,21 +20,11 @@ import {
 	CURVE_HANDLE,
 	disposeHandleObject,
 	handleObject,
+	hitsHandle,
 	setHandleState,
 	type ScreenSized
 } from './handle-shapes';
 
-// Segment highlights: a translucent full-width ribbon from node to node; the
-// revealed node rings mark its ends (no end caps, which would double the tint
-// where they overlap the ribbon). Hover, selection and delete-hover are the *same* highlight
-// and differ only in color — cyan for hover, yellow for selection, red for
-// delete. The fill ignores depth, so it composites cleanly over the network at
-// any camera tilt without z-fighting.
-// A selected road also shows its curvature handle: a square on the control
-// point, on beaded guides from the road's ends (see handle-shapes.ts).
-// One lane of a selected road is lit while its row in the lane panel is
-// hovered, and the lanes a road being drawn would join are lit the same way
-// (modes/draw.ts), each the whole length of its road.
 const HIGHLIGHT_OPACITY = 0.2;
 const FILL_RENDER_ORDER = 1;
 const GUIDE_RENDER_ORDER = 2;
@@ -60,9 +55,7 @@ interface SegmentVisual {
 	control: THREE.Group;
 }
 
-// Where the curvature handle is drawn: the control point, moved as the
-// road's middle is by its shift (its normal half way along).
-export function controlHandle(segment: Segment, startNode: Pt, endNode: Pt) {
+function controlHandle(segment: Segment, startNode: Pt, endNode: Pt) {
 	const cx = segment.controlX ?? (startNode.x + endNode.x) / 2;
 	const cy = segment.controlY ?? (startNode.y + endNode.y) / 2;
 	const mid = shownAt(segment, startNode, endNode, 0.5);
@@ -88,31 +81,20 @@ function buildRibbonGeometry(
 	endNode: Pt,
 	lo: number,
 	hi: number,
-	y: number
+	y: number,
+	geometry = new THREE.BufferGeometry()
 ) {
 	const steps = segment.hasControlPoint ? CURVE_SAMPLES : 1;
-	// Where the road is drawn: the line moved by the segment's shift.
 	const line = shownLine(segment, startNode, endNode, steps);
-
-	const positions = new Float32Array((steps + 1) * 6);
+	const positions = editPositions(geometry, (steps + 1) * 2, () => {
+		const indices: number[] = [];
+		for (let a = 0; a < steps * 2; a += 2) indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+		return indices;
+	});
 	for (const [i, { x, y: z, normal: n }] of line.entries()) {
-		positions[i * 6] = x + n.x * hi;
-		positions[i * 6 + 1] = y;
-		positions[i * 6 + 2] = z + n.y * hi;
-		positions[i * 6 + 3] = x + n.x * lo;
-		positions[i * 6 + 4] = y;
-		positions[i * 6 + 5] = z + n.y * lo;
+		positions.setXYZ(i * 2, x + n.x * hi, y, z + n.y * hi);
+		positions.setXYZ(i * 2 + 1, x + n.x * lo, y, z + n.y * lo);
 	}
-
-	const indices: number[] = [];
-	for (let i = 0; i < steps; i++) {
-		const a = i * 2;
-		indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-	}
-
-	const geometry = new THREE.BufferGeometry();
-	geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-	geometry.setIndex(indices);
 	return geometry;
 }
 
@@ -121,9 +103,6 @@ function createHighlight(color: number, opacity = HIGHLIGHT_OPACITY): Highlight 
 		color,
 		transparent: true,
 		opacity,
-		// A transparent overlay over the road: skip depth entirely, so nothing
-		// drawn at the road's height hides it. renderOrder keeps it beneath the
-		// guides and control handle.
 		depthTest: false,
 		depthWrite: false,
 		side: THREE.DoubleSide
@@ -144,14 +123,14 @@ function updateHighlight(
 ) {
 	const halfWidth = segment.totalWidth / 2 + RIBBON_MARGIN;
 
-	highlight.ribbon.geometry.dispose();
-	highlight.ribbon.geometry = buildRibbonGeometry(
+	buildRibbonGeometry(
 		segment,
 		startNode,
 		endNode,
 		-halfWidth,
 		halfWidth,
-		y
+		y,
+		highlight.ribbon.geometry
 	);
 }
 
@@ -167,15 +146,10 @@ export class SelectionRenderer {
 	private visuals = new Map<string, SegmentVisual>();
 	private ringRadius = 0;
 	private hover: Highlight | null = null;
-	// The roads a move would lay across others, in red (modes/select.ts).
 	private refused = new Map<string, Highlight>();
 	private guideMaterial = createEditorLineMaterial(HANDLE_FILL);
-	// The curvature handle under the pointer or in hand.
 	private lit: { segmentId: string; state: HandleState } | null = null;
-	// The lanes a road being drawn would join at each of its ends, and their
-	// ribbons.
 	private joined: { id: string; lanes: string[]; ribbon: THREE.Mesh }[] = [];
-	// One lane of a selected road, lit while its row in the lane panel is hovered.
 	private laneMaterial = new THREE.MeshBasicMaterial({
 		color: HANDLE_FILL,
 		transparent: true,
@@ -293,26 +267,24 @@ export class SelectionRenderer {
 
 		updateHighlight(visual.fill, segment, startNode, endNode, SELECT_Y);
 
-		// Lanes run left to right across the road as drawn, centred on it.
 		const lit = laneIndex === null ? undefined : segment.lanes[laneIndex];
 		visual.lane.visible = lit !== undefined || edgeIndex !== null;
 		if (lit || edgeIndex !== null) {
 			const lo =
 				-segment.totalWidth / 2 +
 				segment.lanes.slice(0, edgeIndex ?? laneIndex ?? 0).reduce((sum, l) => sum + l.width, 0);
-			visual.lane.geometry.dispose();
-			visual.lane.geometry = buildRibbonGeometry(
+			buildRibbonGeometry(
 				segment,
 				startNode,
 				endNode,
 				lo - (lit ? 0 : 0.4),
 				lo + (lit?.width ?? 0.4),
-				LANE_Y
+				LANE_Y,
+				visual.lane.geometry
 			);
 		}
 
-		visual.handles.geometry.dispose();
-		visual.handles.geometry = editorLineGeometry(guide, GUIDE_Y);
+		editorLineGeometry(guide, GUIDE_Y, visual.handles.geometry);
 		this.fitGuide(visual);
 		visual.control.position.set(handle.x, CONTROL_Y, handle.y);
 	}
@@ -328,9 +300,6 @@ export class SelectionRenderer {
 		else this.offsetGuides.show(sides);
 	}
 
-	// Lights the lanes of each road given between `lo` and `hi` across it (from
-	// its centre, to its right as drawn), named for ?model scripts, in place of
-	// those lit before.
 	showJoined(
 		roads: {
 			segment: Segment;
@@ -354,18 +323,24 @@ export class SelectionRenderer {
 		});
 	}
 
-	// The roads and lanes lit as joined.
 	get joinedShown() {
 		return this.joined.map(({ id, lanes }) => ({ id, lanes }));
 	}
 
-	// Tints one road's curvature handle for its state and the rest back to
-	// rest; null for none.
-	lightControl(segmentId: string | null, state: HandleState = 'hover') {
-		this.lit = segmentId === null ? null : { segmentId, state };
-		for (const [id, visual] of this.visuals) {
-			setHandleState(visual.control, id === segmentId ? state : 'rest');
+	controlAt(x: number, z: number, scale: number) {
+		for (const [id, { control }] of this.visuals) {
+			const at = { x: control.position.x, y: control.position.z };
+			if (control.visible && hitsHandle(CURVE_HANDLE, at, { x: 1, y: 0 }, x, z, scale)) return id;
 		}
+		return null;
+	}
+
+	lightControl(segmentId: string | null, state: HandleState = 'hover') {
+		const last = this.lit && this.visuals.get(this.lit.segmentId);
+		if (last) setHandleState(last.control, 'rest');
+		this.lit = segmentId === null ? null : { segmentId, state };
+		const next = segmentId && this.visuals.get(segmentId);
+		if (next) setHandleState(next.control, state);
 	}
 
 	hideSegment(segmentId: string) {
@@ -382,7 +357,6 @@ export class SelectionRenderer {
 		this.visuals.delete(segmentId);
 	}
 
-	// Each selected road's band: where it runs from and to.
 	get shown() {
 		return [...this.visuals].map(([id, { band }]) => ({ id, ...band }));
 	}

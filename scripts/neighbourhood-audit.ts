@@ -2,19 +2,7 @@ import { readFileSync } from 'node:fs';
 import { segmentEnds } from '../src/lib/core/attach';
 import type { JunctionData } from '../src/lib/core/types';
 
-// Sanity check for the Neighbourhood example's drawing, run at the end of
-// scripts/build-neighbourhood.ts (or `bun scripts/neighbourhood-audit.ts
-// <graph.json>`). It catches builder mistakes, not renderer ones:
-// - loop: a curve bulging more than about a quarter of its chord off the
-//   chord (a quarter arc is exactly 25%, so the bar sits just above it);
-// - kink: two roads of one kind meeting at more than 5° off straight, at a
-//   pass-through node or as the through pair of a junction;
-// - stray: a road or path end left in open ground, or a path end on a
-//   street not joined to it (a path end joined to a street's sidewalk or a
-//   crosswalk is met, and so is a street's dead end a path is joined beside);
-// - overlap: two roads of one kind whose ribbons overlap without sharing a
-//   node (footpaths lie beneath car roads, a network apart).
-// Intended exceptions are listed below by location.
+// Check the generated layout before rendering with bun scripts/neighbourhood-audit.ts <graph.json>.
 
 type Point = { x: number; y: number };
 interface AuditLane {
@@ -43,16 +31,13 @@ interface AuditGraph {
 
 const LOOP_RATIO = 0.27;
 const KINK_DEGREES = 5;
-// Pairs further than this off straight are a turn, not a through road.
 const THROUGH_DEGREES = 30;
 const OVERLAP_TOLERANCE = 0.5;
 const NEAR = 15;
 
-// Curves meant to bulge: the roundabout's ring and its footpath ring.
 const INTENDED_LOOPS: Point[] = [{ x: 0, y: 230 }];
 const LOOP_RADIUS = 50;
 
-// Kinks meant to be there: the avenue's end, where its carriageways part.
 const INTENDED_KINKS: Point[] = [{ x: -380, y: 0 }];
 
 // Ends meant to dangle. 'edge': roads running on off the map, which may sit
@@ -117,8 +102,6 @@ const round = (p: Point) => ({ x: Math.round(p.x), y: Math.round(p.y) });
 export function auditNeighbourhood(graph: AuditGraph) {
 	const issues: AuditIssue[] = [];
 	const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
-	// Roads attached at another's edge are read where they are drawn: their
-	// ends moved to that edge (as the editor does).
 	const drawn = {
 		nodes: new Map(
 			graph.nodes.map((n) => [
@@ -149,7 +132,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 		return { id: s.id, a, b, c, isPath, width, startId: s.startNodeId, endId: s.endNodeId };
 	});
 
-	// Loops: the curve's peak sits halfway between the chord and the control.
 	for (const s of segments) {
 		const chord = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
 		if (chord < 1) continue;
@@ -165,12 +147,9 @@ export function auditNeighbourhood(graph: AuditGraph) {
 		}
 	}
 
-	// Whether a path end is joined within `reach` of a point: a cul-de-sac
-	// with paths carrying its sidewalks on from its head.
 	const joinedNear = (p: Point, reach: number) =>
 		graph.nodes.some((n) => n.joined && Math.hypot(p.x - n.x, p.y - n.y) < reach);
 
-	// Arms at each node, as outward tangents.
 	const arms = new Map<string, { seg: (typeof segments)[number]; dir: Point }[]>();
 	for (const s of segments) {
 		const out = (from: Point, toward: Point, other: Point) => {
@@ -214,7 +193,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 				}
 			}
 		}
-		// Strays: an end with one arm, not on the intended list.
 		const met =
 			list[0] && (list[0].seg.isPath ? !!node.joined : joinedNear(node, list[0].seg.width / 2 + 1));
 		if (list.length === 1 && !near(node, INTENDED_ENDS, END_RADIUS) && !met) {
@@ -226,8 +204,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 		}
 	}
 
-	// Overlaps: sampled centrelines closer than the two half-widths, for roads
-	// that share no node.
 	const samples = segments.map((s) => {
 		const length =
 			Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) + Math.hypot(s.c.x - s.a.x, s.c.y - s.a.y);
@@ -242,7 +218,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 			(grid.get(key) ?? (grid.set(key, []), grid.get(key)!)).push({ si, p });
 		}
 	});
-	// Roads one short piece apart (through a node each) are neighbours too.
 	const touching = new Map<string, Set<number>>();
 	segments.forEach((s, i) => {
 		for (const id of [s.startId, s.endId]) {
@@ -256,7 +231,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 		}
 		return out;
 	};
-	// The nodes linking two roads that touch or sit one piece apart, or null.
 	const linkNodes = (i: number, j: number) => {
 		const ends = (k: number) => [segments[k].startId, segments[k].endId];
 		const hop1 = neighbours(i);
@@ -270,8 +244,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 			(id) => nodes.get(id)!
 		);
 	};
-	// The angle between two roads' tangents where they share a node (90° when
-	// they don't, so only the plain reach applies).
 	const joinAngle = (i: number, j: number) => {
 		const shared = [segments[i].startId, segments[i].endId].find(
 			(id) => id === segments[j].startId || id === segments[j].endId
@@ -298,10 +270,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 						const reach = (s.width + t.width) / 2;
 						const gap = Math.hypot(p.x - q.p.x, p.y - q.p.y);
 						if (gap >= reach - OVERLAP_TOLERANCE) continue;
-						// Roads joined at a node, directly or through one short piece,
-						// naturally overlap around that node; only overlap away from
-						// those nodes counts.
-						// A shallow join overlaps further out: reach / sin(angle).
 						const joins = linkNodes(si, q.si);
 						if (joins) {
 							const angle = Math.max(joinAngle(si, q.si), 15);
@@ -322,7 +290,6 @@ export function auditNeighbourhood(graph: AuditGraph) {
 		}
 	});
 
-	// Near-misses read as strays too: a dangling end close to another road.
 	for (const [nodeId, list] of arms) {
 		if (list.length !== 1) continue;
 		const node = nodes.get(nodeId)!;

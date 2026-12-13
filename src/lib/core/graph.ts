@@ -123,22 +123,30 @@ export class Graph {
 		return this.insertNode({ id: `node-${this.nextNode++}`, x, y });
 	}
 
+	private detachLandings(start: string, end: string) {
+		for (const id of [start, end]) {
+			const node = this.nodes.get(id);
+			if (node?.joined) this.anchors.set(node, { joined: undefined });
+		}
+	}
+
 	createSegment(startNodeId: string, endNodeId: string, lanes: Lane[]) {
-		const road = this.insertSegment({
+		if (carries(lanes)) this.detachLandings(startNodeId, endNodeId);
+		return this.insertSegment({
 			id: `segment-${this.nextSegment++}`,
 			startNodeId,
 			endNodeId,
 			lanes: cloneLanes(lanes)
 		});
-		this.keepKinds([road]);
-		return road;
 	}
 
 	// Copying a row gives it a new ID even if it sits before the original.
-	// Reconcile the ends once, after every road in the selection has changed.
-	editSections(roads: Segment[], change: Lane[] | ((lanes: Lane[]) => void)) {
-		const switched: Segment[] = [];
-		for (const road of roads) {
+	editSections(
+		roads: Segment[],
+		change: Lane[] | ((lanes: Lane[]) => void),
+		accepts?: (road: Segment, next: Lane[]) => boolean
+	) {
+		const edits = roads.map((road) => {
 			const lanes = cloneLanes(typeof change === 'function' ? road.lanes : change);
 			if (typeof change === 'function') {
 				const original = new Set(lanes);
@@ -148,6 +156,10 @@ export class Graph {
 					lanes[i] = { ...lane, id: undefined };
 				}
 			}
+			return { road, lanes };
+		});
+		if (accepts && edits.some(({ road, lanes }) => !accepts(road, lanes))) return false;
+		for (const { road, lanes } of edits) {
 			// Remove references before a new lane can reuse a deleted lane's ID.
 			const kept = new Set(lanes.map((lane) => lane.id));
 			if (road.lanes.some((lane) => !kept.has(lane.id))) {
@@ -161,39 +173,11 @@ export class Graph {
 						);
 				}
 			}
-			if (carries(road.lanes) !== carries(lanes)) switched.push(road);
+			if (carries(road.lanes) && !carries(lanes)) drop(this, road.id);
+			if (carries(lanes)) this.detachLandings(road.startNodeId, road.endNodeId);
 			Object.assign(road, section(lanes));
 		}
-		if (switched.length) this.keepKinds(switched);
-	}
-
-	// Footpaths and streets connect at crossings. When a road switches
-	// kind, leave the unchanged roads on their node.
-	private keepKinds(changed: Segment[]) {
-		const ids = new Set(changed.map((road) => road.id));
-		const ends = new Set<string>();
-		for (const road of changed) {
-			if (!carries(road.lanes)) drop(this, road.id);
-			ends.add(road.startNodeId);
-			ends.add(road.endNodeId);
-		}
-		for (const id of ends) {
-			const node = this.nodes.get(id);
-			if (!node) continue;
-			const walks: Segment[] = [],
-				cars: Segment[] = [];
-			for (const road of node.connectedSegments) {
-				const segment = this.segments.get(road)!;
-				(carries(segment.lanes) ? cars : walks).push(segment);
-			}
-			const carsGo = cars.every((s) => ids.has(s.id)) && walks.some((s) => !ids.has(s.id));
-			if (cars.length && walks.length) {
-				const own = this.createNode(node.x, node.y);
-				for (const road of carsGo ? cars : walks) this.reattach(road.id, id, own.id);
-			}
-			if (!cars.length || carsGo) node.junction = undefined;
-			else if (node.joined) this.anchors.set(node, { joined: undefined });
-		}
+		return true;
 	}
 
 	reattach(id: string, from: string, to: string) {

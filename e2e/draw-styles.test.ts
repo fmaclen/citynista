@@ -16,28 +16,6 @@ test.describe('Draw styles', () => {
 		await openEditor(page);
 	});
 
-	test('chained segments continue tangentially', async ({ page }) => {
-		const canvas = page.locator('canvas');
-		await page.getByRole('button', { name: 'Street' }).click();
-		await page.getByRole('button', { name: 'Curve', exact: true }).click();
-
-		// First segment has nothing to continue: straight. The second bends
-		// to leave the first without a kink.
-		await canvas.click({ position: { x: 250, y: 400 }, force: true });
-		await canvas.click({ position: { x: 450, y: 400 }, force: true });
-		await canvas.click({ position: { x: 600, y: 250 }, force: true });
-		await page.keyboard.press('Escape');
-
-		const data = await liveGraph(page);
-		expect(data.segments.length).toBe(2);
-		const curved = data.segments.find((s) => s.controlX !== undefined)!;
-		expect(curved).toBeDefined();
-		// Tangent continuity: the control sits on the first segment's exit
-		// tangent, which is horizontal — same world y as the shared node.
-		const shared = nodeOf(data, curved.startNodeId);
-		expect(Math.abs(curved.controlY! - shared.y)).toBeLessThan(0.5);
-	});
-
 	test('Straight chains straight roads; Curve bends on from the road it continues', async ({
 		page
 	}) => {
@@ -46,7 +24,6 @@ test.describe('Draw styles', () => {
 		await page.getByRole('button', { name: 'Curve', exact: true }).click();
 		await page.getByRole('button', { name: 'Straight', exact: true }).click();
 
-		// Above: an L in the straight style, F doing nothing.
 		await canvas.click({ position: { x: 250, y: 250 }, force: true });
 		await canvas.click({ position: { x: 450, y: 250 }, force: true });
 		await canvas.hover({ position: { x: 600, y: 100 }, force: true });
@@ -54,7 +31,6 @@ test.describe('Draw styles', () => {
 		await canvas.click({ position: { x: 600, y: 100 }, force: true });
 		await page.keyboard.press('Escape');
 
-		// Below: the same L, curved.
 		await page.getByRole('button', { name: 'Curve', exact: true }).click();
 		await canvas.click({ position: { x: 250, y: 550 }, force: true });
 		await canvas.click({ position: { x: 450, y: 550 }, force: true });
@@ -68,7 +44,9 @@ test.describe('Draw styles', () => {
 		const below = data.segments.filter((s) => y(s.startNodeId) > 0);
 		expect(above.length).toBe(2);
 		for (const s of above) expect(s.controlX).toBeUndefined();
-		expect(below.filter((s) => s.controlX !== undefined).length).toBe(1);
+		const bends = below.filter((s) => s.controlX !== undefined);
+		expect(bends).toHaveLength(1);
+		expect(Math.abs(bends[0].controlY! - y(bends[0].startNodeId))).toBeLessThan(0.5);
 	});
 
 	test('F flips the automatic curve to the other side of its chord', async ({ page }) => {
@@ -88,10 +66,7 @@ test.describe('Draw styles', () => {
 		expect(curved).toBeDefined();
 		const a = nodeOf(data, curved.startNodeId);
 		const b = nodeOf(data, curved.endNodeId);
-		// Which side of the chord a point is on.
 		const side = (x: number, y: number) => (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
-		// Unflipped, the control sits ahead of the shared start node on the
-		// first road's tangent (+x); flipped, it is mirrored across the chord.
 		const tangentPoint = side(a.x + 10, a.y);
 		expect(Math.sign(side(curved.controlX!, curved.controlY!))).toBe(-Math.sign(tangentPoint));
 		expect(Math.abs(curved.controlY! - a.y)).toBeGreaterThan(1);
@@ -102,7 +77,6 @@ test.describe('Draw styles', () => {
 		await page.getByRole('button', { name: 'Street' }).click();
 
 		await canvas.click({ position: { x: 300, y: 400 }, force: true });
-		// 19° off horizontal — snaps to 22.5° under shift.
 		await page.keyboard.down('Shift');
 		await canvas.click({ position: { x: 540, y: 318 }, force: true });
 		await page.keyboard.up('Shift');
@@ -120,7 +94,6 @@ test.describe('Draw styles', () => {
 		const canvas = page.locator('canvas');
 		await page.getByRole('button', { name: 'Street' }).click();
 
-		// A corner: two straight segments meeting at a right-ish angle.
 		await canvas.click({ position: { x: 300, y: 400 }, force: true });
 		await canvas.click({ position: { x: 500, y: 400 }, force: true });
 		await canvas.click({ position: { x: 500, y: 250 }, force: true });
@@ -128,7 +101,6 @@ test.describe('Draw styles', () => {
 		await page.keyboard.press('Escape');
 		await expectSelectMode(page);
 
-		// Select the corner node, then shift+drag it.
 		await canvas.click({ position: { x: 500, y: 400 }, force: true });
 		await page.keyboard.down('Shift');
 		await page.mouse.move(500, 400);
@@ -139,7 +111,6 @@ test.describe('Draw styles', () => {
 
 		const data = await liveGraph(page);
 		expect(data.segments.length).toBe(2);
-		// Both segments gained control points solving the shared tangent.
 		expect(data.segments.every((s) => s.controlX !== undefined)).toBe(true);
 	});
 });
@@ -159,8 +130,6 @@ test.describe('Shift-drag collinear snapping', () => {
 		await page.keyboard.press('Escape');
 		await expectSelectMode(page);
 
-		// Select the bent middle node and shift-drag it near the line
-		// between the two far endpoints.
 		await canvas.click({ position: { x: 450, y: 330 }, force: true });
 		await page.keyboard.down('Shift');
 		await page.mouse.move(450, 330);
@@ -171,7 +140,6 @@ test.describe('Shift-drag collinear snapping', () => {
 
 		const data = await liveGraph(page);
 		const ys = data.nodes.map((n) => n.y);
-		// All three nodes share the far endpoints' y: perfectly straight.
 		expect(Math.abs(ys[1] - ys[0])).toBeLessThan(0.01);
 		expect(Math.abs(ys[2] - ys[0])).toBeLessThan(0.01);
 	});
@@ -186,8 +154,6 @@ test.describe('Shift-drag collinear snapping', () => {
 		await page.keyboard.press('Escape');
 		await expectSelectMode(page);
 
-		// Select the dangling end and shift-drag near the horizontal
-		// extension of the first segment.
 		await canvas.click({ position: { x: 620, y: 360 }, force: true });
 		await page.keyboard.down('Shift');
 		await page.mouse.move(620, 360);
@@ -198,21 +164,17 @@ test.describe('Shift-drag collinear snapping', () => {
 
 		const data = await liveGraph(page);
 		const ys = data.nodes.map((n) => n.y);
-		// The end node lands exactly on the first road's line.
 		expect(Math.abs(ys[2] - ys[0])).toBeLessThan(0.01);
 		expect(Math.abs(ys[2] - ys[1])).toBeLessThan(0.01);
 	});
 });
 
 test.describe('Attach points', () => {
-	// Opens a blank city at `zoom`; world (x, z) shows at the returned screen
-	// point.
 	const open = async (page: Page, zoom: number) => {
 		await openEditor(page, `topdown&model&cam=0,0,${zoom}`);
 		return screenAt(zoom);
 	};
 
-	// A Street along world x; its roadway is 7 m wide, ±3.5 m off its line.
 	const drawStreet = async (page: Page, at: (x: number, z: number) => { x: number; y: number }) => {
 		const canvas = page.locator('canvas');
 		await page.getByRole('button', { name: 'Street' }).click();
@@ -221,8 +183,6 @@ test.describe('Attach points', () => {
 		await page.keyboard.press('Escape');
 	};
 
-	// A side road started 3 m off the street's line, near its edge, leaving
-	// square to it.
 	const branchFromEdge = async (
 		page: Page,
 		at: (x: number, z: number) => { x: number; y: number },
@@ -249,8 +209,6 @@ test.describe('Attach points', () => {
 		expect(cut.junction?.sides ?? {}).toEqual({});
 	});
 
-	// A one-way lane carried on west from the street's west end, started over
-	// its north lane, `off` metres north of its line.
 	const carryOn = async (
 		page: Page,
 		at: (x: number, z: number) => { x: number; y: number },
@@ -284,7 +242,6 @@ test.describe('Attach points', () => {
 		const at = await open(page, 6);
 		await drawStreet(page, at);
 		const { data, end } = await carryOn(page, at, 3.2);
-		// The street isn't cut; the new road starts at its end, on that lane.
 		expect(data.segments).toHaveLength(2);
 		expect(data.segments.filter((s) => [s.startNodeId, s.endNodeId].includes(end.id))).toHaveLength(
 			2
@@ -301,7 +258,6 @@ test.describe('Attach points', () => {
 		await page.keyboard.press('Escape');
 
 		const data = await liveGraph(page);
-		// The street stays one road; the new one starts on open ground.
 		expect(data.segments).toHaveLength(2);
 		const start = data.nodes.find((n) => Math.abs(n.x) < 0.5 && Math.abs(n.y + 1) < 0.5);
 		expect(start).toBeDefined();
@@ -321,7 +277,6 @@ test.describe('Draw preview', () => {
 	test('drawing a wider road onto a road end previews the joint the click builds', async ({
 		page
 	}, testInfo) => {
-		// The bare two-lane road `lone` ends free at lone-b (-60, 100).
 		await openScene(page, 'road-joints', 'topdown&model');
 		const canvas = page.locator('canvas');
 		await page.getByRole('button', { name: 'Street' }).click();
@@ -329,8 +284,6 @@ test.describe('Draw preview', () => {
 		const cursor = toScreen(-20, 140);
 		await canvas.hover({ position: cursor, force: true });
 
-		// The preview lays the Street in at lone-b: a joint there, with both
-		// roads trimmed back from the node for it.
 		await expect.poll(async () => (await ghostModel(page))?.junctions.length).toBe(1);
 		const ghost = (await ghostModel(page))!;
 		await page.screenshot({ path: testInfo.outputPath('preview.png') });
@@ -345,7 +298,6 @@ test.describe('Draw preview', () => {
 		const scene = new Set(['seam-one', 'seam-two', 'widen-wide', 'widen-narrow', 'lone']);
 		const added = (m: Model) => m.roads.find((r) => !scene.has(r.id));
 		const ends = (r: Model['roads'][number] | undefined) => pathEnds(r!.path);
-		// The new road and the road it joins end where the click left them.
 		for (const pick of [added, (m: Model) => m.roads.find((r) => r.id === 'lone')]) {
 			const [g0, g1] = ends(pick(ghost));
 			const [b0, b1] = ends(pick(built));

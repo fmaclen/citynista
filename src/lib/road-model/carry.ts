@@ -7,16 +7,10 @@ import { laneLines } from './lines';
 import { type Lane, type LaneRef, type Pt, isRoadway, isTravel } from './model';
 import { type Mark } from './road';
 
-// A line painted across the junction, and the road ends it runs between: it
-// may run on over their roadways, never over another road's.
 export interface Owned extends Mark {
 	own: EndInfo[];
 }
 
-// A lane carried across a node between two curves of one point count, as on
-// its road: hatching is roadway, with its bars (`line` their colour); grass
-// and concrete between carriageways stand raised. `lane` is the lane it
-// carries on from.
 export interface Band {
 	lane: LaneRef;
 	role: Role;
@@ -60,8 +54,6 @@ export function carriedRoads(ends: EndInfo[], routes: Route[], free: (end: EndIn
 	});
 }
 
-// Hatch bars carried on from road end A: the same slant and the same 4 m
-// rhythm (measured along A's road) as the bars painted on the road.
 function hatchBars(a: EndInfo, lo: number, hi: number, length: number): Paths {
 	const w = hi - lo;
 	const into = neg(a.frame.out);
@@ -85,15 +77,8 @@ function hatchBars(a: EndInfo, lo: number, hi: number, length: number): Paths {
 	return out;
 }
 
-// A road carried across that turns by less than this (10°) runs nearly
-// straight on.
 const STRAIGHT_ON = Math.cos((10 * Math.PI) / 180);
 
-// Carrying a road across the junction: from road end A, the roads leaving the
-// far side (facing A, joined to it by connections) are laid side by side
-// across A's line. Where their lanes line up with A's, kind for kind (a run
-// of buffers counting as one), A's lanes run on across: buffers as strips,
-// paint as lines.
 export function carry(
 	a: EndInfo,
 	ends: EndInfo[],
@@ -109,11 +94,6 @@ export function carry(
 				dot(neg(x.frame.out), y.frame.out) < Math.cos(Math.PI / 6)
 		)
 		.map((r) => r.curve);
-	// Lanes are put side by side across A's line, a far road's lanes each at
-	// its place across its own end, lined up with A's: where the road runs
-	// nearly straight on, by where its end lies across A's line; round a
-	// bend (a road on a curve), where its end lies across depends on how the
-	// road curves, so by the lanes that connect across instead, on average.
 	const into = neg(a.frame.out);
 	const turn = dot({ x: -into.y, y: into.x }, a.frame.n) > 0 ? 1 : -1;
 	const frameOf = (end: EndInfo) => {
@@ -173,9 +153,6 @@ export function carry(
 				: s.lane.role === 'buffer'
 					? `buffer:${s.lane.material === 'asphalt' ? 'hatch' : 'raised'}`
 					: s.lane.role;
-			// Side by side lanes of one kind (travel lanes going one way, say)
-			// are one group, so a road gaining a lane across the junction (an
-			// acceleration lane) still carries on.
 			const last = groups[groups.length - 1];
 			if (last && last.kind === kind) last.items.push(s);
 			else groups.push({ kind, items: [s] });
@@ -185,17 +162,12 @@ export function carry(
 	const ga = group(roadwayOnly(near));
 	const gb = group(roadwayOnly(other));
 	if (ga.length !== gb.length || ga.some((g, i) => g.kind !== gb[i].kind)) return false;
-	// A lane's edge where it meets its own road end, on the side (-1 or 1) of
-	// it toward A's left or right: the road's own point there.
 	const edgeOf = (s: (typeof near)[number], side: -1 | 1) => {
 		const e = s.end;
 		const right = side * (dot(e.frame.n, a.frame.n) > 0 ? 1 : -1) > 0;
 		return offsetPoint(e.frame.p, e.frame.n, right ? s.own.right : s.own.left);
 	};
-	// Nothing is carried across if another road's mouth reaches into the
-	// carried roadway (a side road pushed into the street). (Inset past the
-	// few centimetres a road without sidewalks laps over the curb it stops
-	// on.)
+	// Allow intentional curb overlap, but stop the through surface where another mouth intrudes.
 	const corners = [
 		ga[0].items[0],
 		ga.at(-1)!.items.at(-1)!,
@@ -220,7 +192,6 @@ export function carry(
 	const steps = (p: Pt, q: Pt) => Math.max(4, Math.ceil(dist(p, q) / 1.5));
 	const along = (p: Pt, q: Pt, qOut: Pt, samples = steps(p, q)) =>
 		curveBetween(p, neg(a.frame.run), q, qOut, samples);
-	// Buffers as strips, unless a turning connection cuts across them.
 	ga.forEach((g, i) => {
 		if (!g.kind.startsWith('buffer')) return;
 		const h = gb[i];
@@ -268,17 +239,12 @@ export function carry(
 			bars
 		});
 	});
-	// Paint: the marks across A's end and across the far ends must match one
-	// for one; each runs on as a curve between them.
 	const ma = laneLines(near).filter(
 		(m) => m.o >= ga[0].items[0].left - 0.01 && m.o <= ga[ga.length - 1].items.at(-1)!.right + 0.01
 	);
 	const mb = laneLines(other).filter(
 		(m) => m.o >= gb[0].items[0].left - 0.01 && m.o <= gb[gb.length - 1].items.at(-1)!.right + 0.01
 	);
-	// Each mark carries on to the far mark of its kind straight across from
-	// it; a mark with none there (beside a lane gained or lost across the
-	// junction) stops.
 	const used = new Set<number>();
 	const pairs = ma.flatMap((m) => {
 		const k = mb.findIndex(

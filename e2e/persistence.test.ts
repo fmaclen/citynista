@@ -1,11 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { liveGraph, openEditor, saveCity } from './app';
 
-// What the editor shows when storage refuses a write. The store's own
-// handling of refused writes is checked in unit/city-store.test.ts.
-
-// Makes storage refuse every write to a key starting with `prefix`, the way
-// a full quota does, until `allowWrites`.
 const refuseWrites = (page: Page, prefix: string) =>
 	page.evaluate((prefix) => {
 		const setItem = Storage.prototype.setItem;
@@ -76,8 +71,6 @@ test('a refused Save As or New City says so inside its dialog', async ({ page })
 test('a reload reopens the city as last saved, even when recording it failed on boot', async ({
 	page
 }) => {
-	// Storage refuses to record the current city on boot, though it takes the
-	// fresh city itself.
 	await page.addInitScript(() => {
 		if (sessionStorage.getItem('allow')) return;
 		const setItem = Storage.prototype.setItem;
@@ -102,7 +95,6 @@ test('a reload reopens the city as last saved, even when recording it failed on 
 	await expect(page.getByTestId('city-name')).toHaveText('untitled');
 	await expect.poll(roads).toBe(1);
 
-	// An edit left unsaved is gone after the reload (past the leave-page prompt).
 	await drawRoad(page, 450);
 	await expect.poll(roads).toBe(2);
 	page.once('dialog', (dialog) => dialog.accept());

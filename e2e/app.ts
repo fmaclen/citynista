@@ -9,15 +9,8 @@ import type { Hint } from '../src/lib/modes/types';
 import type { Place } from '../src/lib/road-model/model';
 import { nodeOf, readScene, segmentOf } from '../unit/model';
 
-// Driving the editor in the browser: opening it on a city, reading what it
-// stored or holds, and finding world points on screen. The default query
-// fixes the top-down camera and exposes the live graph and road model.
-
 export type Pt = { x: number; y: number };
 
-// Opens the editor and waits until it shows `city`: by then the graph is
-// loaded and the camera placed, so clicks land where `toScreen` says. A fresh
-// browser context has empty storage, so the default is a new empty city.
 export async function openEditor(page: Page, query = 'topdown&model', city = 'untitled') {
 	await page.goto(`/?${query}`);
 	await expect(page.getByTestId('city-name')).toHaveText(city);
@@ -54,17 +47,15 @@ export async function openGraph(
 	await openEditor(page, query, id);
 }
 
-// Edits only reach storage on Save. Presses ⌘S/Ctrl+S and waits for the
-// unsaved marker to clear.
 export async function saveCity(page: Page) {
 	await page.keyboard.press('ControlOrMeta+s');
 	await expect(page.getByLabel('Unsaved changes')).toHaveCount(0);
 }
 
-// The editor's graph and road model as they stand, unsaved edits included.
-// Needs `model` in the query, as the default one has.
 export const liveGraph = (page: Page) =>
 	page.evaluate(() => (window as Window & { __graph?: () => GraphData }).__graph!());
+export const ghostGraph = (page: Page) =>
+	page.evaluate(() => (window as unknown as { __ghostGraph: () => GraphData }).__ghostGraph());
 export const roadModel = (page: Page) =>
 	page.evaluate(() => (window as Window & { __roadModel?: () => Place }).__roadModel?.());
 
@@ -72,9 +63,6 @@ export const roadModel = (page: Page) =>
 // viewport.
 export const PX_PER_M = 720 / 500;
 
-// World to screen at the top-down camera at `zoom`, centred on `centre`
-// (`cam=x,y,zoom` in the query); by default the world origin is the middle of
-// the viewport.
 export const screenAt =
 	(zoom = 1, centre: Pt = { x: 0, y: 0 }) =>
 	(x: number, y: number) => ({
@@ -83,16 +71,6 @@ export const screenAt =
 	});
 export const toScreen = screenAt();
 
-// What the editor shows over the map, as it reports it: the lane lit from
-// the panel, the handle lit for its state, a selected node's setback guides,
-// each node shown with its tone, each crosswalk outlined (by its key, a
-// crosswalk point's being its node's id) with its tone, the Crosswalk tool's
-// preview band and whether it is refused, the loose ends marked, where
-// each selected road's band runs from and to, the roads a held move
-// shows refused, the connector's movements lit, each by the lanes it runs
-// between, the key hints listed, the numbers on the map
-// (core/measure.ts), and the lanes a road being drawn would join.
-// Needs `model` in the query.
 export interface EditorLook {
 	lane: number | null;
 	handle: { ref: HandleRef; state: HandleState } | null;
@@ -112,9 +90,6 @@ export interface EditorLook {
 export const editorLook = (page: Page) =>
 	page.evaluate(() => (window as unknown as { __editorLook: () => EditorLook }).__editorLook());
 
-// Selects a road by clicking where it shows, drags its offset handle `by`
-// metres across it (to its right as drawn), holding Shift when `snap`, and
-// deselects it.
 export async function dragOffset(
 	page: Page,
 	view: (x: number, y: number) => Pt,
@@ -142,9 +117,6 @@ export async function dragOffset(
 	await page.keyboard.press('Escape');
 }
 
-// Select is the default mode and has no button of its own: the editor is in it
-// when no preset slot (draw), Split or Bulldoze is pressed. The grid and lane
-// connection toggles are independent and may be on.
 export async function expectSelectMode(page: Page) {
 	const nav = page.locator('nav');
 	await expect(nav.locator('button[aria-label][aria-pressed="true"]')).toHaveCount(0);

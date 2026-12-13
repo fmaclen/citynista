@@ -1,30 +1,4 @@
 import { laneSpans } from '../core/lane-types';
-// Lane lines: what is painted between neighbours, across a road or across a
-// node. A road passes its lanes (laneLines); a node passes the car paths
-// crossing it, station by station, and chains each station's marks into
-// lines (pathLines). Two-way lanes take no path across a node, so they get no
-// line there.
-//
-// 0  A slot too thin to count is left out: a car slot (travel or two-way)
-//    under 0.5 m, anything else under 1 cm.
-// 1  A two-way lane: dashed yellow down its middle.
-// 2  Two travel slots next to each other, the gap between them g:
-//      g under -0.4 m (they share road), or either is
-//      among overlapping paths that swap sides    nothing
-//      up to 0.6 m, opposite ways                 two solid yellow, 0.2 m inside each facing
-//                                                 edge (the middle of an overlap)
-//      up to 0.6 m, same way                      dashed white midway, if both are 2 m wide
-//      over 0.6 m                                 an edge line each (3)
-// 3  Edge: a travel or two-way slot gets a solid line on each side with no
-//    travel or two-way slot within 0.6 m, 0.2 m in from whatever is beside it
-//    (from its own edge where nothing is). Two-way: yellow. Travel: white on
-//    the driver's right; on the left, the first travel slot outward, not past
-//    a sidewalk, gives white if it runs the same way; anything else yellow. At
-//    a node the sidewalks' paths are read for this alone.
-// 4  Hatching: a solid line 0.2 m inside each side whose neighbour is neither
-//    a travel or two-way slot nor hatching. Yellow if the nearest travel
-//    slots either side (not past a sidewalk) run opposite ways, else white.
-
 import { curveBetween, offsetPoint, segmentsCross, TAPER, within } from './geometry';
 import type { Curve, EndInfo } from './ends';
 import type { Lane, LanePaint } from '../core/types';
@@ -32,17 +6,13 @@ import { laneEdges } from './outline';
 import { isHatched, type Pt, isTravel } from './model';
 import type { Mark } from './road';
 
-// Lines sit this far inside the travel lane they edge.
 export const INSET = 0.2;
-// Two slots closer than this edge to edge are side by side; further apart
-// something (a median, hatching) lies between them.
 export const BESIDE = 0.6;
 // Paths overlapping by more than this share road there: no line between.
 const SHARED = 0.4;
 // A width of exactly 0.5 or 2 m counts, however its two edges round.
 const SLACK = 1e-6;
 
-// One thing across a road, or across a node at one station.
 export interface Slot {
 	lo: number;
 	hi: number;
@@ -51,12 +21,10 @@ export interface Slot {
 	way?: 1 | -1;
 }
 
-// A line where it crosses one row of slots or one station of a node.
 interface RowMark {
 	o: number;
 	colour: 'white' | 'yellow';
 	dashed: boolean;
-	// Where the mark lies, when it isn't simply `o` across its row.
 	p?: Pt;
 	// What the mark follows (a path's edge, say): marks with one key at
 	// consecutive rows are one line, however far apart across their rows.
@@ -67,15 +35,9 @@ type SlotMark<S extends Slot> = RowMark & { of: S[]; side: -1 | 0 | 1; outer?: b
 
 const car = (s?: Slot) => s?.kind === 'travel' || s?.kind === 'both';
 const wide = (s: Slot, least: number) => s.hi - s.lo >= least - SLACK;
-// Rule 0: whether a slot counts.
 const counts = (s: Slot) =>
 	s.kind === 'travel' || s.kind === 'both' ? wide(s, 0.5) : s.hi - s.lo > 0.01;
 
-// The lines across one row of slots, in order across it. Each names the slot
-// it edges and on which side, or the two it lies between; `outer` is an edge
-// with nothing at all beyond it. `swap` says whether two paths at a node
-// change places across it; `walks` are sidewalks across a node's row, which
-// stop the look outward of rule 3 and nothing else.
 export function linesAcross<S extends Slot>(
 	all: S[],
 	swap?: (p: S, q: S) => boolean,
@@ -112,7 +74,6 @@ export function linesAcross<S extends Slot>(
 		else if (wide(s, 2) && wide(next, 2))
 			marks.push({ o: mid, colour: 'white', dashed: true, of: [s, next], side: 0 });
 	});
-	// The first travel slot outward from one, not past a sidewalk.
 	const travelFrom = (i: number, side: 1 | -1) => {
 		for (let k = i + side; slots[k]; k += side) {
 			const [near, far] = side === 1 ? [slots[i].hi, slots[k].lo] : [slots[k].hi, slots[i].lo];
@@ -129,8 +90,6 @@ export function linesAcross<S extends Slot>(
 			const beside = slots[i + side];
 			const gap = beside ? (side === 1 ? beside.lo - s.hi : s.lo - beside.hi) : 0;
 			if (car(beside) && gap <= BESIDE) continue;
-			// Placed from the edge of whatever is beside it (a curb, a verge, a
-			// median), so a lane left out between the two never moves the line.
 			const [near, own] = side === 1 ? [beside?.lo, s.hi] : [beside?.hi, s.lo];
 			const o = (near !== undefined && !car(beside) ? near : own) - side * INSET;
 			const white = s.kind === 'travel' && (side === s.way || travelFrom(i, side)?.way === s.way);
@@ -152,9 +111,6 @@ export function linesAcross<S extends Slot>(
 	return marks;
 }
 
-// The lines across a road's lanes, laid side by side. Hand-set lines replace
-// just the automatic marks on their boundary, including both halves of a
-// double yellow. A two-way lane's own centre line has no boundary.
 type LaneSpan = { lane: Lane; left: number; right: number };
 export function laneLines(spans: LaneSpan[]) {
 	return sectionLines(spans).marks;
@@ -181,8 +137,6 @@ function sectionLines(spans: LaneSpan[]) {
 	return { marks, slots };
 }
 
-// The lane editor uses the same marks as the map, grouped by the boundary
-// they follow. A centre stripe inside one two-way lane has no boundary.
 export function boundaryLines(lanes: Lane[]) {
 	const { marks, slots } = sectionLines(laneSpans(lanes));
 	const edges = Array.from({ length: lanes.length + 1 }, () => [] as RowMark[]);
@@ -264,12 +218,7 @@ function throughPaint(a: EndInfo, b: EndInfo, cars: { curve: Curve }[]) {
 	return edits;
 }
 
-// ---- Across a node.
-
-// Chain each station's marks into continuous polylines: a mark carries on to
-// the mark with its key at the next station, or else to the nearest mark of
-// the same kind there.
-// Lines shorter than `least` are dropped (crumbs).
+// Match marks across consecutive samples without letting neighbouring lines swap places.
 function chainLines(stations: { d: number; marks: RowMark[] }[], least = 1) {
 	type Line = { mark: RowMark; d: number[]; o: number[]; marks: RowMark[] };
 	const done: Line[] = [];
@@ -278,8 +227,7 @@ function chainLines(stations: { d: number; marks: RowMark[] }[], least = 1) {
 		const marks = row.marks;
 		const next: Line[] = [];
 		const used = new Set<number>();
-		// Match in order across the row, kind by kind, so lines never swap
-		// places (and so never cross).
+
 		const kinds = new Set(marks.map((m) => `${m.colour}${m.dashed}`));
 		for (const line of live) kinds.add(`${line.mark.colour}${line.mark.dashed}`);
 		for (const kind of kinds) {
@@ -323,21 +271,16 @@ function chainLines(stations: { d: number; marks: RowMark[] }[], least = 1) {
 	return done.filter((l) => l.d.length >= 2 && l.d[l.d.length - 1] - l.d[0] >= least);
 }
 
-// Stations across the node at which the paths are put in order: one at each
-// point of the bands' edges (TAPER in geometry.ts).
 const STATIONS = TAPER.STEPS;
 
 const neg = (a: Pt) => ({ x: -a.x, y: -a.y });
 
-// A fraction u of the way along a list of samples: the sample before, and
-// how far on toward the next.
 function place(count: number, u: number) {
 	const x = Math.max(0, Math.min(count - 1, u * (count - 1)));
 	const i = Math.min(count - 2, Math.floor(x));
 	return { i, f: x - i };
 }
 
-// A value, and a point, a fraction of the way along their samples.
 function lerp(list: number[], u: number) {
 	const { i, f } = place(list.length, u);
 	return list[i] + (list[i + 1] - list[i]) * f;
@@ -350,13 +293,6 @@ function along(pts: Pt[], u: number) {
 	};
 }
 
-// A curve's direction at each of its points, for laying marks across it:
-// square to the road end it meets at either end, and between them along its
-// neighbours. A road shifted differently at its two ends has its lanes at a
-// slant to its end line (frame.run): the curve leaves that end at the slant,
-// and its directions here are turned back by it, less and less toward the
-// far end, so marks across the curve start on the road's end line, where its
-// own lines end, and run on from there without folding back.
 function headings(curve: Curve, from: EndInfo, to: EndInfo) {
 	const pts = curve.points;
 	const last = pts.length - 1;
@@ -380,12 +316,6 @@ function headings(curve: Curve, from: EndInfo, to: EndInfo) {
 const lengthOf = (pts: Pt[]) =>
 	pts.reduce((sum, p, i) => (i ? sum + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0), 0);
 
-// The frame the paths across a node are read in: its two outer edges, looking
-// from one side's roads (`sa`) to the other's (`sb`), each side led by its
-// first. An edge runs from the outermost lane edge of any of a side's roads,
-// measured across its leading road, to the other side's; where that is
-// another road's than the leading one, the edge starts level with the leading
-// road's end, however far along the road reaching furthest out ends.
 function frameEdges(sa: EndInfo[], sb: EndInfo[]) {
 	const edge = (side: EndInfo[], right: boolean, into: boolean) => {
 		const ref = side[0];
@@ -416,15 +346,6 @@ function frameEdges(sa: EndInfo[], sb: EndInfo[]) {
 	return { left: side(false), right: side(true) };
 }
 
-// The lines between the car paths across a node from one side's road ends to
-// the other's: the paths are put in order across the node at every station,
-// and each station's lines chained into polylines. They are read between the
-// roads with car lanes on either side, each side led by its first such road
-// (a side of two-way lanes alone has no paths to read across). Where one road
-// meets one, the two outermost edge lines run smoothly from one end to the
-// other, like the verge beside them, instead of tracing whichever paths are
-// outermost (a kink where two of them swap). The sidewalks' paths (`walks`)
-// are read at each station too, for rule 3's look outward.
 export function pathLines(
 	cars: { fromEnd: EndInfo; toEnd: EndInfo; curve: Curve }[],
 	sa: EndInfo[],
@@ -438,8 +359,6 @@ export function pathLines(
 	const [a, b] = [withCars(sa)[0], withCars(sb)[0]];
 	const { left, right } = frameEdges(withCars(sa), withCars(sb));
 	const smooth = sa.length === 1 && sb.length === 1;
-	// Every path read from end a to end b; `start` and `part` are where it
-	// sits across the node at either end.
 	const paths = cars.map((c, id) => ({
 		id,
 		curve: c.curve,
@@ -452,8 +371,6 @@ export function pathLines(
 		start: 0,
 		part: 0
 	}));
-	// The node's frame at each station, and each path's edges measured across
-	// it there.
 	const rows = Array.from({ length: STATIONS + 1 }, (_, k) => {
 		const u = k / STATIONS;
 		const lo = along(left, u);
@@ -466,12 +383,7 @@ export function pathLines(
 			const p = along(path.curve.points, f);
 			const w = lerp(path.curve.widths, f);
 			const c = project(p);
-			// A path is read across the frame, but its lines go across its
-			// lane as drawn: each as far between the lane's two edges there as
-			// it is between the slot's. So a line stays on its own side of an
-			// edge two lanes share, however the lanes slant across the frame
-			// (two road ends set apart sideways), and lies square to a path
-			// leaving at an angle (a ramp curving away).
+			// Transfer the fraction across the sampled slot to the actual lane so paint stays inside skewed edges.
 			const [l, r] = [along(path.edges.left, f), along(path.edges.right, f)];
 			const [e0, e1] = (r.x - l.x) * across.x + (r.y - l.y) * across.y < 0 ? [r, l] : [l, r];
 			const on = (o: number) => {
@@ -494,11 +406,9 @@ export function pathLines(
 		path.part = rows[STATIONS].slots[i].c;
 	});
 	type Path = (typeof paths)[number];
-	// Two paths that change places across the node cross each other.
 	const swap = (p: Path, q: Path) => (p.start - q.start) * (p.part - q.part) < -0.25;
 	const kerb = (side: 'lo' | 'hi') => {
 		const [from, to] = [rows[0], rows[STATIONS]].map((row) => {
-			// The paths rule 0 leaves out are no edge of the road either.
 			const shown = row.slots.filter(counts);
 			const edges = (shown.length ? shown : row.slots).map((q) => q[side]);
 			return offsetPoint(
@@ -510,7 +420,6 @@ export function pathLines(
 		return curveBetween(from, neg(a.frame.run), to, b.frame.run, STATIONS);
 	};
 	const kerbs = paths.length && smooth ? { lo: kerb('lo'), hi: kerb('hi') } : null;
-	// STATIONS steps, evenly spaced along the node's middle however long it is.
 	const step = (lengthOf(left) + lengthOf(right)) / 2 / STATIONS || 1;
 	const edits = smooth ? throughPaint(a, b, cars) : [];
 	const stations = rows.map((row, k) => {
@@ -546,18 +455,13 @@ export function pathLines(
 	);
 }
 
-// ---- Beside each other on the ground.
-
 // A seam laps this far over the two paths it lies between.
 const SEAM_LAP = 0.2;
 
-// A path across a node with the ground it covers there, and its heading at
-// each point for laying marks across it (headings).
 interface Swept {
 	pts: Pt[];
 	widths: number[];
 	dirs: Pt[];
-	// The outline of its lane as the node draws it (laneEdges in outline.ts).
 	ground: Pt[];
 }
 
@@ -576,9 +480,6 @@ function sweep(c: { fromEnd: EndInfo; toEnd: EndInfo; curve: Curve }): Swept {
 	};
 }
 
-// Where a path's ground lies on the line through `p` square to the heading
-// `t`: the stretch of that line it covers nearest `p` (metres to the right of
-// `p`), and whether the path runs `t`'s way there or against it.
 function sectionOf(path: Swept, p: Pt, t: Pt) {
 	const hits: number[] = [];
 	const ring = path.ground;
@@ -611,31 +512,13 @@ function sectionOf(path: Swept, p: Pt, t: Pt) {
 	return { ...best, way };
 }
 
-// The lines between the car paths of a node where roads are attached at an
-// edge. Its paths don't all run from one side to the other (one turns off
-// into a road attached square to the rest while its neighbour carries
-// straight on), so no one frame puts them in order at every station, and
-// each path is read on its own instead. At every point along it, the paths
-// whose ground its own cross-section there meets (the line square to it) are
-// its neighbours, each as wide as it lies across that line and going the
-// path's way or against it. The row they make goes to the rule every row
-// goes to (linesAcross): the path keeps the lines that puts on its own two
-// sides, and of two paths the earlier keeps the line midway between them.
-// Nothing is painted on a path where another crosses over it. A path's lines
-// are chained along it; where one changes colour, or takes over from the line
-// midway to a path coming beside it, the new one starts where the old one
-// stops.
-//
-// `seams` is the ground between two paths wherever they are side by side
-// (BESIDE): too narrow to be anything but road. Each laps SEAM_LAP over the
-// two paths, whose own ground lies over it there.
+// At a fork the paths can diverge too far for a shared cross-section. Measure from each path instead.
 export function linesBeside(
 	cars: { fromEnd: EndInfo; toEnd: EndInfo; curve: Curve }[],
 	walks: { fromEnd: EndInfo; toEnd: EndInfo; curve: Curve }[] = []
 ) {
 	const paths = cars.map(sweep);
 	const walked = walks.map(sweep);
-	// Which paths cross each other.
 	const crossed = paths.map((p, a) =>
 		paths.map((q, b) => {
 			if (a === b) return false;
@@ -651,12 +534,6 @@ export function linesBeside(
 	paths.forEach((path, a) => {
 		const last = path.pts.length - 1;
 		const normal = (i: number) => ({ x: -path.dirs[i].y, y: path.dirs[i].x });
-		// Path b across this one's cross-section at point i. One lying exactly
-		// on this one there (two sharing a lane where they start or end) is put
-		// on the side it lies on a little further along.
-		// (The path's first and last points lie on its roads' end lines, where
-		// every path there starts or ends: its cross-section is read a hair
-		// inside the node instead.)
 		const cut = (other: Swept, i: number) => {
 			const inward = i === 0 ? 1e-4 : i === last ? -1e-4 : 0;
 			return sectionOf(other, offsetPoint(path.pts[i], path.dirs[i], inward), path.dirs[i]);
@@ -673,13 +550,8 @@ export function linesBeside(
 			}
 			return here;
 		};
-		// Each line of this path by what it follows (a side of it, or the path
-		// it lies midway to), at each point along.
 		const marks = new Map<string, ({ p: Pt; colour: Mark['colour']; dashed: boolean } | null)[]>();
-		// Where a line lies midway between this path and one beside it, by side.
 		const midway: Record<number, boolean[]> = { [-1]: [], 1: [] };
-		// How far off another path's ground lies on either side, where one
-		// lies beside it.
 		const gaps = new Map<string, (number | null)[]>();
 		const listed = <T>(lists: Map<string, (T | null)[]>, key: string) => {
 			if (!lists.has(key))
@@ -689,8 +561,6 @@ export function linesBeside(
 				);
 			return lists.get(key)!;
 		};
-		// The path's own ground across each of its points: its lane's two edges
-		// as drawn there, which bow a little off its middle line's.
 		const span = path.pts.map((p, i) => {
 			const half = path.widths[i] / 2;
 			const s = cut(path, i);
@@ -722,7 +592,6 @@ export function linesBeside(
 					dashed: m.dashed
 				};
 			}
-			// How near any other path's ground comes on either side.
 			const k = row.indexOf(own);
 			for (const side of [-1, 1]) {
 				const there = side === 1 ? row.slice(k + 1) : row.slice(0, k);
@@ -731,10 +600,7 @@ export function linesBeside(
 			}
 		});
 		for (const [key, list] of marks) {
-			// A line along a side of the path that takes over from the line
-			// midway to a path coming beside it starts a point early (or ends a
-			// point late), along the path's own edge: the two meet instead of
-			// leaving a step unpainted between them.
+			// Overlap by one sample so the edge line meets the divider without a gap.
 			const side = Number(key) || 0;
 			const edge = (i: number) =>
 				offsetPoint(path.pts[i], normal(i), side === 1 ? span[i].hi - INSET : span[i].lo + INSET);

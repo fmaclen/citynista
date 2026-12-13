@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { Graph } from '../src/lib/core/graph';
-import { createLanesFrom } from '../src/lib/core/lane-template';
+import { copySelection, paste } from '../src/lib/clipboard';
+import type { Editor } from '../src/lib/editor.svelte';
+import { createLanesFrom, reverseLanes } from '../src/lib/core/lane-template';
 
 test('a local preview shares the unchanged section and predicts the next IDs without editing the map', () => {
 	const map = new Graph();
@@ -25,7 +27,7 @@ test('a local preview shares the unchanged section and predicts the next IDs wit
 	expect(extend(map)).toMatchObject({ id: next.id, endNodeId: next.endNodeId });
 });
 
-test('changing two arms to paths keeps them together and leaves the other street in place', () => {
+test('changing a section preserves shared endpoints and their controls', () => {
 	const graph = new Graph();
 	const center = graph.createNode(0, 0);
 	const arm = (x: number, y: number) =>
@@ -33,12 +35,11 @@ test('changing two arms to paths keeps them together and leaves the other street
 	const west = arm(-40, 0),
 		east = arm(40, 0),
 		north = arm(0, -40);
+	center.junction = { control: { [north.id + ':start']: 'yield' } };
 	graph.editSections([west, east], createLanesFrom('path'));
-	expect(center.connectedSegments).toEqual([north.id]);
-	expect(west.startNodeId).toBe(east.startNodeId);
-	expect(graph.nodes.get(west.startNodeId)!.connectedSegments).toEqual([west.id, east.id]);
-	graph.deleteNode(west.startNodeId);
-	expect([...graph.segments.keys()]).toEqual([north.id]);
+	expect(center.connectedSegments).toEqual([west.id, east.id, north.id]);
+	expect(graph.nodes.size).toBe(4);
+	expect(center.junction.control![north.id + ':start']).toBe('yield');
 });
 
 test('a replacement lane never inherits the deleted lane’s turns or crossing', () => {
@@ -59,4 +60,38 @@ test('a replacement lane never inherits the deleted lane’s turns or crossing',
 	graph.editSections([a], (lanes) => lanes.splice(0, 2));
 	graph.editSections([a], (lanes) => lanes.unshift(...createLanesFrom('street').slice(0, 2)));
 	expect(node.junction).toEqual({ added: [turn('l2')], setbacks: { [a.id]: 5 } });
+});
+
+test('pasted turns follow the lane slots when the destination arms were drawn backwards', () => {
+	const graph = new Graph();
+	const src = graph.createNode(0, 0),
+		dst = graph.createNode(0, 80);
+	const lanes = createLanesFrom('street');
+	const [a, b] = [-40, 40].map((x) =>
+		graph.createSegment(src.id, graph.createNode(x, 0).id, lanes)
+	);
+	const [c, d] = [-40, 40].map((x) =>
+		graph.createSegment(graph.createNode(x, 80).id, dst.id, reverseLanes(lanes))
+	);
+	src.junction = {
+		added: [
+			{
+				from: { road: a.id, end: 'start', lane: 'l1' },
+				to: { road: b.id, end: 'start', lane: 'l2' }
+			}
+		]
+	};
+	const editor = {
+		graph,
+		selectedSegments: new Set(),
+		selectedNodes: new Set([src.id]),
+		rebuildRoads() {}
+	} as unknown as Editor;
+	const copied = copySelection(editor)!;
+	editor.selectedNodes.clear();
+	editor.selectedNodes.add(dst.id);
+	paste(editor, copied);
+	expect(dst.junction?.added).toEqual([
+		{ from: { road: c.id, end: 'end', lane: 'l2' }, to: { road: d.id, end: 'end', lane: 'l1' } }
+	]);
 });

@@ -2,6 +2,7 @@ import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
 import { setControlPoint, type Graph, type Segment } from '../core/graph';
 import {
+	laneLayout,
 	cloneLanes,
 	getTotalWidth,
 	oneWay,
@@ -15,17 +16,10 @@ import { circleIntersections, curveOf } from '../geometry/alignment';
 import { drawIndex } from './draw-index';
 import { commitEdit, originAt, type RoadEdit } from './placement';
 import { nodeHitAt } from './picking';
-import { carries } from '../core/lane-types';
+import type { Mode } from '../core/lane-types';
 import { metres } from '../core/measure';
 import { ghostCursor, roadGhost } from './ghost';
 
-// The circle tool: click a centre, move out to set the radius, click to lay
-// the armed preset as a closed ring.
-//
-// A ring is quadratic segments of at most 45° each, with a node wherever it
-// crosses a road. A quadratic over 45° strays from the true circle by about
-// 0.3% of the radius (3 cm at 10 m), which no zoom shows; fewer pieces start
-// to look polygonal, more only add links. With nothing crossed it is eight.
 const SEGMENTS = 8;
 const TAU = Math.PI * 2;
 const STEP = TAU / SEGMENTS;
@@ -45,16 +39,12 @@ interface RingPoint {
 
 export function setupCircleMode(editor: Editor): ModeHandlers {
 	let centre: Pt | null = null;
-	// Counter-clockwise on screen by default: right-hand traffic. F flips it.
 	let clockwise = false;
 	let lastWorld: Pt | null = null;
-	// Cmd (Ctrl elsewhere) held: no node or grid snapping.
 	let freeHeld = false;
 
 	const ghost = roadGhost(editor);
 	const cursor = ghostCursor(editor);
-	// The armed preset laid along the ring. A one-way road whose traffic runs
-	// backward is turned round, so traffic always runs the ring's way.
 	const ringLanes = () => {
 		const lanes = editor.activeBrush?.lanes ?? [];
 		const dir = oneWay(lanes);
@@ -76,7 +66,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		x: c.x + Math.cos(angle) * r,
 		y: c.y + Math.sin(angle) * r
 	});
-	// How far round from one angle to another, going the ring's way: (0, 2π].
 	const ahead = (from: number, to: number) => {
 		const d = (((turn() * (to - from)) % TAU) + TAU) % TAU;
 		return d || TAU;
@@ -84,11 +73,11 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 	// Only same-kind roads become ring nodes. A path crossing a street
 	// gets a crosswalk during placement, just as a straight path does.
-	const crossingsOf = (c: Pt, r: number, car: boolean) => {
+	const crossingsOf = (c: Pt, r: number, mode: Mode | null) => {
 		const found: Crossing[] = [];
 		const { graph } = editor;
 		for (const segment of drawIndex(editor).segments(c.x, c.y, r)) {
-			if (carries(segment.lanes) !== car) continue;
+			if (laneLayout(segment.lanes).primary !== mode) continue;
 			const ends = segmentEnds(graph, segment);
 			if (!ends) continue;
 			const curve = curveOf(segment, ends.a, ends.b);
@@ -125,9 +114,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		);
 	};
 
-	// The ring's nodes in its direction: one at each crossing, and between
-	// consecutive crossings as many equal pieces as keep each within 45°. No
-	// crossings: eight pieces from the cursor.
 	const ringPoints = (crossings: Crossing[], fallback: number): RingPoint[] => {
 		if (crossings.length === 0) {
 			return Array.from({ length: SEGMENTS }, (_, k) => ({
@@ -180,8 +166,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		return ids;
 	};
 
-	// The centre snaps onto a node it lands in (borrowing only its position),
-	// else onto the grid. Cmd (Ctrl elsewhere) held: no snapping.
 	const centreAt = (x: number, y: number) => {
 		if (freeHeld) return { at: { x, y }, snapped: false };
 		const node = nodeHitAt(editor, x, y, undefined, drawIndex(editor)).node;
@@ -189,10 +173,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		return { at: editor.gridPoint(x, y), snapped: false };
 	};
 
-	// The ring through the cursor, or null while it is too small to lay: its
-	// inner edge must stay clear of the centre, and a road ending at the
-	// centre (a crossroads under it) must be cut, never have its end pulled
-	// onto the ring.
 	const pendingRing = (x: number, y: number) => {
 		if (!centre) return null;
 		const { lanes, oneWay } = ringLanes();
@@ -204,7 +184,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		if (r < Math.max(getTotalWidth(lanes), ENDPOINT_EXCLUSION * 1.5)) return null;
 		const angle = Math.atan2(y - centre.y, x - centre.x);
 		const c = centre;
-		const crossings = crossingsOf(c, r, carries(lanes));
+		const crossings = crossingsOf(c, r, laneLayout(lanes).primary);
 		const ring = ringPoints(crossings, angle);
 		const points = ring.map((p) => onRing(c, r, p.angle));
 		const edit: RoadEdit = {
@@ -249,7 +229,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 			return;
 		}
 		ghost.preview(ring.edit);
-		// The radius, on the ring across from the cursor.
 		const across = onRing(ring.c, ring.r, ring.angle + Math.PI);
 		editor.readout = [{ kind: 'radius', value: metres(ring.r), ...across }];
 		ghost.point(
@@ -299,8 +278,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		updatePreview(world.x, world.z);
 	};
 
-	// F flips the ring's direction; Escape drops the pending ring, then
-	// leaves the tool.
 	const onKeyDown = (event: KeyboardEvent) => {
 		if (event.key.toLowerCase() === 'f' && !event.metaKey && !event.ctrlKey) {
 			clockwise = !clockwise;
@@ -322,8 +299,6 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 		cursor.destroy();
 	};
 
-	// F, once a ring is under way and turning it round shows: not for a
-	// preset that reads the same from either side.
 	const hints = () => (centre && !mirrored() ? [{ keys: ['F'], label: 'Flip direction' }] : []);
 
 	return { onMouseDown, onMouseMove, onKeyDown, hints, cleanup };

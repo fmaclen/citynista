@@ -1,7 +1,3 @@
-// Dissolving a node back into one road: a node that only passes through two
-// segments whose cross-sections and offsets match, once read in the same flow
-// direction through it, can be joined.
-
 import { setControlPoint, type Graph } from './graph';
 import { reverseLanes, serializeLanes } from './lane-template';
 import { replacingRoads } from './junction-data';
@@ -10,9 +6,6 @@ import { offsetOutOf, roadAt, type Pt, type Drawn } from './road-line';
 import { rehome } from './anchors';
 import { segmentEnds } from './attach';
 
-// What joining a node would do, or null when it can't be joined: the two
-// segments and their far nodes, and each segment's lanes read in the flow
-// from A through the node to B.
 export function joinPlan(graph: Graph, nodeId: string) {
 	const node = graph.nodes.get(nodeId);
 	if (!node || node.connectedSegments.length !== 2) return null;
@@ -49,8 +42,6 @@ function originalHandle(a: Pt, b: Pt, cut: Pt, left: Pt, right: Pt) {
 	return matches(left, right, cut) && matches(a, handle, left) ? handle : null;
 }
 
-// Joins the node: one road from A's far node to B's replaces the two, and the
-// node goes. Returns the merged road.
 export function join(
 	graph: Graph,
 	drawn: Drawn | null,
@@ -63,9 +54,6 @@ export function join(
 	merged.offsetStart = offsetOutOf(segA, farA.id);
 	merged.offsetEnd = -offsetOutOf(segB, farB.id);
 
-	// The far nodes' junction edits move onto the merged road: A's end at
-	// its far node is the merged start, B's the merged end, and B's lanes
-	// are the merged lanes in the same order.
 	const laneOfB: Record<string, string | undefined> = Object.fromEntries(
 		flowB.map((l, i) => [l.id ?? '', merged.lanes[i]?.id])
 	);

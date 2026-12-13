@@ -2,8 +2,6 @@
 	import { getEditorContext } from '$lib/editor.svelte';
 	import { CHIP, NOTE } from './chip';
 
-	// The keys that would change what is under way right now (`editor.hints`),
-	// a chip each, in a row above the toolbar and whatever opens over it.
 	const editor = getEditorContext();
 	const mac = /Mac|iP(hone|ad)/.test(navigator.platform);
 </script>

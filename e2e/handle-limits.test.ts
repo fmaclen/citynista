@@ -6,13 +6,6 @@ import type { Lane } from '../src/lib/core/types';
 import { dragOffset, liveGraph, openGraph, roadModel, screenAt } from './app';
 import { nodeOf, readScene, segmentOf } from '../unit/model';
 
-// Handles are held where the drawing stays sound. A junction end's shift
-// keeps the node within the road's roadway (between the outer edges of its
-// car lanes), so the road still opens onto its junction; the drag stops
-// there, and so does Shift-snapping. The scene: skewed-four, a four-way
-// junction k of divided roads (16 m: two lanes, a 2 m median, two lanes)
-// with no sidewalks, each road from a dead end to k. At 2× zoom, looking
-// at (40, 0) so the lane panel stays clear of the junction.
 const ZOOM = 2;
 const CAM = { x: 40, y: 0 };
 const VIEW = `topdown&model&cam=${CAM.x},${CAM.y},${ZOOM}`;
@@ -27,7 +20,6 @@ const sidewalked = (): Lane[] => [
 
 test.describe('a junction end shifted past its roadway', () => {
 	for (const [road, by, limit] of [
-		// Toward sw, at a right angle: past it the mouth slides off the node.
 		['nw', -20, 8],
 		// Toward se, 45° away: the crossing pass would also join the two
 		// beside the junction.
@@ -47,7 +39,6 @@ test.describe('a junction end shifted past its roadway', () => {
 			const after = await liveGraph(page);
 			const shift = segmentOf(after, road).offsetEnd!;
 			expect(Math.abs(shift)).toBeCloseTo(limit, 3);
-			// Still the same four roads round one node.
 			expect(after.segments.map((s) => s.id).sort()).toEqual(['e', 'nw', 'se', 'sw']);
 			expect(after.nodes).toHaveLength(5);
 			expect(check(new Drawing((await roadModel(page))!))).toEqual([]);
@@ -70,11 +61,6 @@ test.describe('a junction end shifted past its roadway', () => {
 	});
 });
 
-// Junction k of the setbacks scene: kw and ke run west and east, ks leaves
-// south for 50 m to a dead end, drawn 14 m to its west. Its setback arrow
-// grows the junction down ks, but always leaves the road room for the paint
-// the junction lays on it: the crosswalk, its gap, and the stop line or
-// give-way teeth behind it.
 test('a setback arrow dragged off the end leaves the road room for its paint', async ({
 	page
 }, testInfo) => {

@@ -1,16 +1,12 @@
 import * as THREE from 'three';
 
-// The shared look of every "editor line" — connector movement arcs, handle
-// stems, bezier curvature guides: a row of small rounded beads, drawn above
-// everything so it reads as editor UI and never as road paint. This is the ONE
-// place to change how those lines look (bead size, spacing, opacity); they
-// are drawn in the handle fill, or a state's tint (editor-palette.ts). Every
-// editor line is built from `editorLineGeometry` + `createEditorLineMaterial`.
 const EDITOR_LINE_OPACITY = 0.95;
 
 const BEAD_DIAMETER = 0.5;
 const BEAD_SPACING = 0.95;
 const BEAD_SEGMENTS = 10;
+const BEAD_VERTICES = BEAD_SEGMENTS + 2;
+const BEAD_INDICES = BEAD_SEGMENTS * 3;
 
 // Unit-circle offsets reused to stamp every bead.
 const UNIT_CIRCLE = Array.from({ length: BEAD_SEGMENTS + 1 }, (_, k) => {
@@ -18,13 +14,30 @@ const UNIT_CIRCLE = Array.from({ length: BEAD_SEGMENTS + 1 }, (_, k) => {
 	return { c: Math.cos(a), s: Math.sin(a) };
 });
 
-// A row of beads spaced evenly by arc length along the polyline (XZ plane at
-// height y). The polyline can be straight (a stem) or a sampled curve (an arc).
+// Reuse the GPU buffers while a drag changes positions but leaves the topology alone.
+export function editPositions(
+	geometry: THREE.BufferGeometry,
+	count: number,
+	indices: () => number[]
+) {
+	let positions = geometry.getAttribute('position');
+	if (positions?.count !== count) {
+		if (positions) geometry.dispose();
+		positions = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+		geometry.setAttribute('position', positions);
+		geometry.setIndex(indices());
+	}
+	positions.needsUpdate = true;
+	geometry.boundingSphere = null;
+	return positions;
+}
+
 export function editorLineGeometry(
 	points: { x: number; y: number }[],
-	y: number
+	y: number,
+	geometry = new THREE.BufferGeometry()
 ): THREE.BufferGeometry {
-	const positions: number[] = [];
+	const centers: number[] = [];
 	const r = BEAD_DIAMETER / 2;
 	let acc = 0;
 	let next = BEAD_SPACING / 2;
@@ -37,19 +50,25 @@ export function editorLineGeometry(
 		if (len < 1e-6) continue;
 		while (next <= acc + len) {
 			const t = (next - acc) / len;
-			const cx = a.x + dx * t;
-			const cz = a.y + dy * t;
-			for (let k = 0; k < BEAD_SEGMENTS; k++) {
-				const u0 = UNIT_CIRCLE[k];
-				const u1 = UNIT_CIRCLE[k + 1];
-				positions.push(cx, y, cz, cx + u0.c * r, y, cz + u0.s * r, cx + u1.c * r, y, cz + u1.s * r);
-			}
+			centers.push(a.x + dx * t, a.y + dy * t);
 			next += BEAD_SPACING;
 		}
 		acc += len;
 	}
-	const geometry = new THREE.BufferGeometry();
-	geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+	const count = (centers.length / 2) * BEAD_VERTICES;
+	const positions = editPositions(geometry, count, () => {
+		const indices: number[] = [];
+		for (let i = 0; i < count; i += BEAD_VERTICES)
+			for (let k = 1; k <= BEAD_SEGMENTS; k++) indices.push(i, i + k, i + k + 1);
+		return indices;
+	});
+	let vertex = 0;
+	for (let i = 0; i < centers.length; i += 2) {
+		const x = centers[i],
+			z = centers[i + 1];
+		positions.setXYZ(vertex++, x, y, z);
+		for (const { c, s } of UNIT_CIRCLE) positions.setXYZ(vertex++, x + c * r, y, z + s * r);
+	}
 	return geometry;
 }
 
@@ -61,14 +80,15 @@ export function trimEditorLine(
 	radius: number
 ) {
 	const vertices = geometry.getAttribute('position');
-	const step = BEAD_SEGMENTS * 3;
-	const inside = (i: number, p: { x: number; y: number }) =>
-		Math.hypot(vertices.getX(i) - p.x, vertices.getZ(i) - p.y) < radius + BEAD_DIAMETER / 2;
+	const inside = (i: number, p: { x: number; y: number }) => {
+		const v = i * BEAD_VERTICES;
+		return Math.hypot(vertices.getX(v) - p.x, vertices.getZ(v) - p.y) < radius + BEAD_DIAMETER / 2;
+	};
 	let start = 0,
-		end = vertices.count;
-	while (start < end && inside(start, points[0])) start += step;
-	while (end > start && inside(end - step, points.at(-1)!)) end -= step;
-	geometry.setDrawRange(start, end - start);
+		end = vertices.count / BEAD_VERTICES;
+	while (start < end && inside(start, points[0])) start++;
+	while (end > start && inside(end - 1, points.at(-1)!)) end--;
+	geometry.setDrawRange(start * BEAD_INDICES, (end - start) * BEAD_INDICES);
 }
 
 export function createEditorLineMaterial(color: number, opacity = EDITOR_LINE_OPACITY) {

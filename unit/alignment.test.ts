@@ -119,7 +119,7 @@ test('a crossing of parallel axes lands on both visible roads in either drawing 
 				}
 			]
 		});
-		resolveCrossings(graph, null, [id]);
+		resolveCrossings(graph, null, [graph.segments.get(id)!]);
 		const loaded = liveShape(graph.toJSON());
 		const intersection = [...loaded.nodes.values()].find((n) => n.connectedSegments.length === 4)!;
 		expect(intersection).toMatchObject({ x: 68.75, y: 3 });
@@ -168,8 +168,6 @@ test('trimmed surfaces follow the picked road along a curve with varying offset'
 	const { scene } = buildModel(graph.toJSON());
 	const drawn = scene.road(host.id)!;
 	expect(drawn.path.from).toBeGreaterThan(0);
-	// Use the mesh boundaries themselves so the test catches a renderer
-	// measuring a trimmed sub-curve differently from the picker.
 	for (let i = 0; i < drawn.along.length; i++) {
 		const left = drawn.edges[0][i],
 			right = drawn.edges.at(-1)![i];
@@ -193,7 +191,7 @@ test('a single stroke resolves every crossing in a grid longer than 50 blocks', 
 		);
 	for (let i = 1; i <= 55; i++) street(20 * i, -30, 20 * i, 30);
 	const main = street(0, 0, 1120, 0);
-	const pieces = resolveCrossings(graph, null, [main.id]);
+	const pieces = resolveCrossings(graph, null, [main]);
 	expect(pieces).toHaveLength(56);
 	expect([...graph.nodes.values()].filter((n) => n.connectedSegments.length === 4)).toHaveLength(
 		55
@@ -220,7 +218,7 @@ test('a stroke passing through a displaced node stays on the visible ring', () =
 		graph.createNode(40, 60).id,
 		createLanesFrom('street')
 	);
-	const parts = resolveCrossings(graph, null, [street.id])!;
+	const parts = resolveCrossings(graph, null, [street]);
 	expect(parts).toHaveLength(2);
 	expect(b.connectedSegments).toHaveLength(3);
 	for (const id of parts) {

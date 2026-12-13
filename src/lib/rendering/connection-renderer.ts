@@ -1,6 +1,7 @@
+import type { Pt } from '../road-model/model';
 import * as THREE from 'three';
-import type { LaneConnection } from '../core/lane-connections';
-import { sameLaneRef } from '../core/lane-connections';
+import { cubic, dist, offsetPoint } from '../road-model/geometry';
+import { sameLaneRef, type LaneConnection } from '../core/lane-connections';
 import type { LaneRef } from '../core/types';
 import { editorLineGeometry, createEditorLineMaterial } from './editor-line';
 import {
@@ -20,14 +21,6 @@ import {
 	type ScreenSized
 } from './handle-shapes';
 
-// Lane connectors drawn above everything in connector mode: every allowed
-// movement is a beaded editor line (see editor-line.ts), plus a dot at each lane
-// mouth — a filled disc where traffic enters the node (drag from here), a hollow
-// ring where it leaves (a passive target). Both are handles (see
-// handle-shapes.ts), sized on screen up to LANE_DOT_MAX_RADIUS. The hovered
-// dot and its movements turn the hover colour, as does a movement whose own
-// line is hovered; while dragging, the dot under the cursor turns green on a
-// valid exit, red on an invalid one.
 export const CONNECTION_Y = 0.3;
 const DOT_Y = 0.31;
 const RING_INNER = 0.55;
@@ -38,33 +31,17 @@ const RUBBER_ORDER = 5;
 const DOT_ORDER = 9;
 
 type RubberState = 'neutral' | 'valid' | 'invalid';
-type Point = { x: number; y: number };
 
-function cubic(p0: number, p1: number, p2: number, p3: number, t: number): number {
-	const u = 1 - t;
-	return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+function arcCurve({ fromPoint, toPoint, fromDir, toDir }: LaneConnection) {
+	const reach = dist(fromPoint, toPoint) * 0.4;
+	const a = offsetPoint(fromPoint, fromDir, reach);
+	const b = offsetPoint(toPoint, toDir, -reach);
+	return Array.from({ length: ARC_SAMPLES + 1 }, (_, i) =>
+		cubic(fromPoint, a, b, toPoint, i / ARC_SAMPLES)
+	);
 }
 
-// A movement's line, sampled: it leaves and arrives along its lanes.
-function arcCurve(c: LaneConnection) {
-	const reach = Math.hypot(c.toPoint.x - c.fromPoint.x, c.toPoint.y - c.fromPoint.y) * 0.4;
-	const c1x = c.fromPoint.x + c.fromDir.x * reach;
-	const c1y = c.fromPoint.y + c.fromDir.y * reach;
-	const c2x = c.toPoint.x - c.toDir.x * reach;
-	const c2y = c.toPoint.y - c.toDir.y * reach;
-	const curve: Point[] = [];
-	for (let i = 0; i <= ARC_SAMPLES; i++) {
-		const t = i / ARC_SAMPLES;
-		curve.push({
-			x: cubic(c.fromPoint.x, c1x, c2x, c.toPoint.x, t),
-			y: cubic(c.fromPoint.y, c1y, c2y, c.toPoint.y, t)
-		});
-	}
-	return curve;
-}
-
-// How far a point is from the stretch of line between a and b.
-function distanceToStretch(p: Point, a: Point, b: Point) {
+function distanceToStretch(p: Pt, a: Pt, b: Pt) {
 	const dx = b.x - a.x;
 	const dy = b.y - a.y;
 	const along = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1);
@@ -78,14 +55,13 @@ export class ConnectionRenderer {
 	private arcGroup: THREE.Group | null = null;
 	private rubber: THREE.Mesh | null = null;
 	private screenSized: ScreenSized;
-	// Each dot: its screen-sized group, which grows on hover and is tinted
-	// for its state.
 	private dots: { ref: LaneRef; group: THREE.Group }[] = [];
-	private arcs: { connection: LaneConnection; curve: Point[]; mesh: THREE.Mesh }[] = [];
+	private arcs: { connection: LaneConnection; curve: Pt[]; mesh: THREE.Mesh }[] = [];
 	private hoveredRef: LaneRef | null = null;
 	private hoveredMovement: LaneConnection | null = null;
 	private dragTargetRef: LaneRef | null = null;
 	private dragValid = false;
+	private inactiveMaterial = createEditorLineMaterial(DANGER_COLOR);
 	private activeMaterial = createEditorLineMaterial(HANDLE_FILL);
 	private highlightArcMaterial = createEditorLineMaterial(HOVER_COLOR);
 	private rubberMaterial = createEditorLineMaterial(HANDLE_FILL);
@@ -97,7 +73,7 @@ export class ConnectionRenderer {
 
 	show(
 		connections: LaneConnection[],
-		endpoints: { ref: LaneRef; point: Point; flow: 'in' | 'out' | 'both' }[]
+		endpoints: { ref: LaneRef; point: Pt; flow: 'in' | 'out' | 'both' }[]
 	) {
 		this.clear();
 		if (connections.length === 0 && endpoints.length === 0) return;
@@ -105,7 +81,10 @@ export class ConnectionRenderer {
 		const arcGroup = new THREE.Group();
 		for (const c of connections) {
 			const curve = arcCurve(c);
-			const mesh = new THREE.Mesh(editorLineGeometry(curve, CONNECTION_Y), this.activeMaterial);
+			const mesh = new THREE.Mesh(
+				editorLineGeometry(curve, CONNECTION_Y),
+				c.inactive ? this.inactiveMaterial : this.activeMaterial
+			);
 			mesh.renderOrder = ARC_ORDER;
 			arcGroup.add(mesh);
 			this.arcs.push({ connection: c, curve, mesh });
@@ -128,9 +107,6 @@ export class ConnectionRenderer {
 		this.applyDotStates();
 	}
 
-	// Highlight the dot under the cursor (hover tint, enlarged), or the
-	// movement whose line is under it; pass null to clear. Used when not
-	// dragging.
 	setHovered(ref: LaneRef | null, movement: LaneConnection | null = null) {
 		this.hoveredRef = ref;
 		this.hoveredMovement = movement;
@@ -139,19 +115,14 @@ export class ConnectionRenderer {
 		this.applyArcStates();
 	}
 
-	// The movement whose line passes nearest the cursor on screen, within
-	// `reach` pixels of it. The cursor comes as where it lies on the lines'
-	// level (`at`, CONNECTION_Y above the ground), with the pixels to its
-	// right and below it: at a tilt a pixel covers more ground up the screen
-	// than across it, so every distance is counted in those two steps. None
-	// where the cursor is over the sky, and the steps come to nothing.
-	movementNear(at: Point, right: Point, down: Point, reach: number) {
+	// At a tilt, a vertical pixel spans more ground than a horizontal one. Measure hits in screen space.
+	movementNear(at: Pt, right: Pt, down: Pt, reach: number) {
 		const across = { x: right.x - at.x, y: right.y - at.y };
 		const along = { x: down.x - at.x, y: down.y - at.y };
 		const area = across.x * along.y - across.y * along.x;
 		if (Math.abs(area) < 1e-12) return null;
 		const cursor = { x: 0, y: 0 };
-		const onScreen = (p: Point) => {
+		const onScreen = (p: Pt) => {
 			const dx = p.x - at.x;
 			const dy = p.y - at.y;
 			return {
@@ -174,28 +145,26 @@ export class ConnectionRenderer {
 		return best;
 	}
 
-	// The movements drawn lit, each by the lanes it runs between, for ?model
-	// scripts.
 	get lit() {
 		return this.arcs
 			.filter((arc) => arc.mesh.material === this.highlightArcMaterial)
 			.map(({ connection: c }) => ({ from: c.from, to: c.to }));
 	}
 
-	// A movement lights while its own line is hovered, or a dot it starts or
-	// ends at.
 	private applyArcStates() {
 		for (const { connection: c, mesh } of this.arcs) {
 			const lit =
 				c === this.hoveredMovement ||
 				(this.hoveredRef !== null &&
 					(sameLaneRef(c.from, this.hoveredRef) || sameLaneRef(c.to, this.hoveredRef)));
-			mesh.material = lit ? this.highlightArcMaterial : this.activeMaterial;
+			mesh.material = lit
+				? this.highlightArcMaterial
+				: c.inactive
+					? this.inactiveMaterial
+					: this.activeMaterial;
 		}
 	}
 
-	// While dragging from `sourceRef`, mark the dot under the cursor green (valid
-	// exit) or red (invalid).
 	setDragFeedback(sourceRef: LaneRef, targetRef: LaneRef | null, valid: boolean) {
 		this.hoveredRef = sourceRef;
 		this.dragTargetRef = targetRef;
@@ -219,7 +188,7 @@ export class ConnectionRenderer {
 		}
 	}
 
-	showRubberBand(from: Point, to: Point, state: RubberState = 'neutral') {
+	showRubberBand(from: Pt, to: Pt, state: RubberState = 'neutral') {
 		this.hideRubberBand();
 		this.rubberMaterial.color.setHex(
 			state === 'valid' ? VALID_COLOR : state === 'invalid' ? DANGER_COLOR : HANDLE_FILL
@@ -256,6 +225,7 @@ export class ConnectionRenderer {
 
 	dispose() {
 		this.clear();
+		this.inactiveMaterial.dispose();
 		this.activeMaterial.dispose();
 		this.highlightArcMaterial.dispose();
 		this.rubberMaterial.dispose();

@@ -1,11 +1,8 @@
-// Close junctions merge. A road between two junctions that is shorter than
-// MERGE_GAP, or whose junctions come within MERGE_GAP of touching, is too
-// short to exist: its two junctions draw as one, with the road's lanes chained
-// through, and the road itself isn't drawn. Pulled apart, they are two again.
-// Nothing is stored; the stored junctions stay as they are.
+// Merge only for drawing. The original junctions must return when pulled apart.
 
+import { bounds, overlaps, type Box } from '../geometry/bounds';
 import { intersect, offset, toPath, union, type Paths } from './clip';
-import { connectionKey, defaultWalkways, priorityPairs } from './defaults';
+import { connectionKey, cornerConnections, priorityPairs } from './defaults';
 import { endsOf } from './ends';
 import { outlineOf } from './outline';
 import {
@@ -18,26 +15,21 @@ import {
 } from './model';
 
 const MERGE_GAP = 2.5;
+const SEARCH = 30;
 
-// Each junction as drawn lists the nodes it covers (`members`). `memo` keeps
-// a road's touching test while its two junctions stay the same.
 export function effectiveJunctions(
-	roads: Road[],
-	junctions: Junction[],
+	segments: ReadonlyMap<string, { startNodeId: string; endNodeId: string }>,
+	junctions: Map<string, Junction>,
 	roadsById: Map<string, Road>,
 	memo: (road: string, a: Junction, b: Junction, test: () => boolean) => boolean
 ) {
-	const parent = new Map<string, string>(junctions.map((j) => [j.id, j.id]));
-	const find = (id: string): string => (parent.get(id) === id ? id : find(parent.get(id)!));
-	const owners = new Map<string, Junction>();
-	for (const j of junctions) for (const e of j.ends) owners.set(`${e.road}:${e.end}`, j);
-	const owner = (road: string, end: 'start' | 'end') => owners.get(`${road}:${end}`);
 	const hidden = new Set<string>();
-	// Outlines, to tell whether two junctions joined by a short road nearly
-	// touch; worked out only for junctions that have one. Each keeps its box
-	// grown by as much as the outline is (a round-join offset stays inside
-	// it), so two whose boxes miss are told apart without growing either.
-	const outlines = new Map<string, { expanded: () => Paths; box: number[] }>();
+	const parent = new Map<string, string>();
+	const find = (id: string): string => {
+		const next = parent.get(id);
+		return next === undefined ? id : find(next);
+	};
+	const outlines = new Map<string, { expanded: () => Paths; box: Box }>();
 	const outline = (j: Junction) => {
 		let o = outlines.get(j.id);
 		if (!o) {
@@ -46,46 +38,45 @@ export function effectiveJunctions(
 			// boxes overlap, once per junction even when it has several neighbours.
 			let grown: Paths | undefined;
 			const expanded = () => (grown ??= offset(union([toPath(pts)]), MERGE_GAP / 2));
-			const r = MERGE_GAP / 2 + 0.01;
-			const [xs, ys] = [pts.map((p) => p.x), pts.map((p) => p.y)];
-			const box = [
-				Math.min(...xs) - r,
-				Math.max(...xs) + r,
-				Math.min(...ys) - r,
-				Math.max(...ys) + r
-			];
-			o = { expanded, box };
+			o = { expanded, box: bounds(pts) };
 			outlines.set(j.id, o);
 		}
 		return o;
 	};
-	const near = (a: Junction, b: Junction) => {
-		const [p, q] = [outline(a).box, outline(b).box];
-		return p[0] <= q[1] && q[0] <= p[1] && p[2] <= q[3] && q[2] <= p[3];
-	};
-	for (const road of roads) {
-		const a = owner(road.id, 'start');
-		const b = owner(road.id, 'end');
+	const near = (a: Junction, b: Junction) =>
+		overlaps(outline(a).box, outline(b).box, MERGE_GAP + 0.02);
+	for (const road of roadsById.values()) {
+		if (road.path.length >= SEARCH) continue;
+		const segment = segments.get(road.id)!;
+		const a = junctions.get(segment.startNodeId);
+		const b = junctions.get(segment.endNodeId);
 		if (!a || !b || a === b) continue;
-		const length = roadsById.get(road.id)?.path.length ?? Infinity;
-		const touching =
-			length >= MERGE_GAP &&
-			length < 30 &&
-			memo(
+		if (
+			road.path.length >= MERGE_GAP &&
+			!memo(
 				road.id,
 				a,
 				b,
 				() => near(a, b) && intersect(outline(a).expanded(), outline(b).expanded()).length > 0
-			);
-		if (length >= MERGE_GAP && !touching) continue;
-
+			)
+		)
+			continue;
 		hidden.add(road.id);
-		parent.set(find(a.id), find(b.id));
+		const from = find(a.id),
+			to = find(b.id);
+		if (from !== to) parent.set(from, to);
 	}
+	if (!hidden.size)
+		return {
+			junctions: Array.from(junctions.values(), (j) => ({ ...j, members: [j.id] })),
+			hidden
+		};
 	const groups = new Map<string, Junction[]>();
-	for (const j of junctions) {
+	for (const j of junctions.values()) {
 		const root = find(j.id);
-		groups.set(root, [...(groups.get(root) ?? []), j]);
+		const group = groups.get(root);
+		if (group) group.push(j);
+		else groups.set(root, [j]);
 	}
 	const out: (Junction & { members: string[] })[] = [];
 	for (const members of groups.values()) {
@@ -136,7 +127,6 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 			else if (key !== laneKey(from)) chained.push({ from, to: at });
 		}
 	}
-	// A sidewalk carried across from both sides is one connection.
 	const seen = new Set(kept.map(connectionKey));
 	const unique = chained.filter((c) => {
 		const key = connectionKey(c);
@@ -148,12 +138,17 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 		id: members.map((m) => m.id).join('+'),
 		ends,
 		connections: [...kept, ...unique],
-		walkways: [],
 		priority: [],
 		control: Object.assign({}, ...members.map((m) => m.control))
 	};
 	const mouths = endsOf(j, roadsById);
-	j.walkways = defaultWalkways(mouths);
+	if (mouths.length > 2) {
+		// Recompute the perimeter, but only for movements that survived the edits.
+		const corners = new Map(cornerConnections(mouths).map((c) => [connectionKey(c), c]));
+		j.connections = j.connections.map(
+			(c) => corners.get(connectionKey(c)) ?? { from: c.from, to: c.to }
+		);
+	}
 	j.priority = priorityPairs(mouths, j.connections);
 	return j;
 }

@@ -19,11 +19,6 @@
 			"id": "w",
 			"x": -80,
 			"y": 0
-		},
-		{
-			"id": "node-0",
-			"x": 0,
-			"y": 0
 		}
 	],
 	"segments": [
@@ -170,7 +165,7 @@
 		{
 			"id": "path",
 			"startNodeId": "w",
-			"endNodeId": "node-0",
+			"endNodeId": "k",
 			"lanes": [
 				{
 					"id": "p0",

@@ -1,35 +1,19 @@
-// The setback handles: on a single selected node of two or more roads, an
-// arrow on each road where it stops short of the node. Where two roads meet
-// that is where its side of the taper ends; at a junction of more, where the
-// junction ends on it. Dragging one sets that road's setback; with Shift,
-// every road's at the node.
-// Dashed guides go with them: across each road's full width where it stops
-// short, and, where the node's ring sits off a road (a road with a large
-// offset), from the ring to where that road shows at the node.
-
 import type { Editor } from '../editor.svelte';
 import { nodePoint, roadLine, type Pt } from '../core/road-line';
 import { TAPER_HANDLE, hitsHandle } from '../rendering/handle-shapes';
 
 export interface SetbackHandle {
-	// Its place among the node's handles.
 	index: number;
 	nodeId: string;
 	segmentId: string;
 	node: Pt;
 	handle: Pt;
-	// Along the road at the handle, away from the node.
 	dir: Pt;
-	// The road's line from the node out, for reading the drag as a distance
-	// along it.
 	centerline: Pt[];
 }
 
-// Setback handles sit at least this far from their node, so the node itself
-// can always be grabbed.
 const HANDLE_REACH = 4;
 
-// The point a distance along a polyline.
 function pointAlong(points: Pt[], distance: number): Pt {
 	let run = 0;
 	for (let i = 1; i < points.length; i++) {
@@ -47,7 +31,6 @@ function pointAlong(points: Pt[], distance: number): Pt {
 	return { x: last.x, y: last.y };
 }
 
-// The unit direction a polyline runs at a distance along it.
 function directionAlong(points: Pt[], distance: number): Pt {
 	const a = pointAlong(points, Math.max(0, distance - 0.5));
 	const b = pointAlong(points, distance + 0.5);
@@ -55,8 +38,6 @@ function directionAlong(points: Pt[], distance: number): Pt {
 	return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
 }
 
-// The handles and guides on the selected node, or null when there is no
-// single selected node with setbacks to set.
 export function setbackHandles(editor: Editor) {
 	const nodeId = editor.selectedNodes.size === 1 ? [...editor.selectedNodes][0] : null;
 	const node = nodeId ? editor.graph.nodes.get(nodeId) : undefined;
@@ -71,11 +52,9 @@ export function setbackHandles(editor: Editor) {
 		const span = spans.get(segmentId);
 		if (!segment || !span || !limits.has(segmentId)) continue;
 		const atStart = segment.startNodeId === node.id;
-		// Along the road as it shows (offset and all), from the node out.
 		let centerline: Pt[] = roadLine(editor.graph, segment);
 		if (!atStart) centerline = [...centerline].reverse();
 		const trim = atStart ? span.d0 : span.total - span.d0 - span.length;
-		// Where the road stops short, but never on the node itself.
 		const reach = Math.max(trim, HANDLE_REACH);
 		const end = pointAlong(centerline, trim);
 		const along = directionAlong(centerline, trim);
@@ -117,9 +96,6 @@ export function setbackHandleAt(editor: Editor, worldX: number, worldZ: number) 
 	return best;
 }
 
-// While dragging a setback handle: its road stops as far along from the
-// node as the pointer; with `every` (Shift held) every road at the node
-// does, each within its own limits.
 export function dragSetback(
 	editor: Editor,
 	handle: SetbackHandle,
@@ -150,11 +126,7 @@ export function dragSetback(
 	}
 	const node = editor.graph.nodes.get(handle.nodeId);
 	if (!node) return;
-	// Within each road's limits: a taper no steeper than the lanes' shift
-	// allows, a junction no smaller than its curb corners need, and never
-	// into the far node's setback. Moved together (Shift), every road
-	// stops at the tightest of their limits, so the setbacks stay equal;
-	// limits that leave no common range fall back to each road's own.
+	// Shift uses the tightest common limit. Clamp individually only when the ranges are disjoint.
 	const limits = editor.roadRenderer.taperLimits(node.id);
 	const setbacks = { ...node.junction?.setbacks };
 	const roads = every ? editor.currentTaperHandles.map((h) => h.segmentId) : [handle.segmentId];

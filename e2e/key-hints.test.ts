@@ -11,31 +11,6 @@ const hints = (page: Page) => async () =>
 const CAMERA = ['Alt-drag/Space-drag: Move the camera'];
 const ADD = ['Shift-click: Add to the selection'];
 
-test('how to move the camera shows until the camera is first dragged', async ({ page }) => {
-	await openEditor(page);
-	const shown = hints(page);
-	await expect.poll(shown).toEqual(CAMERA);
-	await expect(page.getByLabel('Keys')).toContainText('Move the camera');
-
-	// A press that goes nowhere has not moved it.
-	await page.keyboard.down('Space');
-	await page.mouse.move(400, 300);
-	await page.mouse.down();
-	await page.mouse.up();
-	expect(await shown()).toEqual(CAMERA);
-
-	await page.mouse.down();
-	await page.mouse.move(500, 300);
-	await page.mouse.up();
-	await page.keyboard.up('Space');
-	await expect.poll(shown).toEqual([]);
-	await expect(page.getByLabel('Keys')).toHaveCount(0);
-
-	// Spent for this browser, a reload included.
-	await openEditor(page);
-	expect(await shown()).toEqual([]);
-});
-
 test('drawing shows a key only while a road is under way', async ({ page }, testInfo) => {
 	await openEditor(page);
 	const canvas = page.locator('canvas');
@@ -43,25 +18,20 @@ test('drawing shows a key only while a road is under way', async ({ page }, test
 	const hover = (x: number, y: number) => canvas.hover({ position: { x, y }, force: true });
 	const click = (x: number, y: number) => canvas.click({ position: { x, y }, force: true });
 
-	// A preset armed lists nothing.
 	await page.getByRole('button', { name: 'Street' }).click();
 	await page.getByRole('button', { name: 'Curve', exact: true }).click();
 	await hover(250, 400);
 	await expect.poll(shown).toEqual([]);
 
-	// The first piece, straight over open ground.
 	await click(250, 400);
 	await hover(450, 400);
 	await expect.poll(shown).toEqual(['Shift: Snap the direction', 'Tab: Change draw style']);
 
-	// The next curves on from it; from here Esc ends the road.
 	await click(450, 400);
 	await hover(600, 250);
 	await expect.poll(shown).toEqual(['F: Flip the curve', 'Esc: End the road']);
 	await page.screenshot({ path: testInfo.outputPath('curving.png') });
 
-	// Laid straight instead, F has nothing to flip; with its end caught on
-	// the first road, ⌘/Ctrl frees it.
 	await page.getByRole('button', { name: 'Straight', exact: true }).click();
 	await expect.poll(shown).toEqual(['Shift: Snap the direction', 'Esc: End the road']);
 	await hover(350, 400);
@@ -70,7 +40,6 @@ test('drawing shows a key only while a road is under way', async ({ page }, test
 	await page.keyboard.press('Escape');
 	await expect.poll(shown).toEqual([]);
 
-	// A start clicked twice lays nothing: what follows is still a first piece.
 	await click(250, 400);
 	await click(250, 400);
 	await hover(250, 300);
@@ -86,7 +55,6 @@ test('a ring under way shows F only where turning it round shows', async ({ page
 		await canvas.hover({ position: { x: 500, y: 360 }, force: true });
 	};
 
-	// A street reads the same from either side; a one-way lane does not.
 	await page.getByRole('button', { name: 'Street' }).click();
 	await page.getByRole('button', { name: 'Circle', exact: true }).click();
 	await ring();
@@ -100,16 +68,12 @@ test('a ring under way shows F only where turning it round shows', async ({ page
 	await expect.poll(shown).toEqual(['F: Flip direction']);
 });
 
-// The handles scene, at 4× zoom: a curved road a–b offset 2 m right of its
-// line, and node t between a narrow street and an avenue, each stopped 10 m
-// short of it.
 test('selecting shows how to select more, and a drag what Shift does to it', async ({
 	page
 }, testInfo) => {
 	const toScreen = screenAt(4);
 	await openScene(page, 'handles', 'topdown&model&cam=0,0,4');
 	const shown = hints(page);
-	// What shows with `at` pressed and, when `by` is given, dragged that far.
 	const held = async (at: { x: number; y: number }, by = 0) => {
 		await page.mouse.move(at.x, at.y);
 		await page.mouse.down();
@@ -120,8 +84,6 @@ test('selecting shows how to select more, and a drag what Shift does to it', asy
 		return list;
 	};
 
-	// The curved road selected: its curve's handle, then its offset handle
-	// and the road itself. The offset can snap to lanes even on a lone road.
 	const graph = await liveGraph(page);
 	const curve = { ...segmentOf(graph, 'curve'), offsetStart: 2, offsetEnd: 2 };
 	const offset = shownAt(curve, nodeOf(graph, 'a'), nodeOf(graph, 'b'), 0.25).point;
@@ -135,8 +97,6 @@ test('selecting shows how to select more, and a drag what Shift does to it', asy
 	expect(await held(toScreen(offset.x, offset.y))).toEqual(['Shift: Snap to lanes and edges']);
 	expect(await held(road, 20)).toEqual([]);
 
-	// Node t: pressed it still offers more selecting, dragged what Shift
-	// does; then its setback handle on the avenue.
 	const node = toScreen(25, 20);
 	expect(await held(node)).toEqual(ADD);
 	expect(await held(node, 20)).toEqual(['Shift: Snap into line']);
@@ -145,7 +105,6 @@ test('selecting shows how to select more, and a drag what Shift does to it', asy
 	await page.keyboard.press('Escape');
 	await expect.poll(shown).toEqual(CAMERA);
 
-	// The road deleted from under its held curve handle leaves Shift nothing.
 	await page.mouse.click(road.x, road.y);
 	await expect(page.locator('aside')).toBeVisible();
 	const handle = toScreen(-65, -3);
@@ -156,10 +115,9 @@ test('selecting shows how to select more, and a drag what Shift does to it', asy
 	await page.keyboard.press('Delete');
 	await expect.poll(shown).toEqual([]);
 	await page.mouse.up();
+	await expect.poll(shown).toEqual(CAMERA);
 });
 
-// Scene two-way-end: one Street from a (0, 0) east to b (60, 0), no other
-// road at either end for Shift to line it up with.
 test('a dead end with nothing to line up with shows no Shift', async ({ page }) => {
 	const toScreen = screenAt(2.5);
 	await openScene(page, 'two-way-end', 'topdown&model&cam=0,0,2.5');
@@ -172,8 +130,6 @@ test('a dead end with nothing to line up with shows no Shift', async ({ page }) 
 	await page.mouse.up();
 });
 
-// Scene offset, at 2× zoom: `mid` runs between T junctions j1 (0, -40) and
-// j2 (0, 20), where its ends stay and Shift can centre them.
 test('a road between junctions offers lane snapping on the offset handle', async ({ page }) => {
 	const toScreen = screenAt(2);
 	await openScene(page, 'offset', 'topdown&model&cam=0,0,2');

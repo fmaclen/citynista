@@ -2,14 +2,10 @@ import { pathEnds } from '../src/lib/geometry/alignment';
 import { expect, test, type Page } from '@playwright/test';
 import { editorLook, openScene, roadModel, screenAt, type Pt, PX_PER_M } from './app';
 
-// Setback handles on a selected node: an arrow on each road where it stops
-// short of the node, which sets that road's setback alone (Shift: every
-// road's), and dashed guides marking where. At 4× zoom.
 const ZOOM = 4;
 const PX = PX_PER_M * ZOOM;
 const toScreen = screenAt(ZOOM);
 
-// Each road's first and last point in the road model the drawing runs on.
 const roadEnds = async (page: Page) =>
 	Object.fromEntries(
 		((await roadModel(page))?.roads ?? []).map((r) => [
@@ -25,8 +21,6 @@ async function drag(page: Page, from: Pt, to: Pt) {
 	await page.mouse.up();
 }
 
-// Node t of the handles scene: a narrow street (p–t) widening into an avenue
-// (t–q), each set to stop 10 m short of t.
 test.describe('a node of two roads', () => {
 	const node = toScreen(25, 20);
 	const east = toScreen(35, 20);
@@ -49,7 +43,6 @@ test.describe('a node of two roads', () => {
 	});
 
 	test('Shift-dragging an arrow brings both sides to the same distance', async ({ page }) => {
-		// One side moved alone first, so the sides differ.
 		await drag(page, east, toScreen(42, 20));
 		await expect.poll(async () => (await roadEnds(page)).wide.first.x).toBeCloseTo(42, 0);
 		expect((await roadEnds(page)).narrow.last.x).toBeCloseTo(15, 0);
@@ -62,8 +55,6 @@ test.describe('a node of two roads', () => {
 	});
 
 	test('Shift-dragging past the shorter side stops both sides there', async ({ page }) => {
-		// Dead end q pulled in to x = 45 leaves the wide side 20 m of room,
-		// the narrow side keeps 35.
 		await drag(page, toScreen(60, 20), toScreen(45, 20));
 		await page.mouse.click(node.x, node.y);
 		await expect.poll(async () => (await roadEnds(page)).wide?.last.x).toBeCloseTo(45, 0);
@@ -77,9 +68,6 @@ test.describe('a node of two roads', () => {
 	});
 });
 
-// Junction k of the setbacks scene: a road west–east, and one leaving south
-// drawn 14 m to its right (west), so the node's ring sits off it. West stops
-// 22.5 m short to clear it, east runs right in.
 test.describe('a junction of three roads', () => {
 	const node = toScreen(-4.67, 0);
 
@@ -92,7 +80,6 @@ test.describe('a junction of three roads', () => {
 		page
 	}) => {
 		await page.mouse.click(node.x, node.y);
-		// The handle sits a little out from the node when the road runs in.
 		await drag(page, toScreen(4, 0), toScreen(20, 0));
 		await expect.poll(async () => (await roadEnds(page)).ke.first.x).toBeCloseTo(20, 0);
 		expect((await roadEnds(page)).kw.first.x).toBeCloseTo(-22.5, 0);
@@ -109,8 +96,6 @@ test.describe('a junction of three roads', () => {
 
 		await page.mouse.click(node.x, node.y);
 		await page.mouse.move(node.x, node.y + 200);
-		// Across the west road's 11 m where it stops; from the ring out to the
-		// south road, which leaves the node off its line.
 		await expect.poll(guides).toContainEqual([
 			{ x: -22.5, y: -5.5 },
 			{ x: -22.5, y: 5.5 }

@@ -4,12 +4,6 @@ import { createLanesFrom } from '../src/lib/core/lane-template';
 import { editorLook, openGraph, openScene, liveGraph, roadModel, screenAt } from './app';
 import { nodeOf } from '../unit/model';
 
-// The lane connector is a per-junction mode entered by double-clicking a
-// junction. Dragging from an incoming lane dot to an outgoing lane dot toggles
-// that movement, persisted on the node as a hand edit (`junction.added` or
-// `junction.removed`, depending on whether the movement is a default). Dot
-// screen positions are for the connectors-demo scene's 4-way at zoom 18 (world
-// origin = viewport centre).
 const editCount = async (page: Page) => {
 	const junction = nodeOf(await liveGraph(page), 'c').junction;
 	return (junction?.added?.length ?? 0) + (junction?.removed?.length ?? 0);
@@ -22,9 +16,6 @@ async function openConnectorsDemo(page: Page) {
 	await page.mouse.dblclick(640, 360);
 }
 
-// The handles scene at 4x: T junction j at (70, -30), its east arm `je` with
-// a crossing on, its west arm `jw` with one switched off, each handle 10.5 m
-// out along its arm.
 const at = screenAt(4);
 const junctionOf = async (page: Page) => nodeOf(await liveGraph(page), 'j').junction;
 
@@ -35,11 +26,6 @@ async function openHandlesConnector(page: Page) {
 	await expect(page.getByRole('button', { name: /^Approach control/ })).toHaveCount(3);
 }
 
-// An avenue along y = 0 at 6x, cut at the origin once open, so undo can take
-// the cut's node away again. With the connector open on that node, the inner
-// eastbound lane (3 m right of the line) is joined to the outer one beyond
-// (6.5 m right): a lane's width across, which needs a taper 21 m long. The
-// lane dots sit 5 m either side of the node.
 const at6 = screenAt(6);
 const AVENUE = {
 	nodes: [
@@ -69,7 +55,6 @@ async function shiftLaneAtCut(page: Page) {
 const addedAtCut = async (page: Page) =>
 	(await liveGraph(page)).nodes.find((n) => n.id !== 'w' && n.id !== 'e')?.junction?.added?.length;
 
-// How far apart the two roads' ends at the cut are drawn.
 const gapAtCut = async (page: Page) => {
 	const xs = (await roadModel(page))!.roads
 		.flatMap((r) => pathEnds(r.path).map((p) => p.x))
@@ -82,10 +67,7 @@ test.describe('Lane connector', () => {
 		page
 	}) => {
 		await shiftLaneAtCut(page);
-		// Open, the roads stay where they were: just short of the node.
 		expect(await gapAtCut(page)).toBeCloseTo(1.2, 3);
-		// Undo the connection, then the cut: its node goes, and the connector
-		// with it. Redo brings both back with the connector closed.
 		await page.keyboard.press('ControlOrMeta+z');
 		await page.keyboard.press('ControlOrMeta+z');
 		await expect.poll(async () => (await liveGraph(page)).nodes.length).toBe(2);
@@ -105,7 +87,6 @@ test.describe('Lane connector', () => {
 		await openConnectorsDemo(page);
 
 		const drag = async () => {
-			// North incoming dot (filled) -> East outgoing dot (ring).
 			await page.mouse.move(620, 322);
 			await page.mouse.down();
 			await page.mouse.move(649, 350, { steps: 5 });
@@ -116,7 +97,6 @@ test.describe('Lane connector', () => {
 		await drag();
 		await expect.poll(() => editCount(page)).toBe(1);
 
-		// Dragging the same movement again undoes the edit.
 		await drag();
 		await expect.poll(() => editCount(page)).toBe(0);
 	});
@@ -129,8 +109,6 @@ test.describe('Lane connector', () => {
 		const lit = async () =>
 			(await editorLook(page)).movements.map((m) => [m.from.segmentId, m.to.segmentId]);
 
-		// Straight on from the north runs down x = 620; the pointer is a few
-		// pixels off it, and nearer to it than to any other line.
 		await page.mouse.move(614, 360);
 		await expect.poll(lit).toEqual([['seg-n', 'seg-s']]);
 
@@ -140,7 +118,6 @@ test.describe('Lane connector', () => {
 		const [removed] = (await junction())!.removed!;
 		expect([removed.from.road, removed.to.road]).toEqual(['seg-n', 'seg-s']);
 		expect((await junction())?.added ?? []).toEqual([]);
-		// The line is gone, so nothing there lights.
 		await page.mouse.move(615, 360);
 		await expect.poll(lit).toEqual([]);
 
@@ -153,8 +130,6 @@ test.describe('Lane connector', () => {
 	test('a click removes a line no drag could draw, left by a lane since turned round', async ({
 		page
 	}) => {
-		// The avenue in two roads at the origin, its node keeping a connection
-		// added from the inner eastbound lane to what is now a westbound one.
 		const lanes = createLanesFrom('avenue').map((lane, i) => ({ ...lane, id: `lane-${i}` }));
 		const stale = {
 			from: { road: 'west', end: 'end' as const, lane: 'lane-5' },
@@ -178,9 +153,8 @@ test.describe('Lane connector', () => {
 		const node = at6(0, 0);
 		await page.mouse.dblclick(node.x, node.y);
 
-		// Its line bends across the median; past it, the line runs midway
-		// between the median's own and the inner westbound lane's.
-		const on = at6(5.2, -1.4);
+		expect((await roadModel(page))!.junctions[0].connections).not.toContainEqual(stale);
+		const on = at6(1.5, -1.4);
 		await page.mouse.move(on.x, on.y);
 		await expect
 			.poll(async () => (await editorLook(page)).movements)
@@ -193,9 +167,6 @@ test.describe('Lane connector', () => {
 	});
 
 	test("a crossing's handle lying over the lines still switches at a click", async ({ page }) => {
-		// The avenue in two roads at the origin, a crossing added on the east
-		// one by a drag between its two sidewalk dots: its handle lies mid-road,
-		// where the lanes' lines run across from road to road.
 		const lanes = createLanesFrom('avenue');
 		await openGraph(
 			page,
@@ -239,24 +210,19 @@ test.describe('Lane connector', () => {
 		page
 	}) => {
 		await openConnectorsDemo(page);
-		// Just below the north dot, where its three lines still run together:
-		// the second press finds another line within reach.
 		await page.mouse.dblclick(621, 336);
 		await expect.poll(() => editCount(page)).toBe(1);
-		// Nor does a second press that slid onto the dot drop the dot's last line.
 		await page.mouse.click(621, 336);
 		await page.mouse.move(620, 326);
 		await page.mouse.down({ clickCount: 2 });
 		await page.mouse.up({ clickCount: 2 });
 		await expect.poll(() => editCount(page)).toBe(2);
-		// Still open: the dot lights the line it has left.
 		await page.mouse.move(620, 322);
 		await expect.poll(async () => (await editorLook(page)).movements).toHaveLength(1);
 	});
 
 	test('a double-click on a lane dot drops every line it has', async ({ page }) => {
 		await openConnectorsDemo(page);
-		// The north dot: left, straight on and right.
 		await page.mouse.dblclick(620, 322);
 		await expect
 			.poll(async () => nodeOf(await liveGraph(page), 'c').junction?.removed)
@@ -269,8 +235,6 @@ test.describe('Lane connector', () => {
 		page
 	}) => {
 		await openConnectorsDemo(page);
-		// Straight on from the north goes at a click; the next press, counted
-		// as that click's second, drags it back from the north dot to the south.
 		await page.mouse.click(614, 360);
 		await expect.poll(() => editCount(page)).toBe(1);
 		await page.mouse.move(620, 322);
@@ -284,12 +248,9 @@ test.describe('Lane connector', () => {
 	test('is modal: clicking a road is ignored until Escape returns to select', async ({ page }) => {
 		await openConnectorsDemo(page);
 
-		// Clicking the road next to the junction does nothing — no selection,
-		// still in connector mode (the lane panel never opens).
 		await page.mouse.click(640, 250);
 		await expect(page.locator('aside')).not.toBeVisible();
 
-		// Escape returns to select mode, where that road selects normally.
 		await page.keyboard.press('Escape');
 		await page.mouse.click(640, 250);
 		await expect(page.locator('aside')).toBeVisible();
@@ -315,7 +276,6 @@ test.describe('Lane connector', () => {
 		const first = titles.findIndex((t) => label.endsWith(t));
 		expect(first).toBeGreaterThanOrEqual(0);
 
-		// Four clicks step the one approach round the whole cycle and back.
 		for (let i = 1; i <= 4; i++) {
 			const next = (first + i) % 4;
 			await badge.click();

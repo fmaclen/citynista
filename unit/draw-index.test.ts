@@ -3,7 +3,7 @@ import type { Editor } from '../src/lib/editor.svelte';
 import { Graph, setControlPoint } from '../src/lib/core/graph';
 import { attachToEdge } from '../src/lib/core/attach';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { PlaceBuilder } from '../src/lib/core/place';
+import { Network } from '../src/lib/core/place';
 import { crosswalkAt, nodePoint, roadAt } from '../src/lib/core/road-line';
 import {
 	clearDrawIndex,
@@ -14,14 +14,14 @@ import {
 } from '../src/lib/modes/picking';
 
 function picker(graph: Graph) {
-	const builder = new PlaceBuilder();
+	const builder = new Network();
 	const editor = {
 		graph,
-		roadRenderer: { derived: builder.build(graph) },
+		roadRenderer: { derived: builder.update(graph) },
 		nodeRingRadius: () => 2,
 		sceneManager: { worldPerPixel: () => 0.05 }
 	} as Editor;
-	return { editor, rebuild: () => (editor.roadRenderer.derived = builder.build(graph)) };
+	return { editor, rebuild: () => (editor.roadRenderer.derived = builder.update(graph)) };
 }
 
 test('draw checks nearby candidates in graph order and keeps the same index across hover and zoom', () => {
