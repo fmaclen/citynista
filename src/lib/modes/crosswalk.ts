@@ -9,7 +9,7 @@ import {
 	type DrawnCrosswalk,
 	type PickedCrosswalk
 } from '../core/crosswalks';
-import { mix, offsetPoint, project } from '../road-model/geometry';
+import { mix, offsetPoint, projectAlong } from '../road-model/geometry';
 import { TAPER_HANDLE, hitsHandle } from '../rendering/handle-shapes';
 
 export interface CrosswalkGrab {
@@ -19,7 +19,7 @@ export interface CrosswalkGrab {
 
 function pointerAlong(editor: Editor, cw: DrawnCrosswalk, x: number, z: number) {
 	const path = editor.roadRenderer.derived?.roadsById.get(cw.road)?.path;
-	return path ? project(path, { x, y: z }).s : cw.along;
+	return path ? projectAlong(path, { x, y: z }) : cw.along;
 }
 
 // Crosswalk `picked` pressed: its key, and its middle less the pointer

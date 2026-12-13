@@ -79,6 +79,21 @@ function twoRoads(lanes: EditorLane[]) {
 	};
 }
 
+test('the solid edge through a rotated T meets both road lines at the mouths', () => {
+	const lanes = createLanesFrom('street');
+	const graph = twoRoads(lanes);
+	graph.nodes[0].y = -22;
+	graph.nodes[2].y = 22;
+	graph.nodes.push({ id: 'c', x: 22, y: -50 });
+	graph.segments.push({ id: 'side', startNodeId: 'm', endNodeId: 'c', lanes });
+	const { scene } = buildModel(graph);
+	const edges = (d: Description) => d.markings.filter((m) => m.colour === 'white' && !m.dashed);
+	const through = edges(scene.node('m')!);
+	expect(through).toHaveLength(1);
+	expect(edges(scene.road('one')!).map((m) => m.line.at(-1))).toContainEqual(through[0].line[0]);
+	expect(edges(scene.road('two')!).map((m) => m.line[0])).toContainEqual(through[0].line.at(-1)!);
+});
+
 test('a boundary edit replaces both yellow lines, and Auto restores them only on that road', () => {
 	const graph = liveShape(twoRoads(createLanesFrom('street')));
 	const draw = editorDrawing();

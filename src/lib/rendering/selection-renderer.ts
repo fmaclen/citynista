@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import type { Segment } from '../core/graph';
 import { GuideRenderer, type FrameHooks } from './guide-renderer';
 import { shownAt, shownLine, type Pt } from '../core/road-line';
-import { editorLineGeometry, createEditorLineMaterial, trimEditorLine } from './editor-line';
+import {
+	editPositions,
+	editorLineGeometry,
+	createEditorLineMaterial,
+	trimEditorLine
+} from './editor-line';
 import {
 	HOVER_COLOR,
 	SELECT_COLOR,
@@ -15,6 +20,7 @@ import {
 	CURVE_HANDLE,
 	disposeHandleObject,
 	handleObject,
+	hitsHandle,
 	setHandleState,
 	type ScreenSized
 } from './handle-shapes';
@@ -49,7 +55,7 @@ interface SegmentVisual {
 	control: THREE.Group;
 }
 
-export function controlHandle(segment: Segment, startNode: Pt, endNode: Pt) {
+function controlHandle(segment: Segment, startNode: Pt, endNode: Pt) {
 	const cx = segment.controlX ?? (startNode.x + endNode.x) / 2;
 	const cy = segment.controlY ?? (startNode.y + endNode.y) / 2;
 	const mid = shownAt(segment, startNode, endNode, 0.5);
@@ -75,30 +81,20 @@ function buildRibbonGeometry(
 	endNode: Pt,
 	lo: number,
 	hi: number,
-	y: number
+	y: number,
+	geometry = new THREE.BufferGeometry()
 ) {
 	const steps = segment.hasControlPoint ? CURVE_SAMPLES : 1;
 	const line = shownLine(segment, startNode, endNode, steps);
-
-	const positions = new Float32Array((steps + 1) * 6);
+	const positions = editPositions(geometry, (steps + 1) * 2, () => {
+		const indices: number[] = [];
+		for (let a = 0; a < steps * 2; a += 2) indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+		return indices;
+	});
 	for (const [i, { x, y: z, normal: n }] of line.entries()) {
-		positions[i * 6] = x + n.x * hi;
-		positions[i * 6 + 1] = y;
-		positions[i * 6 + 2] = z + n.y * hi;
-		positions[i * 6 + 3] = x + n.x * lo;
-		positions[i * 6 + 4] = y;
-		positions[i * 6 + 5] = z + n.y * lo;
+		positions.setXYZ(i * 2, x + n.x * hi, y, z + n.y * hi);
+		positions.setXYZ(i * 2 + 1, x + n.x * lo, y, z + n.y * lo);
 	}
-
-	const indices: number[] = [];
-	for (let i = 0; i < steps; i++) {
-		const a = i * 2;
-		indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-	}
-
-	const geometry = new THREE.BufferGeometry();
-	geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-	geometry.setIndex(indices);
 	return geometry;
 }
 
@@ -127,14 +123,14 @@ function updateHighlight(
 ) {
 	const halfWidth = segment.totalWidth / 2 + RIBBON_MARGIN;
 
-	highlight.ribbon.geometry.dispose();
-	highlight.ribbon.geometry = buildRibbonGeometry(
+	buildRibbonGeometry(
 		segment,
 		startNode,
 		endNode,
 		-halfWidth,
 		halfWidth,
-		y
+		y,
+		highlight.ribbon.geometry
 	);
 }
 
@@ -277,19 +273,18 @@ export class SelectionRenderer {
 			const lo =
 				-segment.totalWidth / 2 +
 				segment.lanes.slice(0, edgeIndex ?? laneIndex ?? 0).reduce((sum, l) => sum + l.width, 0);
-			visual.lane.geometry.dispose();
-			visual.lane.geometry = buildRibbonGeometry(
+			buildRibbonGeometry(
 				segment,
 				startNode,
 				endNode,
 				lo - (lit ? 0 : 0.4),
 				lo + (lit?.width ?? 0.4),
-				LANE_Y
+				LANE_Y,
+				visual.lane.geometry
 			);
 		}
 
-		visual.handles.geometry.dispose();
-		visual.handles.geometry = editorLineGeometry(guide, GUIDE_Y);
+		editorLineGeometry(guide, GUIDE_Y, visual.handles.geometry);
 		this.fitGuide(visual);
 		visual.control.position.set(handle.x, CONTROL_Y, handle.y);
 	}
@@ -332,11 +327,20 @@ export class SelectionRenderer {
 		return this.joined.map(({ id, lanes }) => ({ id, lanes }));
 	}
 
-	lightControl(segmentId: string | null, state: HandleState = 'hover') {
-		this.lit = segmentId === null ? null : { segmentId, state };
-		for (const [id, visual] of this.visuals) {
-			setHandleState(visual.control, id === segmentId ? state : 'rest');
+	controlAt(x: number, z: number, scale: number) {
+		for (const [id, { control }] of this.visuals) {
+			const at = { x: control.position.x, y: control.position.z };
+			if (control.visible && hitsHandle(CURVE_HANDLE, at, { x: 1, y: 0 }, x, z, scale)) return id;
 		}
+		return null;
+	}
+
+	lightControl(segmentId: string | null, state: HandleState = 'hover') {
+		const last = this.lit && this.visuals.get(this.lit.segmentId);
+		if (last) setHandleState(last.control, 'rest');
+		this.lit = segmentId === null ? null : { segmentId, state };
+		const next = segmentId && this.visuals.get(segmentId);
+		if (next) setHandleState(next.control, state);
 	}
 
 	hideSegment(segmentId: string) {

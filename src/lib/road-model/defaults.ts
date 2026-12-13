@@ -1,4 +1,3 @@
-import type { Road } from './model';
 import type { JunctionData } from '../core/types';
 import {
 	defaultConnections,
@@ -8,9 +7,17 @@ import {
 	TURN_TIE,
 	turnFrom
 } from './connect';
-import { perimeter, type EndInfo, endsOf, linkSides } from './ends';
+import { perimeter, type EndInfo, linkSides } from './ends';
 import { crosses, dot, offsetPoint } from './geometry';
-import { type Connection, laneKey, endKey, type Control, type Junction, isWalk } from './model';
+import {
+	type Connection,
+	laneKey,
+	endKey,
+	type Control,
+	type Junction,
+	type EndRef,
+	isWalk
+} from './model';
 
 export function sameLanes(a: EndInfo, b: EndInfo) {
 	if (a.lanes.length !== b.lanes.length) return false;
@@ -106,17 +113,12 @@ export function cornerConnections(ends: EndInfo[]): Connection[] {
 // signalled group: nobody crosses it, they cross the roads beyond.
 export const SHORT_LINK = 20;
 
-interface DefaultCrossing {
-	end: EndInfo;
+interface DefaultCrossing extends EndRef {
 	lanes: [string, string];
 	on: boolean;
 }
 
-export function defaultCrossings(
-	junction: Junction,
-	ends: EndInfo[],
-	shortLink: (road: string) => boolean
-): DefaultCrossing[] {
+export function defaultCrossings(junction: Junction, ends: EndInfo[]): DefaultCrossing[] {
 	if (ends.filter((e) => e.roadway).length < 3 || junction.sides?.length) return [];
 	const through = new Set(junction.priority.flat());
 	const out: DefaultCrossing[] = [];
@@ -124,8 +126,8 @@ export function defaultCrossings(
 		const { walkLeft: a, walkRight: b } = end;
 		if (!end.roadway || !a || !b) continue;
 		const controlled = (junction.control[end.key] ?? 'none') !== 'none';
-		const on = !shortLink(end.ref.road) && (controlled || !through.has(end.key));
-		out.push({ end, lanes: [a.ref.lane, b.ref.lane], on });
+		const on = controlled || !through.has(end.key);
+		out.push({ ...end.ref, lanes: [a.ref.lane, b.ref.lane], on });
 	}
 	return out;
 }
@@ -187,12 +189,7 @@ function defaultControl(
 	return control;
 }
 
-export function solveJunction(
-	junction: Junction,
-	roads: Map<string, Road>,
-	edits?: JunctionData
-): Junction {
-	const ends = endsOf(junction, roads);
+export function solveJunction(junction: Junction, ends: EndInfo[], edits?: JunctionData): Junction {
 	const sides = linkSides(junction, ends);
 	const automatic =
 		sides && ends.length > 2 ? sideConnections(sides, junction.anchors) : defaultConnections(ends);

@@ -16,7 +16,6 @@ import {
 import { join, joinPlan } from './core/join';
 import { folded, nodePoint } from './core/road-line';
 import { segmentEnds } from './core/attach';
-import { loose } from './core/anchors';
 import type { Measure } from './core/measure';
 import type { Control } from './road-model/model';
 import { SceneManager, GRID_SUB } from './rendering/scene.svelte';
@@ -196,6 +195,10 @@ export class Editor {
 
 	private modeHandlers: ModeHandlers | null = null;
 	private handled = $state(0);
+	private handledInput() {
+		this.handled++;
+		this.sceneManager.invalidate();
+	}
 	hints = $derived.by(() => {
 		void this.handled;
 		return this.modeHandlers?.hints?.() ?? [];
@@ -204,7 +207,7 @@ export class Editor {
 	private readonly handleKeyUp = (e: KeyboardEvent) => {
 		if (!this.modeHandlers?.onKeyUp || !fromPage(e)) return;
 		this.modeHandlers.onKeyUp(e);
-		this.handled++;
+		this.handledInput();
 	};
 	private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
 	private boundHistoryKeyDown: ((e: KeyboardEvent) => void) | null = null;
@@ -229,8 +232,8 @@ export class Editor {
 			untrack(() => this.setupMode(mode));
 		});
 		$effect(() => {
-			void this.building;
-			untrack(() => this.roadRenderer && this.rebuildRoads());
+			const building = this.building;
+			untrack(() => this.nodeRenderer?.update(this.graph, building));
 		});
 		$effect(() => {
 			const style = this.drawStyle;
@@ -338,6 +341,7 @@ export class Editor {
 	toggleConnections() {
 		this.showConnections = !this.showConnections;
 		this.roadRenderer.setShowConnections(this.showConnections);
+		this.sceneManager.invalidate();
 	}
 
 	toggleGrid() {
@@ -362,7 +366,7 @@ export class Editor {
 		const mode = style === 'circle' ? 'circle' : 'draw';
 		if (this.mode === mode) {
 			this.modeHandlers?.refresh?.();
-			this.handled++;
+			this.handledInput();
 		} else this.mode = mode;
 	}
 
@@ -761,25 +765,22 @@ export class Editor {
 
 	rebuildRoads() {
 		this.graphRevision++;
+		this.sceneManager.invalidate();
 		this.roadRenderer.update(this.graph);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.refreshCrosswalks();
-		this.nodeRenderer.keepOnly(this.graph.nodes);
-		for (const node of this.graph.nodes.values()) {
-			const at = nodePoint(this.graph, node);
-			const marked = this.building && loose(this.graph, node);
-			this.nodeRenderer.setPosition(node, at, marked);
-		}
+		this.nodeRenderer.update(this.graph, this.building);
 	}
 
-	crosswalks(): PickedCrosswalk[] {
+	crosswalks = $derived.by((): PickedCrosswalk[] => {
+		void this.graphRevision;
 		const { derived, scene } = this.roadRenderer;
 		return [...drawnCrosswalks(derived), ...mouthZebras(scene)];
-	}
+	});
 
 	private refreshCrosswalks() {
-		const list = this.crosswalks();
+		const list = this.selectedCrosswalk || this.hoveredCrosswalk ? this.crosswalks : [];
 		const find = (key: string | null) => list.find((cw) => cw.key === key) ?? null;
 		const selected = find(this.selectedCrosswalk);
 		this.selectedCrosswalk = selected?.key ?? null;
@@ -820,23 +821,23 @@ export class Editor {
 			if (this.sceneManager.isCameraPanning()) return;
 			pressedOnCanvas = true;
 			this.modeHandlers?.onMouseDown?.(e);
-			this.handled++;
+			this.handledInput();
 		});
 		canvas.addEventListener('mousemove', (e) => {
 			if (this.sceneManager.isCameraPanning()) return this.cameraDragged();
-			this.modeHandlers?.onMouseMove?.(e);
-			this.handled++;
+			if (this.modeHandlers?.onMouseMove?.(e) !== false) this.handledInput();
 		});
 		this.boundMouseUp = (e: MouseEvent) => {
 			if (!pressedOnCanvas) return;
 			pressedOnCanvas = false;
 			this.modeHandlers?.onMouseUp?.(e);
-			this.handled++;
+			this.handledInput();
 		};
 		window.addEventListener('mouseup', this.boundMouseUp);
 		canvas.addEventListener('dblclick', (e) => {
 			if (this.sceneManager.isCameraPanning()) return;
 			this.modeHandlers?.onDoubleClick?.(e);
+			this.handledInput();
 		});
 	}
 
@@ -901,25 +902,31 @@ export class Editor {
 			this.boundKeyDown = (e) => {
 				if (!fromPage(e)) return;
 				handler(e);
-				this.handled++;
+				this.handledInput();
 			};
 			window.addEventListener('keydown', this.boundKeyDown);
 			window.addEventListener('keyup', this.handleKeyUp);
 		}
-		this.handled++;
+		this.handledInput();
+	}
+
+	addSelection(nodes: string[], segments: string[]) {
+		if (!nodes.length && !segments.length) return;
+		this.dropCrosswalks();
+		for (const id of nodes) this.selectedNodes.add(id);
+		for (const id of segments) this.selectedSegments.add(id);
+		if (this.selectedSegments.size > 1) this.offsetOrigin = null;
+		this.refreshRevealedNodes();
+		if (nodes.length) this.refreshTaperHandles();
+		if (segments.length) this.refreshSelectionVisuals();
 	}
 
 	selectNode(nodeId: string) {
-		this.dropCrosswalks();
-		this.selectedNodes.add(nodeId);
-		this.nodeRenderer.setSelected(nodeId, true);
-		this.refreshRevealedNodes();
-		this.refreshTaperHandles();
+		this.addSelection([nodeId], []);
 	}
 
 	deselectNode(nodeId: string) {
 		this.selectedNodes.delete(nodeId);
-		this.nodeRenderer.setSelected(nodeId, false);
 		this.refreshRevealedNodes();
 		this.refreshTaperHandles();
 	}
@@ -947,11 +954,7 @@ export class Editor {
 	}
 
 	selectSegment(segmentId: string) {
-		this.dropCrosswalks();
-		this.selectedSegments.add(segmentId);
-		if (this.selectedSegments.size > 1) this.offsetOrigin = null;
-		this.refreshSelectionVisuals();
-		this.refreshRevealedNodes();
+		this.addSelection([], [segmentId]);
 	}
 
 	deselectSegment(segmentId: string) {
@@ -967,8 +970,8 @@ export class Editor {
 		if (this.selectedCrosswalk) this.selectCrosswalk(null);
 		this.highlightedLane = null;
 		this.highlightedEdge = null;
-		this.nodeRenderer.clearSelection();
 		this.selectionRenderer.clear();
+		this.sceneManager.invalidate();
 		this.selectedNodes.clear();
 		this.selectedSegments.clear();
 		this.offsetOrigin = null;
@@ -980,10 +983,30 @@ export class Editor {
 		this.offsetRenderer?.clear();
 	}
 
+	hover(
+		node: string | null,
+		segment: string | null,
+		crossing: string | null,
+		handle: HandleRef | null = null
+	) {
+		if (
+			!handle &&
+			!this.litHandle &&
+			node === this.hoveredNodeId &&
+			segment === this.hoveredSegmentId &&
+			crossing === this.hoveredCrosswalk
+		)
+			return false;
+		if (handle || this.litHandle) this.lightHandle(handle);
+		this.setHoveredNode(node);
+		this.setHoveredCrosswalk(crossing);
+		this.setHoveredSegment(segment);
+		return true;
+	}
+
 	setHoveredNode(nodeId: string | null) {
 		if (this.hoveredNodeId === nodeId) return;
 		this.hoveredNodeId = nodeId;
-		this.nodeRenderer.setHovered(nodeId);
 		this.refreshRevealedNodes();
 	}
 
@@ -1030,7 +1053,7 @@ export class Editor {
 				revealed.set(segment.endNodeId, 'selected');
 			}
 		}
-		this.nodeRenderer.setRevealed(revealed);
+		this.nodeRenderer.setRevealed(this.graph, revealed);
 	}
 
 	refreshOffsetHandle() {
@@ -1080,12 +1103,12 @@ export class Editor {
 		const origin = this.offsetOrigin;
 		this.replaceGraph(JSON.parse(this.presentState), true);
 		this.offsetOrigin = origin;
-		for (const id of selection.nodes) this.selectNode(id);
-		for (const id of selection.segments) this.selectSegment(id);
+		this.addSelection(selection.nodes, selection.segments);
 		if (selection.crosswalk) this.selectCrosswalk(selection.crosswalk);
 	}
 
 	refreshSelectionVisuals() {
+		this.sceneManager.invalidate();
 		this.refreshOffsetHandle();
 		for (const segmentId of this.selectedSegments) {
 			const segment = this.graph.segments.get(segmentId);
@@ -1186,7 +1209,6 @@ export class Editor {
 		this.clearSelection();
 		this.setHoveredNode(null);
 		this.setHoveredSegment(null);
-		this.nodeRenderer.clear();
 		if (!keepDrawing) this.roadRenderer.clear();
 		this.graph.fromJSON(data);
 		this.dropStaleConnector();
@@ -1209,6 +1231,7 @@ export class Editor {
 		if (this.boundClipboardKeyDown) {
 			window.removeEventListener('keydown', this.boundClipboardKeyDown);
 		}
+		this.nodeRenderer?.dispose();
 		this.selectionRenderer?.dispose();
 		this.taperRenderer?.dispose();
 		this.guideRenderer?.dispose();

@@ -1,6 +1,7 @@
 export interface ModeHandlers {
 	onMouseDown?: (event: MouseEvent) => void;
-	onMouseMove?: (event: MouseEvent) => void;
+	// Return false when the pointer moved without changing the view or hints.
+	onMouseMove?: (event: MouseEvent) => void | boolean;
 	onMouseUp?: (event: MouseEvent) => void;
 	onDoubleClick?: (event: MouseEvent) => void;
 	onKeyUp?: (event: KeyboardEvent) => void;

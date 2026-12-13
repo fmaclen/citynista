@@ -1,3 +1,4 @@
+import { extend, type Box } from '../geometry/bounds';
 import type { Editor } from '../editor.svelte';
 import type { Graph } from '../core/graph';
 import type { Derived } from '../core/place';
@@ -7,13 +8,6 @@ import { drawnCrosswalks } from '../core/crosswalks';
 
 // Keep nearby items in graph order: the first wins exact ties. A box tree
 // keeps even a long diagonal road in one leaf, whatever the zoom.
-interface Box {
-	x0: number;
-	y0: number;
-	x1: number;
-	y1: number;
-}
-
 function nearby<T extends { id: string }>(items: Iterable<T>, bounds: (item: T) => Box | null) {
 	const entries = [];
 	const order = new Map<string, number>();
@@ -29,13 +23,8 @@ function nearby<T extends { id: string }>(items: Iterable<T>, bounds: (item: T) 
 			return (overlaps, hits) => {
 				for (const entry of list) if (overlaps(entry)) hits.push(entry);
 			};
-		const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-		for (const e of list) {
-			box.x0 = Math.min(box.x0, e.x0);
-			box.x1 = Math.max(box.x1, e.x1);
-			box.y0 = Math.min(box.y0, e.y0);
-			box.y1 = Math.max(box.y1, e.y1);
-		}
+		const box = { ...list[0] };
+		for (let i = 1; i < list.length; i++) extend(box, list[i]);
 		const middle =
 			box.x1 - box.x0 > box.y1 - box.y0 ? (b: Box) => b.x0 + b.x1 : (b: Box) => b.y0 + b.y1;
 		list.sort((a, b) => middle(a) - middle(b));

@@ -311,6 +311,20 @@ test('a selected crosswalk’s width handles make it deeper or narrower, never n
 	await page.screenshot({ path: 'test-results/crosswalk-narrowest.png' });
 });
 
+test('resizing leaves width handles at their final size without another pointer move', async ({
+	page
+}) => {
+	const graph = streetOf('street');
+	graph.nodes.push({ id: 'cw', x: 0, y: 0, crosswalk: { road: 'street', t: 0.5 } });
+	await openGraph(page, graph, 'topdown&model&cam=0,0,8');
+	await page.locator('canvas').click({ position: screenAt(8)(0, 2) });
+	await page.setViewportSize({ width: 1280, height: 800 });
+	const handles = () => page.screenshot({ clip: { x: 560, y: 370, width: 160, height: 60 } });
+	const resized = await handles();
+	await page.mouse.move(300, 200);
+	expect((await handles()).equals(resized)).toBe(true);
+});
+
 test('zoomed out, a crosswalk’s stripes slide it and each width handle sizes its own edge', async ({
 	page
 }) => {

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { Graph } from '../src/lib/core/graph';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { takeWork } from '../src/lib/road-model/work';
-import { neighbourhood, liveShape } from './model';
+import { buildModel, neighbourhood, liveShape, readScene } from './model';
 
 const nudge = (graph: Graph, id: string) => {
 	const node = graph.nodes.get(id)!;
@@ -36,4 +36,13 @@ test.each(Object.entries(CASES))('moving %s leaves distant meshes alone', (_, mo
 	expect(roads).toBeGreaterThan(0);
 	expect(roads).toBeLessThanOrEqual(7);
 	expect(junctions).toBeLessThanOrEqual(7);
+});
+
+test('a preview keeps both junction cuts on its road and skips unrelated geometry', () => {
+	const renderer = new RoadRenderer(new THREE.Scene());
+	const graph = liveShape(readScene('offset'));
+	renderer.update(graph, { roads: new Set(['mid']), nodes: new Set(['j1']) });
+	const preview = renderer.scene!.road('mid')!;
+	expect(renderer.scene!.road('free')).toBeUndefined();
+	expect(preview).toEqual(buildModel(graph).scene.road('mid')!);
 });

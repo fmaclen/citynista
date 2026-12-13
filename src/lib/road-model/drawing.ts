@@ -23,6 +23,11 @@ function pavingOf(junction: Junction, roads: Map<string, Road>) {
 	return best;
 }
 
+export interface Preview {
+	roads: ReadonlySet<string>;
+	nodes: ReadonlySet<string>;
+}
+
 export class Drawing {
 	place: Place;
 	roadsById: Map<string, Road>;
@@ -34,10 +39,17 @@ export class Drawing {
 	}
 
 	// Nodes first: each says where the paint of the roads ending at it stops.
-	build() {
+	build(only?: Preview) {
 		const live = new Set<string>();
 		const cuts = new Map<string, EndCut>();
 		for (const j of this.place.junctions) {
+			// A hidden junction can still determine the paint cut on a preview road.
+			if (
+				only &&
+				!j.members.some((id) => only.nodes.has(id)) &&
+				!j.ends.some((e) => only.roads.has(e.road))
+			)
+				continue;
 			live.add(j.id);
 			let node = this.nodes.get(j.id);
 			if (node?.key !== j.key) {
@@ -55,6 +67,7 @@ export class Drawing {
 		const free: EndCut = { paint: 0, nose: null };
 		const roads: typeof this.roads = new Map();
 		for (const road of this.place.roads) {
+			if (only && !only.roads.has(road.id)) continue;
 			const c = {
 				start: cuts.get(endKey({ road: road.id, end: 'start' })) ?? free,
 				end: cuts.get(endKey({ road: road.id, end: 'end' })) ?? free

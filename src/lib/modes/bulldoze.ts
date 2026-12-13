@@ -40,9 +40,7 @@ export function setupBulldozeMode(editor: Editor): ModeHandlers {
 
 		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
 		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z);
-		editor.setHoveredNode(node?.id ?? null);
-		editor.setHoveredCrosswalk(crosswalk?.key ?? null);
-		editor.setHoveredSegment(segment?.id ?? null);
+		return editor.hover(node?.id ?? null, segment?.id ?? null, crosswalk?.key ?? null);
 	};
 
 	const onMouseUp = (event: MouseEvent) => {
@@ -53,12 +51,7 @@ export function setupBulldozeMode(editor: Editor): ModeHandlers {
 		marquee.end();
 
 		editor.clearSelection();
-		for (const nodeId of contents.nodeIds) {
-			editor.selectNode(nodeId);
-		}
-		for (const segmentId of contents.segmentIds) {
-			editor.selectSegment(segmentId);
-		}
+		editor.addSelection(contents.nodeIds, contents.segmentIds);
 		demolishSelection();
 	};
 

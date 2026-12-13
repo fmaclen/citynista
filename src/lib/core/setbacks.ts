@@ -1,8 +1,8 @@
 import { lateral, sidePoint } from '../road-model/connect';
 import { NARROW } from '../road-model/defaults';
-import { endsOf, laneEndOf } from '../road-model/ends';
-import { type RoadPath, TAPER, dot, frameAt, project } from '../road-model/geometry';
-import type { End, Junction, Pt, Road } from '../road-model/model';
+import { type EndInfo, laneEndOf } from '../road-model/ends';
+import { type RoadPath, TAPER, dot, frameAt, projectAlong } from '../road-model/geometry';
+import type { End, Junction, Pt } from '../road-model/model';
 
 import type { Curve } from '../geometry/alignment';
 import type { Segment } from './graph';
@@ -124,7 +124,7 @@ function overlapOf(arm: Arm, own: Body, other: Arm, theirs: Body, to = Infinity)
 		return [0, 0.25, 0.5, 0.75, 1].some((k) => {
 			const x = lo + (hi - lo) * k;
 			const p = { x: f.p.x + f.n.x * x, y: f.p.y + f.n.y * x };
-			const at = project(line, p).s;
+			const at = projectAlong(line, p);
 			const along = other.end === 'start' ? at : line.length - at;
 			if (along <= 0 || along >= Math.min(to, line.length)) return false;
 			const g = frameAt(line, at);
@@ -167,8 +167,7 @@ function edge(over: (d: number) => boolean, lo: number, hi: number) {
 	return hi;
 }
 
-export function taperFor(junction: Junction, roadsById: Map<string, Road>) {
-	const ends = endsOf(junction, roadsById);
+export function taperFor(junction: Junction, ends: EndInfo[]) {
 	let shift = 0;
 	let walkShift = 0;
 	let roadway = false;

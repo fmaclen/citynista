@@ -1,4 +1,5 @@
-import { chords, curveOf, frameAt } from '../geometry/alignment';
+import { bounds, extend, overlaps as boxesOverlap, type Box } from '../geometry/bounds';
+import { chords, curveOf, frameAt, pointAt, type Curve } from '../geometry/alignment';
 import { setControlPoint, type Graph, type Segment, type Node } from './graph';
 import {
 	closestOnRoad,
@@ -17,6 +18,7 @@ import { addCrosswalk, crosswalkNear, crosswalkDepth, leastDepth, metWidths } fr
 import { laneLayout } from './lane-template';
 import type { Mode } from './lane-types';
 import type { Derived } from './place';
+import type { Road } from '../road-model/model';
 
 // Crossings this close to an existing endpoint are already junctions.
 export const ENDPOINT_EXCLUSION = 6;
@@ -100,8 +102,20 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 		graph,
 		[...graph.nodes.values()].filter((node) => !ends.has(node.id))
 	);
-	const stillBoxes = still.map(({ segment, box }) => {
-		const w = segment.totalWidth / 2;
+	const stillBoxes = still.map(({ segment, curve, box }) => {
+		let w = segment.totalWidth / 2;
+		if (curve.c) {
+			// An extremum can fall between chords. Bound the axis there, then allow
+			// for the largest shift in any direction around the bend.
+			const { a, b, c } = curve;
+			const points = [a, b];
+			for (const k of ['x', 'y'] as const) {
+				const t = (a[k] - c[k]) / (a[k] - 2 * c[k] + b[k]);
+				if (t > 0 && t < 1) points.push(pointAt(curve, t));
+			}
+			box = bounds(points);
+			w += Math.max(Math.abs(segment.offsetStart), Math.abs(segment.offsetEnd));
+		}
 		return { segment, box: { x0: box.x0 - w, y0: box.y0 - w, x1: box.x1 + w, y1: box.y1 + w } };
 	});
 
@@ -131,25 +145,28 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 		for (const c of crossingsAmong(graph, moved, [...still, ...lines]))
 			pairs.add(`${c.segmentA.id} ${c.segmentB.id} across`);
 		const changed = new Set(moved.map((l) => l.segment));
-		const mine = bodiesOf(build, watched);
+		const shown = new Set(build.place.roads);
+		const mine = bodiesOf(build, shown, watched);
 		const movers = mine.filter((body) => changed.has(body.segment));
 		const near = stillBoxes.filter(({ box }) => movers.some((a) => overlaps(a.box, box)));
 		const bodies = [
 			...mine,
 			...bodiesOf(
 				build,
+				shown,
 				near.map((l) => l.segment)
 			)
 		];
 		for (const a of movers)
-			for (const b of bodies)
-				if (
-					a.segment !== b.segment &&
-					a.mode === b.mode &&
-					overlaps(a.box, b.box) &&
-					liesOver(graph, a, b, joining)
-				)
-					pairs.add(`${a.segment.id} ${b.segment.id} over`);
+			for (const b of bodies) {
+				if (a === b || a.mode !== b.mode || !overlaps(a.box, b.box)) continue;
+				// A weld tests from each node's original position, so only ordinary drags are symmetric.
+				const both = !joining && changed.has(b.segment);
+				if (both && a.segment.id > b.segment.id) continue;
+				if (!liesOver(graph, a, b, joining)) continue;
+				pairs.add(`${a.segment.id} ${b.segment.id} over`);
+				if (both) pairs.add(`${b.segment.id} ${a.segment.id} over`);
+			}
 		return { pairs, lines };
 	};
 
@@ -166,8 +183,13 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 const PIECE = 16;
 const RUN = 16;
 
-function bodiesOf(build: Derived, roads: Segment[]) {
-	const shown = new Set(build.place.roads);
+function enclosing(parts: { box: Box }[]) {
+	const box = { ...parts[0].box };
+	for (let k = 1; k < parts.length; k++) extend(box, parts[k].box);
+	return box;
+}
+
+function bodiesOf(build: Derived, shown: Set<Road>, roads: Segment[]) {
 	return roads.flatMap((segment) => {
 		const geo = build.roadsById.get(segment.id);
 		if (!geo || !shown.has(geo)) return [];
@@ -177,11 +199,6 @@ function bodiesOf(build: Derived, roads: Segment[]) {
 			const lo = offset + lean * d - total / 2;
 			return [lo, lo + total];
 		};
-		const reach = Math.max(...[0, geo.path.length].flatMap(edges).map(Math.abs));
-		const grown = (pts: Pt[]) => {
-			const { x0, y0, x1, y1 } = boxOf(pts);
-			return { x0: x0 - reach, y0: y0 - reach, x1: x1 + reach, y1: y1 + reach };
-		};
 		const { length: whole, curve } = geo.path;
 		const count = Math.max(1, Math.ceil(whole / (curve.c ? 0.75 : PIECE)));
 		const step = whole / count;
@@ -190,15 +207,23 @@ function bodiesOf(build: Derived, roads: Segment[]) {
 			const p0 = pts[i];
 			const length = Math.hypot(p1.x - p0.x, p1.y - p0.y);
 			const t = { x: (p1.x - p0.x) / (length || 1), y: (p1.y - p0.y) / (length || 1) };
-			return { p0, p1, from: i * step, length, t, n: { x: -t.y, y: t.x }, box: grown([p0, p1]) };
+			const n = { x: -t.y, y: t.x };
+			const from = i * step;
+			// Each sampled strip is linear, so its four corners bound every overlap probe.
+			const corners = (p: Pt, d: number) =>
+				edges(d).map((w) => ({ x: p.x + n.x * w, y: p.y + n.y * w }));
+			const box = bounds([...corners(p0, from), ...corners(p1, from + length)]);
+			return { p0, from, length, t, n, box };
 		});
 		const runs = [];
 		for (let i = 0; i < pieces.length; i += RUN) {
 			const run = pieces.slice(i, i + RUN);
-			runs.push({ pieces: run, box: grown(run.flatMap((p) => [p.p0, p.p1])) });
+			runs.push({ pieces: run, box: enclosing(run) });
 		}
 		const mode = laneLayout(segment.lanes).primary;
-		return [{ segment, edges, whole, runs, box: grown(pts), mode }];
+		return [
+			{ segment, edges, whole, runs, box: runs.length === 1 ? runs[0].box : enclosing(runs), mode }
+		];
 	});
 }
 
@@ -253,11 +278,11 @@ function* nodePasses(graph: Graph, lines: Line[], list: Spot[], joinSeams = fals
 	for (const { segment, box, mode } of lines) {
 		const reach = reachOf(segment);
 		for (const { node, p, modes } of list) {
+			if (p.x < box.x0 - reach || p.x > box.x1 + reach) continue;
+			if (p.y < box.y0 - reach || p.y > box.y1 + reach) continue;
 			const sameMode = modes.includes(mode);
 			if (!sameMode && !(joinSeams && mode && modes.length >= 2 && !node.joined)) continue;
 			if (node.id === segment.startNodeId || node.id === segment.endNodeId) continue;
-			if (p.x < box.x0 - reach || p.x > box.x1 + reach) continue;
-			if (p.y < box.y0 - reach || p.y > box.y1 + reach) continue;
 			const near = closestOnRoad(graph, segment, p.x, p.y);
 			if (near.distance >= (sameMode ? reach : 0.05) || isNearSegmentEndpoint(graph, segment, near))
 				continue;
@@ -314,6 +339,7 @@ function refine(graph: Graph, segmentA: Segment, segmentB: Segment, tA: number, 
 
 interface Line {
 	segment: Segment;
+	curve: Curve;
 	line: Pt[];
 	box: Box;
 	mode: Mode | null;
@@ -324,8 +350,15 @@ function linesOf(graph: Graph, segments: Iterable<Segment>) {
 	for (const segment of segments) {
 		const ends = segmentEnds(graph, segment);
 		if (!ends) continue;
-		const line = chords(curveOf(segment, ends.a, ends.b), segment);
-		lines.push({ segment, line, box: boxOf(line), mode: laneLayout(segment.lanes).primary });
+		const curve = curveOf(segment, ends.a, ends.b);
+		const line = chords(curve, segment);
+		lines.push({
+			segment,
+			curve,
+			line,
+			box: bounds(line),
+			mode: laneLayout(segment.lanes).primary
+		});
 	}
 	return lines;
 }
@@ -445,18 +478,9 @@ function cutPath(
 	return pieces.filter((piece) => !drop.includes(piece)).map((piece) => piece.id);
 }
 
-type Box = ReturnType<typeof boxOf>;
-
-function boxOf(line: { x: number; y: number }[]) {
-	const xs = line.map((p) => p.x);
-	const ys = line.map((p) => p.y);
-	return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-}
-
 // Keep endpoint contacts even when trigonometry leaves a tiny gap.
 const EPS = 1e-10;
-const overlaps = (p: Box, q: Box) =>
-	p.x0 <= q.x1 + EPS && q.x0 <= p.x1 + EPS && p.y0 <= q.y1 + EPS && q.y0 <= p.y1 + EPS;
+const overlaps = (a: Box, b: Box) => boxesOverlap(a, b, EPS);
 
 function isNearSegmentEndpoint(graph: Graph, segment: Segment, point: { x: number; y: number }) {
 	for (const t of [0, 1]) {
@@ -481,8 +505,9 @@ function sharedReach(graph: Graph, a: Segment, b: Segment, joining: string[] = [
 			const half = s.totalWidth / 2 + (shifted ? Math.abs(at?.shift ?? 0) : 0);
 			return node && at ? [{ node, tangent: at.tangent, half }] : [];
 		});
+	const otherEnds = ends(b);
 	return ends(a).flatMap(({ node, tangent: ta, half }) =>
-		ends(b)
+		otherEnds
 			.filter(({ node: n }) => same(n.id, node.id))
 			.map(({ tangent: tb, half: other }) => ({
 				x: node.x,

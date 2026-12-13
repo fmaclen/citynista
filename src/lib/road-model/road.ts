@@ -7,6 +7,7 @@ import {
 	open,
 	subtract,
 	toPath,
+	clippedRings,
 	toRings,
 	union,
 	type Paths
@@ -14,7 +15,6 @@ import {
 import type {
 	Crossing,
 	EndCut,
-	Line,
 	Marking,
 	RoadDescription,
 	Role,
@@ -27,7 +27,7 @@ import {
 	frameAt,
 	mix,
 	offsetPoint,
-	project,
+	projectAlong,
 	quad,
 	ribbonOf,
 	type LaneSpan,
@@ -63,27 +63,16 @@ export interface Row {
 
 export function roadRows(road: Road, from = 0, to = road.path.length): Row[] {
 	const { path } = road;
-	// Preserve the road's sampling grid when drawing a clipped interval.
+	// Offsets vary linearly, so a straight road only needs its two ends.
+	// Keep a bend on its sampling grid even when drawing a clipped interval.
 	const distances = [from];
-	for (let d = 2 * (Math.floor(from / 2) + 1); d < to; d += 2) distances.push(d);
+	if (path.curve.c) for (let d = 2 * (Math.floor(from / 2) + 1); d < to; d += 2) distances.push(d);
 	if (to !== from) distances.push(to);
 	const fixed = !road.lean ? crossSection(road, 0) : null;
 	return distances.map((d) => {
 		const f = frameAt(path, d);
 		return { d, p: f.p, n: f.n, t: f.t, spans: fixed ?? crossSection(road, d) };
 	});
-}
-
-export function laneStrips(rows: Row[], keep: (lane: Lane) => boolean) {
-	const out = new Map<string, Pt[]>();
-	if (rows.length < 2) return out;
-	rows[0].spans.forEach((span, k) => {
-		if (!keep(span.lane) || span.right - span.left < 0.02) return;
-		const left = rows.map((r) => offsetPoint(r.p, r.n, r.spans[k].left));
-		const right = rows.map((r) => offsetPoint(r.p, r.n, r.spans[k].right));
-		out.set(span.lane.id, [...left, ...right.reverse()]);
-	});
-	return out;
 }
 
 export function alongOf(pts: Pt[]) {
@@ -212,6 +201,7 @@ function wrapNose(
 }
 
 function cutAlong(path: RoadPath, m: Draft, gaps: [number, number][]): Draft[] {
+	if (!gaps.length) return [m];
 	const [lo, hi] = [Math.min(...m.along), Math.max(...m.along)];
 	if (!gaps.some(([g0, g1]) => g1 + LINE > lo && g0 - LINE < hi)) return [m];
 	const out: Draft[] = [];
@@ -291,15 +281,11 @@ export function describeRoad(
 	const { path } = road;
 	const length = path.length;
 	const rows = roadRows(road);
-	const lanes = crossSection(road, 0);
+	const lanes = rows[0].spans;
 	const lean = road.lean ?? 0;
-	const offsets = rows.map((r) => [
-		...r.spans.map((s) => s.left),
-		...r.spans.slice(-1).map((s) => s.right)
-	]);
-	const edges: Line[] = offsets[0].map((_, k) =>
-		rows.map((r, i) => offsetPoint(r.p, r.n, offsets[i][k]))
-	);
+	const edges = lanes.map((_, k) => rows.map((r) => offsetPoint(r.p, r.n, r.spans[k].left)));
+	if (lanes.length)
+		edges.push(rows.map((r) => offsetPoint(r.p, r.n, r.spans[lanes.length - 1].right)));
 	const along = rows.map((r) => r.d);
 	const band = (k0: number, k1: number, from = 0, to = length): Paths => {
 		[from, to] = [Math.max(0, from), Math.min(length, to)];
@@ -357,14 +343,19 @@ export function describeRoad(
 			const surface: Ground = {
 				role,
 				material,
-				shape: ribbonOf(edges[k], edges[k + 1], faults),
+				// Straight alignments with linear offsets cannot fold back on themselves.
+				shape: path.curve.c
+					? ribbonOf(edges[k], edges[k + 1], faults)
+					: { left: edges[k], right: edges[k + 1] },
 				lane: ref
 			};
 			surfaces.push(surface);
 			if (isHatched(lane)) hatched.set(k, surface);
-			if (isRoadway(lane)) roadway.push(...strip(k));
-			if (median) medians.push(...strip(k));
-			else if (!isRoadway(lane) && lane.material !== 'asphalt') others.set(k, strip(k));
+			if (road.crossings?.length) {
+				if (isRoadway(lane)) roadway.push(...strip(k));
+				else if (median) medians.push(...strip(k));
+				else if (lane.material !== 'asphalt' && !isWalk(lane)) others.set(k, strip(k));
+			}
 			return;
 		}
 		const paths = strip(k);
@@ -378,7 +369,7 @@ export function describeRoad(
 		const shaped = union([...open(kept, r), ...intersect(kept, square)]);
 		const freed = subtract(paths, shaped);
 		surfaces.push(
-			{ role: 'median', material, shape: toRings(shaped, faults), lane: ref },
+			{ role: 'median', material, shape: clippedRings(shaped, faults), lane: ref },
 			{ role: 'lane', material: 'asphalt', shape: toRings(freed, faults), lane: ref }
 		);
 		medians.push(...shaped);
@@ -437,16 +428,16 @@ export function describeRoad(
 		const curbs = [mix(outline[0], outline[3], 0.5), mix(outline[1], outline[2], 0.5)];
 		const fresh = subtract(body, laid);
 		laid.push(...body);
-		const between = [...others].flatMap(([k, s]) =>
-			k >= k0 && k < k1 && !isWalk(lanes[k].lane) ? s : []
-		);
+		const between = [...others].flatMap(([k, s]) => (k >= k0 && k < k1 ? s : []));
 		const own = c.control ? crosswalkSigns(road, d, c.control, depth) : [];
 		const room = (end: 'start' | 'end') =>
 			own.some((s) => 'lanes' in s && s.lanes[0].end === end) ? STOP_ROOM : 0;
 		// A square band reaches further along on a bend's inside, never more
 		// than its depth from its middle (a corner on a hairpin can lie
 		// nearest the other leg).
-		const reach = square.map((q) => Math.max(d - depth, Math.min(d + depth, project(path, q).s)));
+		const reach = square.map((q) =>
+			Math.max(d - depth, Math.min(d + depth, projectAlong(path, q)))
+		);
 		depths.push([Math.min(...reach) - room('end'), Math.max(...reach) + room('start')]);
 		signs.push(...own);
 		crossings.push({
@@ -457,11 +448,11 @@ export function describeRoad(
 				: sides.map((k) => offsetPoint(f.p, f.n, (spans[k].left + spans[k].right) / 2)),
 			runs: (
 				[
-					{ kind: 'paved', rings: toRings(intersect(fresh, between), faults) },
-					{ kind: 'refuge', rings: toRings(intersect(fresh, medians), faults) },
+					{ kind: 'paved', rings: clippedRings(intersect(fresh, between), faults) },
+					{ kind: 'refuge', rings: clippedRings(intersect(fresh, medians), faults) },
 					{
 						kind: 'zebra',
-						rings: toRings(
+						rings: clippedRings(
 							intersect(
 								bars(curbs, depth),
 								c.whole
@@ -476,12 +467,13 @@ export function describeRoad(
 			body: [square]
 		});
 	}
-	const bodies = union(crossings.flatMap((c) => c.body.map(toPath)));
+	const bodies = hatched.size ? union(crossings.flatMap((c) => c.body.map(toPath))) : [];
 	const gaps = merged(depths);
 
 	const from = cut.start.paint;
 	const to = length - cut.end.paint;
-	const painted = to - from < MIN_PAINTED ? [] : roadRows(road, from, to);
+	const painted =
+		to - from < MIN_PAINTED ? [] : from === 0 && to === length ? rows : roadRows(road, from, to);
 	const lines: Draft[] = painted.length
 		? laneLines(painted[0].spans).map((m) => {
 				const o = m.o - lean * painted[0].d;

@@ -2,7 +2,7 @@ import { curveOf } from '../src/lib/geometry/alignment';
 import { expect, test } from 'bun:test';
 import { AlwaysDepth, BufferGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three';
 import { check } from '../src/lib/road-model/checks';
-import { toPath, toRings } from '../src/lib/road-model/clip';
+import { clippedRings, toPath, toRings } from '../src/lib/road-model/clip';
 import type { Material, RoadDescription, Role } from '../src/lib/road-model/description';
 import type { Lane } from '../src/lib/core/types';
 import { crossesItself, ribbonOf, signedArea } from '../src/lib/road-model/geometry';
@@ -67,6 +67,30 @@ test('ribbons, rings and markings become triangles covering just them', () => {
 	const level = (layer: string) => batches.get(layer as never)!.level;
 	expect(level('pavement')).toBeLessThan(level('asphalt'));
 	expect(level('asphalt')).toBeLessThan(level('white'));
+});
+
+test('repeated turn arrows keep their own position, direction and scale', () => {
+	const d = road();
+	d.markings = [];
+	d.signs = [
+		{ x: 1, y: 0 },
+		{ x: 0, y: -1 }
+	].map((dir, i) => ({
+		kind: 'arrow',
+		lane: { road: 'r', end: 'start', lane: 'left' },
+		moves: ['left', 'through'],
+		dir,
+		at: { x: i * 15, y: 2 },
+		scale: 1 - i / 2
+	}));
+	const tris = trianglesOf(d).find((b) => b.layer === 'white')!.tris;
+	const rings = d.signs.flatMap(signShapes);
+	expect(area(tris)).toBeCloseTo(
+		rings.reduce((sum, r) => sum + Math.abs(signedArea(r)), 0),
+		6
+	);
+	for (const p of rings.flat())
+		expect(tris.some((x, i) => i % 2 === 0 && x === p.x && tris[i + 1] === p.y)).toBe(true);
 });
 
 test('ground stacks by material, paving with the asphalt', () => {
@@ -155,6 +179,32 @@ const square = (x: number, y: number, side: number) => [
 	{ x, y: y + side }
 ];
 
+test('a clipped contour can touch a second patch or a hole at one point', () => {
+	const corner = { x: 0, y: 0 };
+	const patch = [corner, { x: -2, y: 0 }, { x: 0, y: -2 }];
+	const hole = [corner, { x: 1, y: 3 }, { x: 3, y: 1 }];
+	const faults: { x: number; y: number }[] = [];
+	for (const [loop, area] of [
+		[patch, 102],
+		[hole, 96]
+	] as const) {
+		const rings = clippedRings([toPath([...square(0, 0, 10), ...loop])], faults);
+		expect(rings.some((r) => crossesItself(r, true))).toBe(false);
+		expect(rings.reduce((sum, r) => sum + signedArea(r), 0)).toBeCloseTo(area, 2);
+	}
+	expect(faults).toEqual([]);
+});
+
+test('a separate hole cuts out only its interior', () => {
+	const faults: { x: number; y: number }[] = [];
+	const rings = clippedRings(
+		[toPath(square(0, 0, 10)), toPath(square(2, 2, 6)).reverse(), toPath(square(4, 4, 2))],
+		faults
+	);
+	expect(rings.reduce((sum, r) => sum + signedArea(r), 0)).toBeCloseTo(68, 2);
+	expect(faults).toEqual([]);
+});
+
 test('the rules pass a sound road, and report a ring that touches itself', () => {
 	expect(rules({ r: road() })).toEqual([]);
 	const pinched = road();
@@ -223,6 +273,34 @@ test('a row of give-way teeth that just fits is drawn whole however the road is 
 		if (teeth.length !== 4) misses.push(deg);
 	}
 	expect(misses).toEqual([]);
+});
+
+test('a translated road updates its vertices and culling bounds in the same buffer', () => {
+	const graph = liveShape(readScene('setbacks'));
+	const three = new Scene();
+	const renderer = new RoadRenderer(three);
+	renderer.update(graph);
+	const mesh = three.getObjectByProperty('isMesh', true) as Mesh;
+	renderer.setShowConnections(true);
+	const overlay = three.getObjectByProperty('isLineSegments', true)!;
+	expect(overlay).toBeDefined();
+	const geometry = mesh.geometry;
+	geometry.computeBoundingSphere();
+	const x = geometry.boundingSphere!.center.x;
+	const position = geometry.getAttribute('position');
+	const first = position.getX(0);
+	for (const node of graph.nodes.values()) node.x += 100;
+	renderer.update(graph);
+	expect(three.getObjectById(mesh.id)).toBe(mesh);
+	expect(three.getObjectById(overlay.id)).toBeUndefined();
+	expect(three.getObjectByProperty('isLineSegments', true)).toBeDefined();
+	renderer.setShowConnections(false);
+	expect(three.getObjectByProperty('isLineSegments', true)).toBeUndefined();
+	expect(mesh.geometry.getAttribute('position')).toBe(position);
+	expect(position.getX(0)).toBeCloseTo(first + 100);
+	expect(geometry.boundingSphere).toBeNull();
+	geometry.computeBoundingSphere();
+	expect(geometry.boundingSphere!.center.x).toBeCloseTo(x + 100);
 });
 
 test('the renderer paints every layer in one plane, bottom layer first', () => {

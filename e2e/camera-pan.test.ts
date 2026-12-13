@@ -17,6 +17,32 @@ const GRAPH_DATA = {
 	]
 };
 
+test('the FPS counter counts only actual redraws over elapsed time', async ({ page }) => {
+	await page.clock.install({ time: 0 });
+	await page.clock.pauseAt(60_000);
+	await openGraph(page, GRAPH_DATA, 'topdown');
+	await page.clock.runFor(1100);
+	await expect(page.getByText('Idle', { exact: true })).toBeVisible();
+	await page.getByTitle('Show lane connections').dispatchEvent('click');
+	await page.clock.runFor(500);
+	await expect(page.getByText('2 FPS', { exact: true })).toBeVisible();
+});
+
+test('an idle map stops drawing and repaints when connections are toggled', async ({ page }) => {
+	await openGraph(page, GRAPH_DATA, 'topdown&stats');
+	const frame = () =>
+		page.evaluate(async () => {
+			await new Promise(requestAnimationFrame);
+			return (window as unknown as { __renderFrame: () => number }).__renderFrame();
+		});
+	await frame();
+	const idle = await frame();
+	expect(idle).toBeGreaterThan(0);
+	expect(await frame()).toBe(idle);
+	await page.getByTitle('Show lane connections').dispatchEvent('click');
+	expect(await frame()).toBeGreaterThan(idle);
+});
+
 test.describe('Camera Pan', () => {
 	test('space+drag pans the camera without selecting', async ({ page }) => {
 		await openGraph(page, GRAPH_DATA);

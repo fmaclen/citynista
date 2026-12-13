@@ -46,6 +46,10 @@ const ZOOM_FACTOR = 1.12;
 const ZOOM_SMOOTH_TIME = 0.08;
 const CAMERA_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE']);
 
+// Stop easing once the remaining motion is too small to see.
+const ease = (from: number, to: number, k: number) =>
+	Math.abs(to - from) < 1e-6 ? to : from + (to - from) * k;
+
 export class SceneManager {
 	scene: THREE.Scene;
 	camera: THREE.PerspectiveCamera;
@@ -61,6 +65,9 @@ export class SceneManager {
 	private container: HTMLElement;
 	private animationFrameId: number | null = null;
 	private onFps: ((fps: number) => void) | null = null;
+	private dirty = true;
+	private lastView = new THREE.Matrix4();
+	private viewRevision = $state(0);
 	private frameCount = 0;
 	private fpsWindowStart = 0;
 
@@ -162,13 +169,19 @@ export class SceneManager {
 		this.scene.add(group);
 	}
 
+	invalidate = () => {
+		this.dirty = true;
+	};
+
 	setGridVisible(visible: boolean) {
 		if (this.grid) this.grid.visible = visible;
+		this.invalidate();
 	}
 
 	private setupEventListeners() {
 		const canvas = this.renderer.domElement;
 
+		canvas.addEventListener('webglcontextrestored', this.invalidate);
 		canvas.addEventListener('wheel', this.handleWheel.bind(this), { passive: false });
 		canvas.addEventListener('mousedown', this.handleMouseDown.bind(this));
 		canvas.addEventListener('mousemove', this.handleMouseMove.bind(this));
@@ -176,7 +189,7 @@ export class SceneManager {
 		canvas.addEventListener('mouseleave', this.handleMouseUp.bind(this));
 		canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
-		window.addEventListener('resize', this.handleResize.bind(this));
+		window.addEventListener('resize', this.handleResize);
 		window.addEventListener('keydown', this.handleKeyDown);
 		window.addEventListener('keyup', this.handleKeyUp);
 		window.addEventListener('blur', this.handleBlur);
@@ -386,7 +399,7 @@ export class SceneManager {
 		this.onCameraPersist?.(this.getCameraState());
 	}
 
-	private handleResize() {
+	private handleResize = () => {
 		const width = this.container.clientWidth;
 		const height = this.container.clientHeight;
 
@@ -394,7 +407,9 @@ export class SceneManager {
 		this.camera.aspect = width / height;
 		this.camera.updateProjectionMatrix();
 		this.updateCamera();
-	}
+		this.invalidate();
+		this.viewRevision++;
+	};
 
 	private getFrustumWidth() {
 		return BASE_FRUSTUM / this.zoom;
@@ -483,11 +498,11 @@ export class SceneManager {
 		// doesn't keep drifting after the wheel stops.
 		const kDrag = dt > 0 ? 1 - Math.exp(-dt / DRAG_SMOOTH_TIME) : 1;
 		const kZoom = dt > 0 ? 1 - Math.exp(-dt / ZOOM_SMOOTH_TIME) : 1;
-		this.zoom += (this.goalZoom - this.zoom) * kZoom;
-		this.targetX += (this.goalTargetX - this.targetX) * kDrag;
-		this.targetZ += (this.goalTargetZ - this.targetZ) * kDrag;
-		this.azimuth += (this.goalAzimuth - this.azimuth) * kDrag;
-		this.polar += (this.goalPolar - this.polar) * kDrag;
+		this.zoom = ease(this.zoom, this.goalZoom, kZoom);
+		this.targetX = ease(this.targetX, this.goalTargetX, kDrag);
+		this.targetZ = ease(this.targetZ, this.goalTargetZ, kDrag);
+		this.azimuth = ease(this.azimuth, this.goalAzimuth, kDrag);
+		this.polar = ease(this.polar, this.goalPolar, kDrag);
 
 		this.updateCamera();
 	}
@@ -503,8 +518,8 @@ export class SceneManager {
 		this.camera.lookAt(this.targetX, 0, this.targetZ);
 	}
 
-	private animate() {
-		this.animationFrameId = requestAnimationFrame(this.animate.bind(this));
+	private animate = () => {
+		this.animationFrameId = requestAnimationFrame(this.animate);
 
 		const now = performance.now();
 		// Clamp dt so a backgrounded tab doesn't resume with a huge camera jump.
@@ -521,25 +536,30 @@ export class SceneManager {
 			this.lastPersistTime = now;
 		}
 
-		const worldPerPixel = this.worldPerPixel();
-		for (const [object, most] of this.screenSized) {
-			object.scale.setScalar(Math.min(worldPerPixel, most));
-		}
-		for (const hook of this.beforeFrame) hook(worldPerPixel);
-
-		this.renderer.render(this.scene, this.camera);
-
-		if (this.onFps) {
+		this.camera.updateMatrix();
+		const moved = !this.lastView.equals(this.camera.matrix);
+		if (this.dirty || moved || work) {
+			this.dirty = false;
+			const worldPerPixel = this.worldPerPixel();
+			// Zoom can replace handles. Size the ones this frame will actually draw.
+			for (const hook of this.beforeFrame) hook(worldPerPixel);
+			for (const [object, most] of this.screenSized)
+				object.scale.setScalar(Math.min(worldPerPixel, most));
+			this.renderer.render(this.scene, this.camera);
 			this.frameCount++;
-			if (this.fpsWindowStart === 0) {
-				this.fpsWindowStart = now;
-			} else if (now - this.fpsWindowStart >= 500) {
-				this.onFps(Math.round((this.frameCount * 1000) / (now - this.fpsWindowStart)));
-				this.frameCount = 0;
-				this.fpsWindowStart = now;
+			if (moved) {
+				this.lastView.copy(this.camera.matrix);
+				this.viewRevision++;
 			}
 		}
-	}
+
+		if (!this.fpsWindowStart) this.fpsWindowStart = now;
+		if (now - this.fpsWindowStart >= 500) {
+			this.onFps?.(Math.round((this.frameCount * 1000) / (now - this.fpsWindowStart)));
+			this.frameCount = 0;
+			this.fpsWindowStart = now;
+		}
+	};
 
 	// World units per screen pixel at the current zoom — hit areas and snap
 	// radii are sized in pixels and converted through this, so they stay a
@@ -568,6 +588,7 @@ export class SceneManager {
 	}
 
 	worldToScreen(worldX: number, worldZ: number): { x: number; y: number } {
+		void this.viewRevision;
 		const rect = this.renderer.domElement.getBoundingClientRect();
 		const ndc = new THREE.Vector3(worldX, 0, worldZ).project(this.camera);
 		return {
@@ -585,6 +606,7 @@ export class SceneManager {
 			cancelAnimationFrame(this.animationFrameId);
 		}
 
+		window.removeEventListener('resize', this.handleResize);
 		window.removeEventListener('keydown', this.handleKeyDown);
 		window.removeEventListener('keyup', this.handleKeyUp);
 		window.removeEventListener('blur', this.handleBlur);

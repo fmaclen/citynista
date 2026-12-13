@@ -355,7 +355,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 		const at = snap.kind === 'segment' ? snap.line : snap;
 		const node = graph.createNode(at.x, at.y);
-		if (graph === editor.graph) editor.nodeRenderer.createNode(node);
 		if (snap.kind === 'join') graph.anchors.set(node, { joined: snap.join });
 
 		if (snap.kind === 'segment') {
