@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { GraphData } from '../src/lib/core/types';
 import { editorLook, openScene, liveGraph, screenAt, ghostGraph } from './app';
 
@@ -6,6 +6,18 @@ const toScreen = screenAt(2);
 
 const roadsAt = (graph: GraphData, nodeId: string) =>
 	graph.segments.filter((s) => s.startNodeId === nodeId || s.endNodeId === nodeId).length;
+
+async function dragNorthRoad(page: Page) {
+	const before = await liveGraph(page);
+	const a = toScreen(0, -30);
+	const b = toScreen(-20, -30);
+	await page.mouse.move(a.x, a.y);
+	await page.mouse.down();
+	await page.mouse.move(b.x, b.y);
+	const moved = await liveGraph(page);
+	expect(moved.nodes).not.toEqual(before.nodes);
+	return { before, moved };
+}
 
 test.describe('Roads that cross where they show', () => {
 	test.beforeEach(async ({ page }) => {
@@ -31,6 +43,23 @@ test.describe('Roads that cross where they show', () => {
 		expect((await editorLook(page)).selection).toEqual([]);
 	});
 
+	test('a valid move held as the tool changes is its own undo step', async ({ page }) => {
+		const { before, moved } = await dragNorthRoad(page);
+		await page.keyboard.press('1');
+		await page.mouse.up();
+		await page.keyboard.press('Escape');
+
+		const next = toScreen(-40, -30);
+		await page.mouse.down();
+		await page.mouse.move(next.x, next.y);
+		expect(await liveGraph(page)).not.toEqual(moved);
+		await page.keyboard.press('Escape');
+		await page.mouse.up();
+		expect(await liveGraph(page)).toEqual(moved);
+		await page.keyboard.press('ControlOrMeta+z');
+		expect(await liveGraph(page)).toEqual(before);
+	});
+
 	test('a road held refused as the tool changes goes back', async ({ page }) => {
 		const before = await liveGraph(page);
 		const a = toScreen(30, 80);
@@ -44,6 +73,32 @@ test.describe('Roads that cross where they show', () => {
 
 		expect(await liveGraph(page)).toEqual(before);
 		await expect(page.getByTitle('Undo (⌘Z)')).toBeDisabled();
+	});
+
+	test('Delete during a move leaves the shared node where it started', async ({ page }) => {
+		const { before } = await dragNorthRoad(page);
+		await page.keyboard.press('Delete');
+		await page.mouse.up();
+		const after = await liveGraph(page);
+		expect(after.nodes).toEqual(before.nodes.filter((n) => n.id !== 'n'));
+		expect(after.segments).toEqual(before.segments.filter((s) => s.id !== 'north'));
+		await page.keyboard.press('ControlOrMeta+z');
+		expect(await liveGraph(page)).toEqual(before);
+	});
+
+	test('releasing a refused move after Delete keeps the deleted road deselected', async ({
+		page
+	}) => {
+		const a = toScreen(0, -20);
+		const b = toScreen(-20, 80);
+		await page.mouse.click(a.x, a.y);
+		await page.mouse.down();
+		await page.mouse.move(b.x, b.y);
+		await expect.poll(async () => (await editorLook(page)).refused).toContain('southeast');
+		await page.keyboard.press('Delete');
+		await page.mouse.up();
+		expect((await liveGraph(page)).segments.map((s) => s.id)).toEqual(['southeast', 'loose']);
+		await expect(page.locator('aside')).toBeHidden();
 	});
 
 	test('a road drawn straight through a node joins it', async ({ page }) => {
