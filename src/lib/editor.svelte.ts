@@ -206,6 +206,7 @@ export class Editor {
 		return this.modeHandlers?.hints?.() ?? [];
 	});
 	cameraMoved = $state(false);
+	pressedOnCanvas = false;
 	private readonly handleKeyUp = (e: KeyboardEvent) => {
 		if (!this.modeHandlers?.onKeyUp || !fromPage(e)) return;
 		this.modeHandlers.onKeyUp(e);
@@ -818,10 +819,9 @@ export class Editor {
 		const canvas = this.sceneManager.getCanvas();
 
 		// Camera gestures are consumed first. Listen on window so releasing over a panel ends the drag.
-		let pressedOnCanvas = false;
 		canvas.addEventListener('mousedown', (e) => {
 			if (this.sceneManager.isCameraPanning()) return;
-			pressedOnCanvas = true;
+			this.pressedOnCanvas = true;
 			this.modeHandlers?.onMouseDown?.(e);
 			this.handledInput();
 		});
@@ -830,8 +830,8 @@ export class Editor {
 			if (this.modeHandlers?.onMouseMove?.(e) !== false) this.handledInput();
 		});
 		this.boundMouseUp = (e: MouseEvent) => {
-			if (!pressedOnCanvas) return;
-			pressedOnCanvas = false;
+			if (!this.pressedOnCanvas) return;
+			this.pressedOnCanvas = false;
 			this.modeHandlers?.onMouseUp?.(e);
 			this.handledInput();
 		};
