@@ -1,0 +1,220 @@
+{
+	"version": 5,
+	"graph": {
+		"nodes": [
+			{
+				"id": "west",
+				"x": -212,
+				"y": 0
+			},
+			{
+				"id": "rise",
+				"x": -58,
+				"y": 0,
+				"height": 10
+			},
+			{
+				"id": "fall",
+				"x": 58,
+				"y": 0,
+				"height": 10
+			},
+			{
+				"id": "east",
+				"x": 212,
+				"y": 0
+			},
+			{
+				"id": "north",
+				"x": 0,
+				"y": -420
+			},
+			{
+				"id": "south",
+				"x": 0,
+				"y": 180
+			}
+		],
+		"segments": [
+			{
+				"id": "avenue",
+				"startNodeId": "north",
+				"endNodeId": "south",
+				"lanes": [
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional"
+					},
+					{
+						"role": "buffer",
+						"material": "grass",
+						"width": 1,
+						"direction": "bidirectional"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "buffer",
+						"material": "concrete",
+						"width": 2,
+						"direction": "bidirectional"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					},
+					{
+						"role": "buffer",
+						"material": "grass",
+						"width": 1,
+						"direction": "bidirectional"
+					},
+					{
+						"role": "pedestrian",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional"
+					}
+				]
+			},
+			{
+				"id": "up",
+				"startNodeId": "west",
+				"endNodeId": "rise",
+				"lanes": [
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "buffer",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					}
+				]
+			},
+			{
+				"id": "bridge",
+				"startNodeId": "rise",
+				"endNodeId": "fall",
+				"lanes": [
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "buffer",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					}
+				]
+			},
+			{
+				"id": "down",
+				"startNodeId": "fall",
+				"endNodeId": "east",
+				"lanes": [
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "backward"
+					},
+					{
+						"role": "buffer",
+						"material": "concrete",
+						"width": 3,
+						"direction": "bidirectional"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					},
+					{
+						"role": "vehicle",
+						"material": "asphalt",
+						"width": 3.5,
+						"direction": "forward"
+					}
+				]
+			}
+		]
+	},
+	"camera": {
+		"zoom": 4.15,
+		"targetX": 0,
+		"targetZ": 0,
+		"azimuth": 0.44,
+		"polar": 1.16
+	}
+}

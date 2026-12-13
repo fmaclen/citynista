@@ -149,14 +149,16 @@ function refreshConnectors(editor: Editor) {
 		});
 	}
 	editor.connectorEndpoints = endpoints;
-	editor.connectionRenderer.show(connections, endpoints);
+	const height = editor.heightOf(editor.connectorNodeId);
+	editor.connectionRenderer.show(connections, endpoints, height);
 	editor.crossingRenderer.show(
 		connectorCrossings(editor).map((c) => ({
 			at: c.mid,
 			dir: c.dir,
 			stem: c.crossing.on ? ([c.from, c.to] as [Point, Point]) : undefined,
 			hollow: !c.crossing.on
-		}))
+		})),
+		height
 	);
 }
 
@@ -178,7 +180,11 @@ function endpointNear(editor: Editor, worldX: number, worldZ: number) {
 // cross, the nearest is the one lit and clicked.
 function movementNear(editor: Editor, clientX: number, clientY: number) {
 	const level = (dx: number, dy: number) => {
-		const p = editor.sceneManager.screenToWorld(clientX + dx, clientY + dy, CONNECTION_Y);
+		const p = editor.sceneManager.screenToWorld(
+			clientX + dx,
+			clientY + dy,
+			CONNECTION_Y + editor.heightOf(editor.connectorNodeId)
+		);
 		return { x: p.x, y: p.z };
 	};
 	return editor.connectionRenderer.movementNear(
@@ -337,7 +343,11 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 
 	const onMouseDown = (event: MouseEvent) => {
 		if (event.button !== 0) return;
-		const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		const world = editor.sceneManager.screenToWorld(
+			event.clientX,
+			event.clientY,
+			editor.heightOf(editor.connectorNodeId)
+		);
 		pendingExit = false;
 		// A double-click's later presses, where its first took a line away,
 		// do nothing more: they switch no crossing, take no other line and
@@ -372,7 +382,11 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 	};
 
 	const onMouseMove = (event: MouseEvent) => {
-		const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		const world = editor.sceneManager.screenToWorld(
+			event.clientX,
+			event.clientY,
+			editor.heightOf(editor.connectorNodeId)
+		);
 
 		if (dragStart) {
 			const near = endpointNear(editor, world.x, world.z);
@@ -400,7 +414,11 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 		editor.connectionRenderer.hideRubberBand();
 
 		if (dragStart) {
-			const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+			const world = editor.sceneManager.screenToWorld(
+				event.clientX,
+				event.clientY,
+				editor.heightOf(editor.connectorNodeId)
+			);
 			const near = endpointNear(editor, world.x, world.z);
 			if (near && near !== dragStart) toggleConnection(editor, dragStart, near);
 			dragStart = null;
@@ -416,7 +434,11 @@ export function setupConnectorMode(editor: Editor): ModeHandlers {
 
 	const onDoubleClick = (event: MouseEvent) => {
 		if (event.button !== 0 || tookLine) return;
-		const world = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		const world = editor.sceneManager.screenToWorld(
+			event.clientX,
+			event.clientY,
+			editor.heightOf(editor.connectorNodeId)
+		);
 		if (crossingHandleAt(editor, world.x, world.z)) return;
 		const near = endpointNear(editor, world.x, world.z);
 		if (near) toggleAllConnections(editor, near);

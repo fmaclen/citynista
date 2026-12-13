@@ -1,6 +1,15 @@
 import { curveOf } from '../src/lib/geometry/alignment';
 import { expect, test } from 'bun:test';
-import { AlwaysDepth, BufferGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three';
+import {
+	AlwaysDepth,
+	BufferGeometry,
+	LessEqualDepth,
+	Mesh,
+	MeshBasicMaterial,
+	Raycaster,
+	Scene,
+	Vector3
+} from 'three';
 import { check } from '../src/lib/road-model/checks';
 import { clippedRings, toPath, toRings } from '../src/lib/road-model/clip';
 import type { Material, RoadDescription, Role } from '../src/lib/road-model/description';
@@ -16,7 +25,7 @@ import {
 } from '../src/lib/rendering/road-meshes';
 import { COLOURS } from '../src/lib/rendering/road-palette';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
-import { buildModel, liveShape, readScene } from './model';
+import { buildModel, liveShape, neighbourhood, readScene } from './model';
 
 const area = (tris: number[]) => {
 	let s = 0;
@@ -301,6 +310,48 @@ test('a translated road updates its vertices and culling bounds in the same buff
 	expect(geometry.boundingSphere).toBeNull();
 	geometry.computeBoundingSphere();
 	expect(geometry.boundingSphere!.center.x).toBeCloseTo(x + 100);
+});
+
+test('the signal bars at both crossovers follow the asphalt on each sloping approach', () => {
+	const graph = liveShape(neighbourhood());
+	const three = new Scene();
+	const renderer = new RoadRenderer(three);
+	const nodes = new Set(['node-321', 'node-322']);
+	const roads = new Set([...nodes].flatMap((id) => graph.nodes.get(id)!.connectedSegments));
+	renderer.update(graph, { nodes, roads });
+	three.updateMatrixWorld();
+	for (const id of nodes) {
+		const bars = renderer.scene!.node(id)!.signs.filter((s) => s.kind === 'stop');
+		expect(bars).toHaveLength(2);
+		for (const { a, b } of bars) {
+			const above = new Vector3(a.x, 20, a.y).lerp(new Vector3(b.x, 20, b.y), 0.4);
+			const ray = new Raycaster(above, new Vector3(0, -1, 0));
+			const [paint, road] = ray.intersectObjects<Mesh<BufferGeometry, MeshBasicMaterial>>(
+				three.children
+			);
+			expect(paint.object.material.name).toBe(COLOURS.white);
+			expect(road.object.material.name).toBe(COLOURS.asphalt);
+			expect(paint.point.y - road.point.y).toBeLessThan(0.04);
+		}
+	}
+	renderer.destroy();
+});
+
+test('a flat preview respects an existing bridge without its pavement masking its own paint', () => {
+	const three = new Scene();
+	new RoadRenderer(three, { opacity: 0.45, lift: 0.06 }).update(liveShape(readScene('setbacks')));
+	const layers: Mesh<BufferGeometry, MeshBasicMaterial>[] = [];
+	three.traverse((o) => {
+		if (o instanceof Mesh) layers.push(o);
+	});
+	const asphalt = layers.find((m) => m.material.name === COLOURS.asphalt)!;
+	const paint = layers.find((m) => m.material.name === COLOURS.white)!;
+	expect(asphalt.renderOrder).toBeLessThan(paint.renderOrder);
+	for (const { material } of [asphalt, paint]) {
+		expect(material.depthTest).toBe(true);
+		expect(material.depthFunc).toBe(LessEqualDepth);
+		expect(material.depthWrite).toBe(false);
+	}
 });
 
 test('the renderer paints every layer in one plane, bottom layer first', () => {

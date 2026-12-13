@@ -7,6 +7,7 @@ export interface ModeHandlers {
 	onKeyUp?: (event: KeyboardEvent) => void;
 	onKeyDown?: (event: KeyboardEvent) => void;
 	refresh?: () => void;
+	adjustElevation?: (delta: number) => void;
 	hints?: () => Hint[];
 	cleanup?: () => void;
 }

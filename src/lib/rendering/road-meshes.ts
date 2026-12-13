@@ -51,6 +51,7 @@ export interface Batch {
 	colour: string;
 	level: number;
 	tris: number[];
+	approach?: string;
 }
 
 function fill(ring: Pt[], out: number[]) {
@@ -101,13 +102,13 @@ export function signShapes(sign: Sign): Pt[][] {
 
 type Arrow = Extract<Sign, { kind: 'arrow' }>;
 
-export function paintOf(d: Description, arrow?: (sign: Arrow) => void) {
+export function paintOf(d: Description, drawSign?: (sign: Sign) => void) {
 	const white: Pt[][] = [];
 	const yellow: Pt[][] = [];
 	for (const m of d.markings)
 		paintLine(m.line, m.along, m.dashed, m.colour === 'white' ? white : yellow, m.rhythm);
 	for (const sign of d.signs ?? []) {
-		if (arrow && sign.kind === 'arrow') arrow(sign);
+		if (drawSign) drawSign(sign);
 		else white.push(...signShapes(sign));
 	}
 	return [
@@ -135,14 +136,14 @@ function drawArrow(sign: Arrow, out: number[]) {
 	}
 }
 
-export function trianglesOf(d: Description): Batch[] {
+export function trianglesOf(d: Description, separateApproaches = false): Batch[] {
 	const batches = new Map<string, Batch>();
-	const into = (layer: Layer, colour: string) => {
-		const key = `${layer}|${colour}`;
+	const into = (layer: Layer, colour: string, approach?: string) => {
+		const key = `${layer}|${colour}|${approach ?? ''}`;
 		let b = batches.get(key);
 		if (!b) {
 			const level = LAYERS.indexOf(layer) + RANK.indexOf(colour) / RANK.length;
-			batches.set(key, (b = { layer, colour, level, tris: [] }));
+			batches.set(key, (b = { layer, colour, level, tris: [], approach }));
 		}
 		return b.tris;
 	};
@@ -160,14 +161,18 @@ export function trianglesOf(d: Description): Batch[] {
 				run.rings,
 				run.kind === 'zebra' ? into('zebra', COLOURS.white) : into('refuge', COLOURS.concrete)
 			);
-	const white = into('white', COLOURS.white);
-	for (const p of paintOf(d, (arrow) => drawArrow(arrow, white))) {
-		const out = into(p.colour, COLOURS[p.colour]);
-		// All remaining paint is rectangular, except for triangular yield teeth.
-		for (const [a, b, c, fourth] of p.rings) {
+	const paint = (rings: Ring[], out: number[]) => {
+		for (const [a, b, c, fourth] of rings) {
 			out.push(a.x, a.y, b.x, b.y, c.x, c.y);
 			if (fourth) out.push(a.x, a.y, c.x, c.y, fourth.x, fourth.y);
 		}
-	}
+	};
+	const signs = (sign: Sign) => {
+		const lane = 'lane' in sign ? sign.lane : sign.lanes[0];
+		const out = into('white', COLOURS.white, separateApproaches ? lane.road : undefined);
+		if (sign.kind === 'arrow') drawArrow(sign, out);
+		else paint(signShapes(sign), out);
+	};
+	for (const p of paintOf(d, signs)) paint(p.rings, into(p.colour, COLOURS[p.colour]));
 	return [...batches.values()].filter((b) => b.tris.length > 0);
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
 import type { Segment } from '../core/graph';
 import type { ModeHandlers } from './types';
-import { drawIndex, crosswalkHitAt, nodeHitAt, segmentHitAt } from './picking';
+import { drawIndex, crosswalkHitAt, nodeHitAt, segmentHitAt, roadPoint } from './picking';
 import { splitSegment } from '../core/crossings';
 import {
 	addCrosswalk,
@@ -51,7 +51,8 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		editor.setHoveredSegment(null);
 	};
 
-	const updateTarget = (worldX: number, worldZ: number) => {
+	const updateTarget = (worldX: number, worldZ: number, height: number) => {
+		marker.position.y = outline.position.y = MARKER_Y + height;
 		clear();
 		const index = drawIndex(editor);
 		if (crosswalk) {
@@ -66,7 +67,10 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 			worldX,
 			worldZ,
 			crosswalk ? (s) => carries(s.lanes) : undefined,
-			index
+			index,
+			undefined,
+			height,
+			1
 		);
 		if (!segment || score >= 1) return;
 		const on = roadAt(editor.graph, segment, near.t);
@@ -93,7 +97,7 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 				outline.visible = true;
 			}
 			const ring = shown?.point ?? on.point;
-			marker.position.set(ring.x, MARKER_Y, ring.y);
+			marker.position.set(ring.x, MARKER_Y + height, ring.y);
 			marker.visible = !band;
 			if (!blocked) target = { segment, x: on.line.x, y: on.line.y, t: near.t };
 			return;
@@ -107,20 +111,20 @@ export function setupSplitMode(editor: Editor, crosswalk = false): ModeHandlers 
 		}
 
 		editor.setHoveredSegment(segment.id);
-		marker.position.set(on.point.x, MARKER_Y, on.point.y);
+		marker.position.set(on.point.x, MARKER_Y + height, on.point.y);
 		marker.visible = true;
 		target = { segment, x: on.line.x, y: on.line.y, t: near.t };
 	};
 
 	const onMouseMove = (event: MouseEvent) => {
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		updateTarget(worldPos.x, worldPos.z);
+		const worldPos = roadPoint(editor, event);
+		updateTarget(worldPos.x, worldPos.z, worldPos.height);
 	};
 
 	const onMouseDown = (event: MouseEvent) => {
 		if (event.button !== 0) return;
-		const worldPos = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		updateTarget(worldPos.x, worldPos.z);
+		const worldPos = roadPoint(editor, event);
+		updateTarget(worldPos.x, worldPos.z, worldPos.height);
 		if (!target) return;
 
 		const node = crosswalk

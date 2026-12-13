@@ -1,3 +1,4 @@
+import { heightProfile, nodeHeight } from './elevation';
 import type { Graph, Segment } from './graph';
 import type { End } from '../road-model/model';
 import { roadAt, roadLine } from './road-line';
@@ -6,6 +7,8 @@ import { STEPS } from '../geometry/alignment';
 export interface Measure {
 	kind: 'length' | 'angle' | 'radius' | 'offset';
 	value: number;
+	height?: number;
+	grade?: number;
 	x: number;
 	y: number;
 }
@@ -51,8 +54,10 @@ function cornerAt(graph: Graph, segment: Segment, end: End, reach: number) {
 	const l = Math.hypot(out.x + best.x, out.y + best.y);
 	const into =
 		l < 1e-6 ? { x: -out.y, y: out.x } : { x: (out.x + best.x) / l, y: (out.y + best.y) / l };
+	const height = nodeHeight(graph, node);
 	const measure: Measure = {
 		kind: 'angle',
+		...(height ? { height } : {}),
 		value: Math.round((Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI),
 		x: at.x + into.x * reach,
 		y: at.y + into.y * reach
@@ -72,7 +77,14 @@ export function measureRoads(graph: Graph, segments: Segment[], reach: number) {
 			0
 		);
 		if (length < 1e-4) continue;
-		lengths.push({ kind: 'length', value: metres(length), ...middle.point });
+		const at = heightProfile(graph, segment);
+		const rise = at(1) - at(0);
+		lengths.push({
+			kind: 'length',
+			value: metres(length),
+			...middle.point,
+			...(at(0) || at(1) ? { height: at(0.5), grade: (100 * rise) / length } : {})
+		});
 		for (const end of ['start', 'end'] as const) {
 			const corner = cornerAt(graph, segment, end, reach);
 			if (corner && !corners.has(corner.key)) corners.set(corner.key, corner.measure);

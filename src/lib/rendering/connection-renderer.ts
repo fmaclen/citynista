@@ -53,6 +53,7 @@ export class ConnectionRenderer {
 	private scene: THREE.Scene;
 	private dotGroup: THREE.Group | null = null;
 	private arcGroup: THREE.Group | null = null;
+	private height = 0;
 	private rubber: THREE.Mesh | null = null;
 	private screenSized: ScreenSized;
 	private dots: { ref: LaneRef; group: THREE.Group }[] = [];
@@ -73,16 +74,18 @@ export class ConnectionRenderer {
 
 	show(
 		connections: LaneConnection[],
-		endpoints: { ref: LaneRef; point: Pt; flow: 'in' | 'out' | 'both' }[]
+		endpoints: { ref: LaneRef; point: Pt; flow: 'in' | 'out' | 'both' }[],
+		height = 0
 	) {
 		this.clear();
+		this.height = height;
 		if (connections.length === 0 && endpoints.length === 0) return;
 
 		const arcGroup = new THREE.Group();
 		for (const c of connections) {
 			const curve = arcCurve(c);
 			const mesh = new THREE.Mesh(
-				editorLineGeometry(curve, CONNECTION_Y),
+				editorLineGeometry(curve, CONNECTION_Y + height),
 				c.inactive ? this.inactiveMaterial : this.activeMaterial
 			);
 			mesh.renderOrder = ARC_ORDER;
@@ -97,7 +100,7 @@ export class ConnectionRenderer {
 			// Filled disc = incoming or either way (drag from here), hollow ring =
 			// outgoing.
 			const shape = dotShape(LANE_DOT_PX, endpoint.flow !== 'out' ? 0 : LANE_DOT_PX * RING_INNER);
-			const group = handleObject(shape, endpoint.point, { x: 1, y: 0 }, DOT_Y, DOT_ORDER);
+			const group = handleObject(shape, endpoint.point, { x: 1, y: 0 }, DOT_Y + height, DOT_ORDER);
 			this.screenSized.set(group, LANE_DOT_MAX_RADIUS / LANE_DOT_PX);
 			dotGroup.add(group);
 			this.dots.push({ ref: endpoint.ref, group });
@@ -193,7 +196,10 @@ export class ConnectionRenderer {
 		this.rubberMaterial.color.setHex(
 			state === 'valid' ? VALID_COLOR : state === 'invalid' ? DANGER_COLOR : HANDLE_FILL
 		);
-		const mesh = new THREE.Mesh(editorLineGeometry([from, to], DOT_Y), this.rubberMaterial);
+		const mesh = new THREE.Mesh(
+			editorLineGeometry([from, to], DOT_Y + this.height),
+			this.rubberMaterial
+		);
 		mesh.renderOrder = RUBBER_ORDER;
 		this.scene.add(mesh);
 		this.rubber = mesh;

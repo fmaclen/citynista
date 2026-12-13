@@ -9,6 +9,7 @@ import { nodeRingGeometry } from '../rendering/node-renderer';
 import { DIRECTION_HANDLE, disposeHandleObject, handleObject } from '../rendering/handle-shapes';
 import { getTotalWidth } from '../core/lane-template';
 import { segmentEnds } from '../core/attach';
+import { overlapsRoad, tightTurnAt } from '../core/crossings';
 
 const GHOST_OPACITY = 0.45;
 const GHOST_ELEVATION = 0.06;
@@ -18,11 +19,18 @@ const ARROW_ORDER = 8;
 
 export interface Arrow {
 	at: Pt;
+	height?: number;
 	dir: Pt;
 }
 
 function addArrow(editor: Editor, to: Arrow) {
-	const arrow = handleObject(DIRECTION_HANDLE, to.at, to.dir, ARROW_Y, ARROW_ORDER);
+	const arrow = handleObject(
+		DIRECTION_HANDLE,
+		to.at,
+		to.dir,
+		ARROW_Y + (to.height ?? 0),
+		ARROW_ORDER
+	);
 	editor.sceneManager.screenSized.set(arrow, Infinity);
 	editor.sceneManager.scene.add(arrow);
 	return arrow;
@@ -43,6 +51,7 @@ export function roadGhost(editor: Editor) {
 	const graph = new Graph();
 	const state: NonNullable<Editor['ghost']> = { graph, renderer, arrow: null, blocked: false };
 	editor.ghost = state;
+	let placed: ReturnType<typeof applyEdit> | null = null;
 	let arrows: THREE.Object3D[] = [];
 
 	const point = (to: Arrow[]) => {
@@ -57,10 +66,10 @@ export function roadGhost(editor: Editor) {
 	};
 
 	return {
-		preview(edit: RoadEdit, inspect?: (graph: Graph, road: Segment) => void) {
+		preview(edit: RoadEdit, inspect?: (graph: Graph, road: Segment, roads: Segment[]) => void) {
 			preparePreview(editor, graph, edit);
-			const placed = applyEdit(graph, editor.roadRenderer.derived, edit, (roads) => {
-				if (roads[0]) inspect?.(graph, roads[0]);
+			placed = applyEdit(graph, editor.roadRenderer.derived, edit, (roads) => {
+				if (roads[0]) inspect?.(graph, roads[0], roads);
 			});
 			const roads = new Set(placed.roads);
 			// A path from sidewalk to sidewalk may leave only the zebra.
@@ -71,7 +80,20 @@ export function roadGhost(editor: Editor) {
 		},
 		point,
 		block,
+		tightTurn() {
+			return (
+				placed?.nodes.some(
+					(id) =>
+						tightTurnAt(renderer.derived!, id) &&
+						(!editor.roadRenderer.derived || !tightTurnAt(editor.roadRenderer.derived, id))
+				) ?? false
+			);
+		},
+		overlaps() {
+			return !!placed && overlapsRoad(graph, renderer.derived!, placed.roads);
+		},
 		clear() {
+			placed = null;
 			graph.clear();
 			renderer.clear();
 			point([]);
@@ -116,9 +138,11 @@ export function ghostCursor(editor: Editor) {
 	editor.sceneManager.scene.add(width);
 
 	return {
-		place(at: { x: number; y: number }, snapped: boolean) {
+		place(at: { x: number; y: number }, snapped: boolean, height = 0, explicit = false) {
+			editor.elevationCursor = { x: at.x, y: at.y, height, explicit };
 			const colour = snapped ? SELECT_COLOR : HOVER_COLOR;
 			mesh.visible = true;
+			// The ring and brush footprint mark the ground below the placement point.
 			mesh.position.set(at.x, CURSOR_Y, at.y);
 			material.color.setHex(colour);
 
@@ -129,10 +153,12 @@ export function ghostCursor(editor: Editor) {
 			widthMaterial.color.setHex(colour);
 		},
 		hide() {
+			editor.elevationCursor = null;
 			mesh.visible = false;
 			width.visible = false;
 		},
 		destroy() {
+			editor.elevationCursor = null;
 			editor.sceneManager.scene.remove(mesh, width);
 			editor.sceneManager.screenSized.delete(mesh);
 			mesh.geometry.dispose();

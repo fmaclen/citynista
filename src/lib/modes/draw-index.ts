@@ -8,7 +8,10 @@ import { drawnCrosswalks } from '../core/crosswalks';
 
 // Keep nearby items in graph order: the first wins exact ties. A box tree
 // keeps even a long diagonal road in one leaf, whatever the zoom.
-function nearby<T extends { id: string }>(items: Iterable<T>, bounds: (item: T) => Box | null) {
+export function nearby<T extends { id: string }>(
+	items: Iterable<T>,
+	bounds: (item: T) => Box | null
+) {
 	const entries = [];
 	const order = new Map<string, number>();
 	for (const item of items) {

@@ -72,7 +72,7 @@ export class Drawing {
 				start: cuts.get(endKey({ road: road.id, end: 'start' })) ?? free,
 				end: cuts.get(endKey({ road: road.id, end: 'end' })) ?? free
 			};
-			const key = `${road.key}|${c.start.paint}:${c.start.nose}|${c.end.paint}:${c.end.nose}`;
+			const key = `${road.key}|${c.start.paint}:${c.start.nose}:${c.start.landing}|${c.end.paint}:${c.end.nose}:${c.end.landing}`;
 			const known = this.roads.get(road.id);
 			if (known?.key === key) roads.set(road.id, known);
 			else {

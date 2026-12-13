@@ -16,15 +16,7 @@ import {
 	toRings,
 	union
 } from './clip';
-import {
-	cornersOf,
-	crossingOver,
-	densify,
-	endPoints,
-	nearEnd,
-	STRIPE,
-	stripesOver
-} from './corners';
+import { cornersOf, crossingOver, densify, endPoints, nearEnd, STRIPE } from './corners';
 import { sameLanes } from './defaults';
 import type {
 	Crossing,
@@ -46,6 +38,7 @@ import {
 	linkSides
 } from './ends';
 import {
+	bars,
 	crossSection,
 	curveBetween,
 	cutLine,
@@ -127,7 +120,7 @@ interface Across {
 	signs: Sign[];
 	crossings: Crossing[];
 	approaches: NodeDescription['approaches'];
-	cut: (end: EndInfo) => { carried: boolean; linesOn: boolean; setback: number };
+	cut: (end: EndInfo) => { carried: boolean; linesOn: boolean; setback: number; landing?: number };
 }
 
 const SLIVER = 0.002;
@@ -225,7 +218,13 @@ export function describeJunction(
 		crossings: across.crossings,
 		approaches: across.approaches,
 		cuts: new Map<string, EndCut>(
-			ends.map((e) => [e.key, endCut(junction, e.road, e.ref.end, across.cut(e))])
+			ends.map((e) => {
+				const trim = across.cut(e);
+				const cut = endCut(junction, e.road, e.ref.end, trim);
+				if (trim.landing && e.road.elevated)
+					cut.landing = Math.min(trim.landing + 0.25, e.road.path.length / 2);
+				return [e.key, cut];
+			})
 		),
 		faults
 	};
@@ -315,32 +314,53 @@ function barsAlong(
 	return [...mine.map(own.roadBar), ...between.map(own.bar), ...theirs.map(other.roadBar)];
 }
 
-function zebra(route: Route, over: Paths, driving: Route[], faults: Pt[]) {
-	const stripes = over.flatMap((piece) => {
-		const pts = fromPath(piece);
-		const middle = {
-			x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
-			y: pts.reduce((s, p) => s + p.y, 0) / pts.length
-		};
-		let near: { at: Pt; along: Pt; d: number } | null = null;
-		for (const { curve } of driving)
-			curve.points.forEach((q, k) => {
-				const d = dist(q, middle);
-				if (near && near.d <= d) return;
-				const [a, b] = [curve.points[Math.max(0, k - 1)], curve.points[k + 1] ?? q];
-				const l = dist(a, b) || 1;
-				near = { at: q, along: { x: (b.x - a.x) / l, y: (b.y - a.y) / l }, d };
-			});
-		const lane = near as { at: Pt; along: Pt } | null;
-		return lane ? stripesOver(pts, lane.at, lane.along, { x: -lane.along.y, y: lane.along.x }) : [];
-	});
+// At a shallow merge, stripes parallel to traffic stretch almost the full
+// length of the crossing. Space them along the walking path instead.
+function zebra({ curve }: Route, over: Paths, faults: Pt[]) {
 	return crossingOver(
-		`${laneKey(route.curve.from.ref)}~${laneKey(route.curve.to.ref)}`,
-		route.curve.points,
+		`${laneKey(curve.from.ref)}~${laneKey(curve.to.ref)}`,
+		curve.points,
 		over,
-		union(stripes),
+		bars(curve.points, Math.max(...curve.widths)),
 		faults
 	);
+}
+
+// A barrier needs a continuous deck even when an outside lane or
+// sidewalk has no onward connection. Taper the extra width to the
+// corresponding edge without inventing a route.
+function deckEdges(a: EndInfo, b: EndInfo, joined: Set<LaneEnd>, faults: Pt[]) {
+	const surfaces: Ground[] = [];
+	for (const left of [true, false]) {
+		const side = (end: EndInfo, into: boolean) => {
+			const forward = (end.ref.end === 'end') === into;
+			const low = forward === left;
+			const lanes = low ? end.lanes : end.lanes.slice().reverse();
+			const first = lanes.findIndex((l) => joined.has(l));
+			const edge = lanes[0];
+			const at = low ? edge.left : edge.right;
+			return {
+				outer: lanes.slice(0, first).reverse(),
+				collapsed: { ...edge, left: at, right: at }
+			};
+		};
+		const x = side(a, true),
+			y = side(b, false);
+		for (let i = 0; i < Math.max(x.outer.length, y.outer.length); i++) {
+			const lane = x.outer[i] ?? y.outer[i];
+			const from = x.outer[i] ?? x.collapsed;
+			const to = y.outer[i] ?? y.collapsed;
+			const edges = laneEdges({ end: a, lane: from }, { end: b, lane: to }, TAPER.STEPS);
+			surfaces.push({
+				// The strip beyond the last walkable section belongs to the
+				// shoulder, even when it shares the sidewalk's material.
+				role: isRoadway(lane.lane) ? 'lane' : 'verge',
+				material: lane.lane.material,
+				shape: ribbonOf(edges.left, edges.right, faults)
+			});
+		}
+	}
+	return surfaces;
 }
 
 // Connect corresponding lane edges first. Clip overlapping bands before assigning the remaining pavement.
@@ -404,9 +424,6 @@ function lanesAcross(
 	const sum = (paths: Paths) => paths.reduce((total, q) => total + areaOf(q), 0);
 	const cars = union([...bands.filter((b) => b.car).map(shapeOf), ...seams.map(toPath)]);
 	// Where a vehicle path cuts a walkway, the shared patch becomes a zebra crossing.
-	const driving = routes.filter(
-		(r) => r.curve.from.lane.role === 'vehicle' && r.fromEnd !== r.toEnd
-	);
 	const crossings: Crossing[] = [];
 	for (const r of walked) {
 		const from = { end: r.fromEnd, lane: r.curve.from };
@@ -415,7 +432,7 @@ function lanesAcross(
 		const ground = laneEdges(x, y, steps);
 		const over = intersect([toPath([...ground.left, ...[...ground.right].reverse()])], cars);
 		if (sum(over) <= SHARED) continue;
-		crossings.push(zebra(r, over, driving, faults));
+		crossings.push(zebra(r, over, faults));
 	}
 	const bodies = crossings.flatMap((c) => c.body);
 	const clear = (m: (typeof lines)[number]): Marking[] => {
@@ -473,6 +490,11 @@ function lanesAcross(
 		surfaces.push(ground);
 	}
 
+	if (ends.length === 2 && ends.some((e) => e.road.elevated)) {
+		for (const { a, b, lanes } of between.values())
+			surfaces.push(...deckEdges(a, b, lanes, faults));
+	}
+
 	const signs: Sign[] = [];
 	for (const e of ends)
 		for (const l of e.lanes) {
@@ -517,7 +539,7 @@ function roadsMeeting(
 	for (const [a, facing] of carriedRoads(ends, resolved, free)) {
 		if (carry(a, ends, facing, resolved, out)) {
 			carriedEnds.add(a.key);
-			for (const e of facing) carriedEnds.add(e.key);
+			for (const e of facing) if (free(e)) carriedEnds.add(e.key);
 		}
 	}
 	const linesOn = new Set<string>();
@@ -643,14 +665,7 @@ function roadsMeeting(
 		extra.push(...subtract(strip, asphalt));
 		const over = subtract(intersect(strip, asphalt), union(across));
 		if (over.reduce((area, path) => area + areaOf(path), 0) <= SHARED) continue;
-		crossings.push(
-			zebra(
-				route,
-				over,
-				resolved.filter((r) => r.travel),
-				faults
-			)
-		);
+		crossings.push(zebra(route, over, faults));
 		across.push(...over);
 	}
 
@@ -709,7 +724,8 @@ function roadsMeeting(
 		cut: (e) => ({
 			carried: carriedEnds.has(e.key),
 			linesOn: linesOn.has(e.key),
-			setback: setbackOf(e)
+			setback: setbackOf(e),
+			landing: crossDepth.get(e.key)
 		})
 	};
 }

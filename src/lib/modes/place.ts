@@ -5,6 +5,8 @@ import { setControlPoint, Graph } from '../core/graph';
 import { commitEdit, originAt, type RoadEdit } from './placement';
 import { mapJunction } from '../core/junction-data';
 import { remap } from '../core/anchors';
+import { hasLowClearance } from '../core/crossings';
+import { nodeHeight } from '../core/elevation';
 import { closestOnRoad, nodePoint, type Pt } from '../core/road-line';
 import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
 import { SELECT_COLOR } from '../rendering/editor-palette';
@@ -46,7 +48,7 @@ export function layPaste(graph: Graph, clipboard: SegmentClipboard, placement: P
 			continue;
 		}
 		const at = translatedNode(snapshot, placement.translation);
-		nodeIds.set(snapshot.id, graph.createNode(at.x, at.y).id);
+		nodeIds.set(snapshot.id, graph.createNode(at.x, at.y, snapshot.height).id);
 	}
 	const origin = (id: string, value?: Pt) =>
 		snappedAt && placement.snap?.clipboardNodeId === id
@@ -106,12 +108,17 @@ export function setupPlaceMode(editor: Editor) {
 		.filter((node) => !node.crosswalk)
 		.map((node) => ({
 			node,
+			height: nodeHeight(source, node),
 			point: nodePoint(source, node),
 			lanes: node.connectedSegments.flatMap((id) => source.segments.get(id)!.lanes)
 		}));
 	const centroid = ends.reduce(
-		(sum, { node }) => ({ x: sum.x + node.x / ends.length, y: sum.y + node.y / ends.length }),
-		{ x: 0, y: 0 }
+		(sum, { node, height }) => ({
+			x: sum.x + node.x / ends.length,
+			y: sum.y + node.y / ends.length,
+			height: sum.height + height / ends.length
+		}),
+		{ x: 0, y: 0, height: 0 }
 	);
 	const hull: Pt[] = [...clipboard.nodes, ...ends.map((e) => e.point)];
 	let reach = 0;
@@ -132,14 +139,18 @@ export function setupPlaceMode(editor: Editor) {
 	const markerGeometry = nodeRingGeometry();
 	const crossingMarkers: THREE.Mesh[] = [];
 	const proposal = (event: MouseEvent): RoadEdit => {
-		const { x, z } = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
+		const { x, z } = editor.sceneManager.screenToWorld(
+			event.clientX,
+			event.clientY,
+			centroid.height
+		);
 		const base = { dx: x - centroid.x, dy: z - centroid.y };
 		let translation = base;
 		let snap: PlacementSnap | null = null;
 		let best = 1;
 		for (const end of ends) {
 			const at = translatedNode(end.point, base);
-			const { node, score } = endpointAt(editor, at, end.lanes);
+			const { node, score } = endpointAt(editor, at, end.lanes, end.height);
 			if (!node || score >= best) continue;
 			const p = nodePoint(editor.graph, node);
 			best = score;
@@ -166,17 +177,24 @@ export function setupPlaceMode(editor: Editor) {
 		crossingMarkers.length = 0;
 	};
 
-	const onMouseMove = (event: MouseEvent) => {
+	const preview = (event: MouseEvent) => {
 		clearCrossingMarkers();
-		const crossings = ghost.preview(proposal(event));
+		const edit = proposal(event);
+		let blocked = false;
+		const crossings = ghost.preview(edit, (graph, _, roads) => {
+			blocked = hasLowClearance(graph, roads);
+		});
+		ghost.block(blocked);
+		if (blocked) return null;
 		for (const crossing of crossings) {
 			const marker = new THREE.Mesh(markerGeometry, markerMaterial);
 			marker.rotation.x = -Math.PI / 2;
-			marker.position.set(crossing.x, MARKER_Y, crossing.y);
+			marker.position.set(crossing.x, MARKER_Y + crossing.height, crossing.y);
 			editor.sceneManager.scene.add(marker);
 			editor.sceneManager.screenSized.set(marker, Infinity);
 			crossingMarkers.push(marker);
 		}
+		return edit;
 	};
 
 	const finish = () => {
@@ -185,7 +203,9 @@ export function setupPlaceMode(editor: Editor) {
 	};
 	const onMouseDown = (event: MouseEvent) => {
 		if (event.button !== 0 || event.altKey) return;
-		commitEdit(editor, proposal(event));
+		const edit = preview(event);
+		if (!edit) return;
+		commitEdit(editor, edit);
 		finish();
 	};
 	const onKeyDown = (event: KeyboardEvent) => {
@@ -200,5 +220,12 @@ export function setupPlaceMode(editor: Editor) {
 		markerMaterial.dispose();
 	};
 
-	return { onMouseDown, onMouseMove, onKeyDown, cleanup };
+	return {
+		onMouseDown,
+		onMouseMove(event: MouseEvent) {
+			preview(event);
+		},
+		onKeyDown,
+		cleanup
+	};
 }

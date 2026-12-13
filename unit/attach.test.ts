@@ -307,6 +307,12 @@ test('a shallow merge clears the sidewalk inside its junction', () => {
 	const node = scene.node('m')!;
 	expect(node.crossings).toHaveLength(1);
 	expect(node.crossings[0].runs.map((r) => r.kind)).toEqual(['zebra']);
+	// The sidewalk runs north-south. Each stripe spans it without stretching
+	// lengthwise up the ramp, even though vehicles merge almost parallel to it.
+	for (const ring of node.crossings[0].runs[0].rings) {
+		const y = ring.map((p) => p.y);
+		expect(Math.max(...y) - Math.min(...y)).toBeLessThanOrEqual(0.5);
+	}
 	expect(check(scene)).toEqual([]);
 });
 

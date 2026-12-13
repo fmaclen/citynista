@@ -39,6 +39,8 @@ export interface Road {
 	// Pieces split from the same road retain their lane identities.
 	alignmentId?: string;
 	path: RoadPath;
+	elevated?: true;
+	sloped?: true;
 	// Lane order and positive offsets run to the right in drawing direction.
 	lanes: Lane[];
 	// Lateral offset at the start, in metres.

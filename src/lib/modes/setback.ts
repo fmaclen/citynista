@@ -1,3 +1,4 @@
+import { heightAlong } from '../core/elevation';
 import type { Editor } from '../editor.svelte';
 import { nodePoint, roadLine, type Pt } from '../core/road-line';
 import { TAPER_HANDLE, hitsHandle } from '../rendering/handle-shapes';
@@ -8,6 +9,7 @@ export interface SetbackHandle {
 	segmentId: string;
 	node: Pt;
 	handle: Pt;
+	height: number;
 	dir: Pt;
 	centerline: Pt[];
 }
@@ -46,6 +48,7 @@ export function setbackHandles(editor: Editor) {
 	if (!node || !limits || !spans) return null;
 	const handles: SetbackHandle[] = [];
 	const guides: [Pt, Pt][] = [];
+	const guideHeights: number[] = [];
 	const ring = nodePoint(editor.graph, node);
 	for (const segmentId of node.connectedSegments) {
 		const segment = editor.graph.segments.get(segmentId);
@@ -57,6 +60,8 @@ export function setbackHandles(editor: Editor) {
 		const trim = atStart ? span.d0 : span.total - span.d0 - span.length;
 		const reach = Math.max(trim, HANDLE_REACH);
 		const end = pointAlong(centerline, trim);
+		const height = heightAlong(editor.graph, segment);
+		guideHeights.push(height(atStart ? trim : span.total - trim));
 		const along = directionAlong(centerline, trim);
 		const half = segment.totalWidth / 2;
 		guides.push([
@@ -64,18 +69,22 @@ export function setbackHandles(editor: Editor) {
 			{ x: end.x + along.y * half, y: end.y - along.x * half }
 		]);
 		const at = centerline[0];
-		if (Math.hypot(ring.x - at.x, ring.y - at.y) > half) guides.push([ring, at]);
+		if (Math.hypot(ring.x - at.x, ring.y - at.y) > half) {
+			guides.push([ring, at]);
+			guideHeights.push(node.height);
+		}
 		handles.push({
 			index: handles.length,
 			nodeId: node.id,
 			segmentId,
 			node: centerline[0],
 			handle: pointAlong(centerline, reach),
+			height: height(atStart ? reach : span.total - reach),
 			dir: directionAlong(centerline, reach),
 			centerline
 		});
 	}
-	return { handles, guides };
+	return { handles, guides, guideHeights };
 }
 
 export function setbackHandleAt(editor: Editor, worldX: number, worldZ: number) {
@@ -140,5 +149,4 @@ export function dragSetback(
 		setbacks[road] = Math.min(max, Math.max(min, bestArc));
 	}
 	node.junction = { ...node.junction, setbacks };
-	editor.rebuildRoads();
 }

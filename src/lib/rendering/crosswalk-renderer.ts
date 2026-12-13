@@ -62,8 +62,14 @@ export class CrosswalkRenderer {
 		return this.outlines.flatMap((o) => (o.key ? [{ key: o.key, tone: o.tone }] : []));
 	}
 
-	show(slot: 'hover' | 'selected', cw: { key: string; corners: Pt[] } | null, tone?: NodeTone) {
+	show(
+		slot: 'hover' | 'selected',
+		cw: { key: string; corners: Pt[] } | null,
+		tone?: NodeTone,
+		height = 0
+	) {
 		const o = this.outlines.find((x) => x.slot === slot)!;
+		o.mesh.position.y = NODE_Y_OFFSET + height;
 		o.key = cw?.key ?? null;
 		o.corners = cw?.corners ?? null;
 		o.tone = tone ?? slot;

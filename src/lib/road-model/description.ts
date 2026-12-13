@@ -60,6 +60,8 @@ export interface LanePath {
 }
 
 export interface EndCut {
+	// A crosswalk can run past the junction onto the adjoining road.
+	landing?: number;
 	paint: number;
 	nose: number | null;
 }

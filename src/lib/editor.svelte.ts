@@ -3,6 +3,7 @@ import { getContext, setContext, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { fromPage } from './utils';
 import { Graph } from './core/graph';
+import { heightAt, nodeHeight } from './core/elevation';
 import { CityStore, loadExample } from './core/city-store';
 import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } from './core/types';
 import {
@@ -135,6 +136,9 @@ export class Editor {
 	litHandle: { ref: HandleRef; state: HandleState } | null = null;
 	crosswalkPreview: { band: { x: number; y: number }[] | null; blocked: boolean } | null = null;
 	readout = $state.raw<Measure[]>([]);
+	elevationCursor = $state.raw<{ x: number; y: number; height: number; explicit: boolean } | null>(
+		null
+	);
 	connectorNodeId: string | null = null;
 	connectorEndpoints: ConnectorEndpoint[] = [];
 	controlBadges = $state<{ key: string; control: Control; x: number; y: number }[]>([]);
@@ -205,6 +209,22 @@ export class Editor {
 		void this.handled;
 		return this.modeHandlers?.hints?.() ?? [];
 	});
+	elevationNodes = $derived.by(() => {
+		void this.graphRevision;
+		const ids = new SvelteSet(this.selectedNodes);
+		for (const id of this.selectedSegments) {
+			const road = this.graph.segments.get(id);
+			if (road) ids.add(road.startNodeId).add(road.endNodeId);
+		}
+		return [...ids].flatMap((id) => {
+			const node = this.graph.nodes.get(id);
+			return node && !node.joined && !node.crosswalk ? [node] : [];
+		});
+	});
+	private lastPointer: { x: number; y: number } | null = null;
+	get drawPointer() {
+		return this.lastPointer ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+	}
 	cameraMoved = $state(false);
 	pressedOnCanvas = false;
 	private readonly handleKeyUp = (e: KeyboardEvent) => {
@@ -266,6 +286,7 @@ export class Editor {
 		this.roadRenderer = new RoadRenderer(scene);
 		scene.background = new THREE.Color(COLOURS.ground);
 		this.selectionRenderer = new SelectionRenderer(
+			this.graph,
 			scene,
 			screenSized,
 			this.sceneManager.beforeFrame
@@ -280,7 +301,11 @@ export class Editor {
 			if (now === wpp) return;
 			wpp = now;
 			this.selectionRenderer.resizeGuides(now);
-			if (this.selectedCrosswalk) this.widthRenderer.show(widthHandles(this));
+			if (this.selectedCrosswalk)
+				this.widthRenderer.show(
+					widthHandles(this),
+					this.heightOf(this.crosswalks.find((c) => c.key === this.selectedCrosswalk)?.node)
+				);
 		});
 		this.connectionRenderer = new ConnectionRenderer(scene, screenSized);
 
@@ -782,15 +807,25 @@ export class Editor {
 		return [...drawnCrosswalks(derived), ...mouthZebras(scene)];
 	});
 
+	heightOf(id: string | null | undefined) {
+		const node = id && this.graph.nodes.get(id);
+		return node ? nodeHeight(this.graph, node) : 0;
+	}
+
 	private refreshCrosswalks() {
 		const list = this.selectedCrosswalk || this.hoveredCrosswalk ? this.crosswalks : [];
 		const find = (key: string | null) => list.find((cw) => cw.key === key) ?? null;
 		const selected = find(this.selectedCrosswalk);
 		this.selectedCrosswalk = selected?.key ?? null;
 		const hovered = this.hoveredCrosswalk === selected?.key ? null : find(this.hoveredCrosswalk);
-		this.crosswalkRenderer.show('selected', selected);
-		this.widthRenderer.show(widthHandles(this));
-		this.crosswalkRenderer.show('hover', hovered, this.mode === 'bulldoze' ? 'danger' : 'hover');
+		this.crosswalkRenderer.show('selected', selected, undefined, this.heightOf(selected?.node));
+		this.widthRenderer.show(widthHandles(this), this.heightOf(selected?.node));
+		this.crosswalkRenderer.show(
+			'hover',
+			hovered,
+			this.mode === 'bulldoze' ? 'danger' : 'hover',
+			this.heightOf(hovered?.node)
+		);
 	}
 
 	selectCrosswalk(key: string | null) {
@@ -820,12 +855,14 @@ export class Editor {
 
 		// Camera gestures are consumed first. Listen on window so releasing over a panel ends the drag.
 		canvas.addEventListener('mousedown', (e) => {
+			this.lastPointer = { x: e.clientX, y: e.clientY };
 			if (this.sceneManager.isCameraPanning()) return;
 			this.pressedOnCanvas = true;
 			this.modeHandlers?.onMouseDown?.(e);
 			this.handledInput();
 		});
 		canvas.addEventListener('mousemove', (e) => {
+			this.lastPointer = { x: e.clientX, y: e.clientY };
 			if (this.sceneManager.isCameraPanning()) return this.cameraDragged();
 			if (this.modeHandlers?.onMouseMove?.(e) !== false) this.handledInput();
 		});
@@ -903,12 +940,23 @@ export class Editor {
 			// the lane panel or other UI controls.
 			this.boundKeyDown = (e) => {
 				if (!fromPage(e)) return;
+				if (
+					(e.key === 'PageUp' || e.key === 'PageDown') &&
+					this.modeHandlers?.adjustElevation &&
+					(this.building || this.elevationNodes.length)
+				) {
+					e.preventDefault();
+					this.modeHandlers.adjustElevation(e.key === 'PageUp' ? 1 : -1);
+					this.handledInput();
+					return;
+				}
 				handler(e);
 				this.handledInput();
 			};
 			window.addEventListener('keydown', this.boundKeyDown);
 			window.addEventListener('keyup', this.handleKeyUp);
 		}
+		if (this.building && this.lastPointer) this.modeHandlers?.refresh?.();
 		this.handledInput();
 	}
 
@@ -937,8 +985,10 @@ export class Editor {
 		const shown = setbackHandles(this);
 		this.currentTaperHandles = shown?.handles ?? [];
 		if (shown) {
-			this.taperRenderer.show(shown.handles.map((h) => ({ at: h.handle, dir: h.dir })));
-			this.guideRenderer.show(shown.guides);
+			this.taperRenderer.show(
+				shown.handles.map((h) => ({ at: h.handle, dir: h.dir, height: h.height }))
+			);
+			this.guideRenderer.show(shown.guides, shown.guideHeights);
 		} else {
 			this.taperRenderer?.clear();
 			this.guideRenderer?.clear();
@@ -1061,7 +1111,11 @@ export class Editor {
 	refreshOffsetHandle() {
 		this.currentOffsetHandle = this.sceneManager ? offsetHandle(this) : null;
 		const h = this.currentOffsetHandle;
-		if (h) this.offsetRenderer?.show([{ at: h.point, dir: h.normal }]);
+		if (h)
+			this.offsetRenderer?.show(
+				[{ at: h.point, dir: h.normal }],
+				heightAt(this.graph, this.graph.segments.get(h.segmentId)!, 0.25)
+			);
 		else this.offsetRenderer?.clear();
 	}
 

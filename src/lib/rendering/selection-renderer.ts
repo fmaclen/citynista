@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { Segment } from '../core/graph';
+import { heightProfile } from '../core/elevation';
+import type { Graph, Segment } from '../core/graph';
 import { GuideRenderer, type FrameHooks } from './guide-renderer';
 import { shownAt, shownLine, type Pt } from '../core/road-line';
 import {
@@ -76,6 +77,7 @@ function guideEnd(control: Pt, end: Pt, ring: Pt) {
 }
 
 function buildRibbonGeometry(
+	graph: Graph,
 	segment: Segment,
 	startNode: Pt,
 	endNode: Pt,
@@ -84,7 +86,8 @@ function buildRibbonGeometry(
 	y: number,
 	geometry = new THREE.BufferGeometry()
 ) {
-	const steps = segment.hasControlPoint ? CURVE_SAMPLES : 1;
+	const height = heightProfile(graph, segment);
+	const steps = segment.hasControlPoint || height(0) !== height(1) ? CURVE_SAMPLES : 1;
 	const line = shownLine(segment, startNode, endNode, steps);
 	const positions = editPositions(geometry, (steps + 1) * 2, () => {
 		const indices: number[] = [];
@@ -92,8 +95,8 @@ function buildRibbonGeometry(
 		return indices;
 	});
 	for (const [i, { x, y: z, normal: n }] of line.entries()) {
-		positions.setXYZ(i * 2, x + n.x * hi, y, z + n.y * hi);
-		positions.setXYZ(i * 2 + 1, x + n.x * lo, y, z + n.y * lo);
+		positions.setXYZ(i * 2, x + n.x * hi, y + height(i / steps), z + n.y * hi);
+		positions.setXYZ(i * 2 + 1, x + n.x * lo, y + height(i / steps), z + n.y * lo);
 	}
 	return geometry;
 }
@@ -115,6 +118,7 @@ function createHighlight(color: number, opacity = HIGHLIGHT_OPACITY): Highlight 
 }
 
 function updateHighlight(
+	graph: Graph,
 	highlight: Highlight,
 	segment: Segment,
 	startNode: Pt,
@@ -124,6 +128,7 @@ function updateHighlight(
 	const halfWidth = segment.totalWidth / 2 + RIBBON_MARGIN;
 
 	buildRibbonGeometry(
+		graph,
 		segment,
 		startNode,
 		endNode,
@@ -159,7 +164,12 @@ export class SelectionRenderer {
 		side: THREE.DoubleSide
 	});
 
-	constructor(scene: THREE.Scene, screenSized: ScreenSized, beforeFrame: FrameHooks) {
+	constructor(
+		private graph: Graph,
+		scene: THREE.Scene,
+		screenSized: ScreenSized,
+		beforeFrame: FrameHooks
+	) {
 		this.scene = scene;
 		this.offsetGuides = new GuideRenderer(scene, beforeFrame, 0.8, 0.75);
 		this.screenSized = screenSized;
@@ -183,7 +193,7 @@ export class SelectionRenderer {
 		}
 
 		this.hover.material.color.setHex(danger ? DANGER_COLOR : HOVER_COLOR);
-		updateHighlight(this.hover, segment, startNode, endNode, HOVER_Y);
+		updateHighlight(this.graph, this.hover, segment, startNode, endNode, HOVER_Y);
 		this.hover.ribbon.visible = true;
 	}
 
@@ -206,7 +216,7 @@ export class SelectionRenderer {
 				this.refused.set(segment.id, highlight);
 				this.scene.add(highlight.ribbon);
 			}
-			updateHighlight(highlight, segment, from, to, REFUSED_Y);
+			updateHighlight(this.graph, highlight, segment, from, to, REFUSED_Y);
 		}
 	}
 
@@ -265,7 +275,7 @@ export class SelectionRenderer {
 			visual.reach = reach;
 		}
 
-		updateHighlight(visual.fill, segment, startNode, endNode, SELECT_Y);
+		updateHighlight(this.graph, visual.fill, segment, startNode, endNode, SELECT_Y);
 
 		const lit = laneIndex === null ? undefined : segment.lanes[laneIndex];
 		visual.lane.visible = lit !== undefined || edgeIndex !== null;
@@ -274,6 +284,7 @@ export class SelectionRenderer {
 				-segment.totalWidth / 2 +
 				segment.lanes.slice(0, edgeIndex ?? laneIndex ?? 0).reduce((sum, l) => sum + l.width, 0);
 			buildRibbonGeometry(
+				this.graph,
 				segment,
 				startNode,
 				endNode,
@@ -284,9 +295,11 @@ export class SelectionRenderer {
 			);
 		}
 
-		editorLineGeometry(guide, GUIDE_Y, visual.handles.geometry);
+		const height = heightProfile(this.graph, segment);
+		const levels = [...start.map(() => height(0)), height(0.5), ...end.map(() => height(1))];
+		editorLineGeometry(guide, GUIDE_Y, visual.handles.geometry, levels);
 		this.fitGuide(visual);
-		visual.control.position.set(handle.x, CONTROL_Y, handle.y);
+		visual.control.position.set(handle.x, CONTROL_Y + height(0.5), handle.y);
 	}
 
 	// The curve controls would cover the old edge as it crosses the center.
@@ -315,7 +328,7 @@ export class SelectionRenderer {
 			ribbon.geometry.dispose();
 		}
 		this.joined = roads.map(({ segment, startNode, endNode, lanes, lo, hi }) => {
-			const geometry = buildRibbonGeometry(segment, startNode, endNode, lo, hi, LANE_Y);
+			const geometry = buildRibbonGeometry(this.graph, segment, startNode, endNode, lo, hi, LANE_Y);
 			const ribbon = new THREE.Mesh(geometry, this.laneMaterial);
 			ribbon.renderOrder = FILL_RENDER_ORDER;
 			this.scene.add(ribbon);

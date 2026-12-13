@@ -15,11 +15,11 @@ export function frameHooks(): FrameHooks {
 	return new Set();
 }
 
-function dashes(lines: Point[][], wpp: number, grow: number) {
+function dashes(lines: Point[][], wpp: number, grow: number, heights: number[]) {
 	const positions: number[] = [];
 	const half = (WIDTH_PX / 2 + grow) * wpp;
 	const period = (DASH_PX + GAP_PX) * wpp;
-	for (const line of lines) {
+	for (const [index, line] of lines.entries()) {
 		// Carry the dash phase across samples of a curve.
 		let along = 0;
 		for (let i = 1; i < line.length; i++) {
@@ -41,7 +41,8 @@ function dashes(lines: Point[][], wpp: number, grow: number) {
 					[q.x + n.x, q.y + n.y],
 					[p.x + n.x, p.y + n.y]
 				];
-				for (const i of [0, 1, 2, 0, 2, 3]) positions.push(c[i][0], Y, c[i][1]);
+				for (const i of [0, 1, 2, 0, 2, 3])
+					positions.push(c[i][0], Y + (heights[index] ?? 0), c[i][1]);
 			}
 			along += length;
 		}
@@ -55,6 +56,7 @@ export class GuideRenderer {
 	private scene: THREE.Object3D;
 	private beforeFrame: FrameHooks;
 	private lines: Point[][] = [];
+	private heights: number[] = [];
 	private wpp = 0;
 	private outline: THREE.Mesh;
 	private fill: THREE.Mesh;
@@ -93,7 +95,7 @@ export class GuideRenderer {
 			[this.fill, 0]
 		] as const) {
 			mesh.geometry.dispose();
-			mesh.geometry = dashes(this.lines, wpp, grow);
+			mesh.geometry = dashes(this.lines, wpp, grow, this.heights);
 		}
 	}
 
@@ -101,7 +103,8 @@ export class GuideRenderer {
 		return this.lines;
 	}
 
-	show(lines: Point[][]) {
+	show(lines: Point[][], heights: number[] = []) {
+		this.heights = heights;
 		this.lines = lines;
 		this.wpp = 0;
 		this.outline.visible = this.fill.visible = lines.length > 0;

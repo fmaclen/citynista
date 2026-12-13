@@ -2,6 +2,7 @@
 // set() so a change of host moves both the forward and reverse references.
 
 import type { Graph, Node, Segment } from './graph';
+import { nodeHeight } from './elevation';
 import { closestOnRoad, crosswalkAt, roadAt, sidewalkOn, type Drawn } from './road-line';
 import type { CrosswalkData, JoinData } from './types';
 
@@ -29,6 +30,8 @@ export function loose(graph: Graph, node: Node) {
 export class Anchors {
 	private by = new Map<string, Set<Node>>();
 
+	constructor(private readonly graph: Graph) {}
+
 	adopt(node: Node) {
 		this.track(node, [], hostsOf(node));
 	}
@@ -38,6 +41,8 @@ export class Anchors {
 
 	set(node: Node, updates: Refs) {
 		const before = hostsOf(node);
+		if (node.joined && 'joined' in updates && !updates.joined)
+			node.height = nodeHeight(this.graph, node);
 		Object.assign(node, updates);
 		this.track(node, before, hostsOf(node));
 	}

@@ -5,7 +5,8 @@ import { setControlPoint, type Segment, type Node, type Graph } from '../core/gr
 import type { JoinData, Lane } from '../core/types';
 import { getTotalWidth, laneLayout, oneWay, reverseLanes } from '../core/lane-template';
 import { applyParallel, laneCentre, traceRoad } from '../core/parallel';
-import { splitSegment } from '../core/crossings';
+import { CLEARANCE, heightAt, nodeHeight } from '../core/elevation';
+import { hasLowClearance, splitSegment } from '../core/crossings';
 import { CORNER_PX, measureRoads } from '../core/measure';
 import { folded, nodePoint, roadAt, type Pt } from '../core/road-line';
 import { segmentEnds, attachToEdge } from '../core/attach';
@@ -32,8 +33,7 @@ interface Edge {
 
 type Way = 'leave' | 'arrive';
 
-type SnapResult = Pt &
-	(
+type SnapResult = Pt & { height: number } & (
 		| { kind: 'node'; nodeId: string; edge: Edge | null }
 		| { kind: 'segment'; segment: Segment; t: number; line: Pt; edge: Edge | null }
 		| { kind: 'free'; edge?: undefined }
@@ -88,6 +88,10 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	let startNodeId: string | null = editor.takeDrawAnchor();
 	// Whether the first click cut a road to start from (undone on cancel).
 	let cutForStart = false;
+	const initial = startNodeId && editor.graph.nodes.get(startNodeId);
+	let height = initial ? nodeHeight(editor.graph, initial) : 0;
+	let explicitHeight = false;
+	let cursorHeight = height;
 	let startAt: Pt | null = null;
 
 	// Whether the last road laid in this chain runs forward (one-way only):
@@ -96,17 +100,16 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	let chainFree: string[] = [];
 	let shiftHeld = false;
 	let freeHeld = false;
+	let freeStart = false;
 	// F mirrors the pending road's curve to the other side of its chord,
 	// until the next click.
 	let flipped = false;
-	let lastWorld: { x: number; z: number } | null = null;
 	let chained = false;
 	let pending: {
 		snapped: boolean;
 		curved: boolean;
 		parallel?: boolean;
-		blocked?: boolean;
-		conflict?: boolean;
+		warning?: string;
 	} | null = null;
 
 	const ghost = roadGhost(editor);
@@ -272,7 +275,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const b = editor.graph.nodes.get(segment.endNodeId);
 		const chord = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
 		const inset = inward && chord > 0 ? Math.min((LANE_ARROW_PX * wpp) / chord, 0.5) : 0;
-		const marked = roadAt(editor.graph, segment, t < 0.5 ? t + inset : t - inset) ?? at;
+		const mark = t < 0.5 ? t + inset : t - inset;
+		const marked = roadAt(editor.graph, segment, mark) ?? at;
 		return {
 			point,
 			tangent: at.tangent,
@@ -290,7 +294,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 						x: marked.point.x + marked.normal.x * o,
 						y: marked.point.y + marked.normal.y * o
 					};
-					return dir ? [{ at: on, dir }] : [];
+					return dir ? [{ at: on, dir, height: heightAt(editor.graph, segment, mark) }] : [];
 				})
 			}
 		};
@@ -315,46 +319,80 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const node = startNodeId === null ? undefined : editor.graph.nodes.get(startNodeId);
 		return node && startAt ? nodeAttach(node, startAt.x, startAt.y, toward, true) : null;
 	};
-	const resolveTarget = (p: Pt, start: (Pt & { id: string }) | null): SnapResult => {
-		if (!freeHeld) {
-			const brush = editor.activeBrush?.lanes ?? [];
-			const from = start ? (startPlace(null)?.point ?? start) : null;
+	const resolveTarget = (start: (Pt & { id: string }) | null): { p: Pt; target: SnapResult } => {
+		const brush = editor.activeBrush?.lanes ?? [];
+		const from = start ? (startPlace(null)?.point ?? start) : null;
+		const snapAt = (p: Pt, level: number, tolerance = 0.01): SnapResult | null => {
 			const onNode = (n: Node): SnapResult => ({
 				kind: 'node',
 				nodeId: n.id,
+				height: nodeHeight(editor.graph, n),
 				...nodePoint(editor.graph, n),
 				edge: nodeAttach(n, p.x, p.y, from, !from)
 			});
-			const { node, foot } = endpointAt(editor, p, brush, getTotalWidth(brush));
+			const { node, foot } = endpointAt(
+				editor,
+				p,
+				brush,
+				level,
+				getTotalWidth(brush),
+				undefined,
+				undefined,
+				tolerance
+			);
 			if (node) return onNode(node);
 			if (foot) return { kind: 'join', ...foot };
-			const snap = roadSnapAt(editor, p, brush);
+			const snap = roadSnapAt(editor, p, brush, level, tolerance);
 			if (snap?.end) return onNode(snap.end);
-			if (snap) {
-				const { segment, t, line, shown } = snap;
-				return {
-					kind: 'segment',
-					segment,
-					t,
-					line,
-					...shown,
-					edge: attachAt(segment, t, p.x, p.y, from, !from)
-				};
-			}
-		}
-		if (shiftHeld && start)
+			if (!snap) return null;
+			const { segment, t, line, shown } = snap;
 			return {
-				kind: 'free',
-				...angleSnap(start.x, start.y, p.x, p.y, continuationTangentAt(start.id))
+				kind: 'segment',
+				segment,
+				t,
+				line,
+				height: heightAt(editor.graph, segment, t),
+				...shown,
+				edge: attachAt(segment, t, p.x, p.y, from, !from)
 			};
-		return { kind: 'free', ...(freeHeld ? p : editor.gridPoint(p.x, p.y)) };
+		};
+
+		// Pick the visible deck first. The mesh approximates a ramp in triangles,
+		// so snap to the exact road profile once we know which level was hit.
+		const { x, y } = editor.drawPointer;
+		const raised = editor.roadRenderer.raised;
+		const hit =
+			!freeHeld && raised.size && (!explicitHeight || height)
+				? editor.sceneManager.roadPoint(x, y, raised)
+				: null;
+		if (hit?.height && (!explicitHeight || Math.abs(hit.height - height) <= 0.01)) {
+			const p = { x: hit.x, y: hit.z };
+			const target = explicitHeight ? snapAt(p, height) : snapAt(p, hit.height, 0.75);
+			if (target) return { p, target };
+		}
+		// The cursor marks the footprint. Changing grade lifts the road above
+		// that point without moving it along the camera ray.
+		const at = hit?.height === 0 ? hit : editor.sceneManager.screenToWorld(x, y);
+		const p = { x: at.x, y: at.z };
+		if (!freeHeld) {
+			const target =
+				snapAt(p, height) ?? (height && !explicitHeight && !hit?.height ? snapAt(p, 0) : null);
+			if (target) return { p, target };
+		}
+		const free =
+			shiftHeld && start
+				? angleSnap(start.x, start.y, p.x, p.y, continuationTangentAt(start.id))
+				: freeHeld
+					? p
+					: editor.gridPoint(p.x, p.y);
+		return { p, target: { kind: 'free', height, ...free } };
 	};
 
 	const anchorIn = (graph: Graph, snap: SnapResult): string => {
 		if (snap.kind === 'node') return snap.nodeId;
 
 		const at = snap.kind === 'segment' ? snap.line : snap;
-		const node = graph.createNode(at.x, at.y);
+		const node = graph.createNode(at.x, at.y, snap.height);
 		if (snap.kind === 'join') graph.anchors.set(node, { joined: snap.join });
 
 		if (snap.kind === 'segment') {
@@ -519,13 +557,19 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 	// Resolve the gesture once. Drawn roads and parallel traces differ in
 	// how they lay lanes, but preview and click consume the very same edit.
-	const propose = (p: Pt) => {
+	const propose = () => {
 		const anchor = startNodeId ? editor.graph.nodes.get(startNodeId) : null;
 		const start = anchor ? { id: anchor.id, ...nodePoint(editor.graph, anchor) } : null;
-		const target = resolveTarget(p, start);
+		const { p, target } = resolveTarget(start);
+		cursorHeight = target.height;
 		const startEdge = startPlace(target.edge?.point ?? target);
 		const node = target.kind === 'node' ? editor.graph.nodes.get(target.nodeId) : null;
-		cursor.place(target.edge?.point ?? target, target.kind !== 'free');
+		cursor.place(
+			target.edge?.point ?? target,
+			target.kind !== 'free',
+			target.height,
+			explicitHeight
+		);
 		editor.setHoveredNode(node?.id ?? null);
 		const road =
 			target.kind === 'segment'
@@ -553,7 +597,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		pending = null;
 		if (!start) {
 			ghost.clear();
-			return { kind: 'start' as const, target };
+			return { kind: 'start' as const, target, p };
 		}
 		const chord = Math.hypot(target.x - start.x, target.y - start.y);
 		if (start.id === node?.id || !chord) {
@@ -577,13 +621,19 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 					? [applyParallel(graph, trace)]
 					: layRoad(graph, start, target, control, flow!.lanes, flow!.turned, startEdge)
 		};
-		let blocked = flow?.blocked ?? false;
+		let warning = flow?.blocked ? 'Lanes face opposite ways' : undefined;
 		const arrows: Arrow[] = [];
 		editor.readout = [];
 		ghost.preview(edit, (graph, segment) => {
-			blocked ||= folded(graph, segment);
+			if (hasLowClearance(graph, [segment])) warning = `Leave ${CLEARANCE} m between roads`;
+			else if (!warning && folded(graph, segment)) warning = 'Inside edge folds over';
 			if (trace) {
-				cursor.place(laneCentre(graph, segment, trace, trace.backward ? 0 : 1), true);
+				cursor.place(
+					laneCentre(graph, segment, trace, trace.backward ? 0 : 1),
+					true,
+					target.height,
+					explicitHeight
+				);
 			}
 			const reach = CORNER_PX * worldPerPixel();
 			const measures = trace ? [] : measureRoads(graph, [segment], reach);
@@ -604,40 +654,46 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				const dir = trace
 					? unit(point(t - 0.001), point(t + 0.001))
 					: roadAt(graph, segment, t)!.tangent;
-				if (dir) arrows.push({ at: point(t), dir: { x: k * dir.x, y: k * dir.y } });
+				if (dir)
+					arrows.push({
+						at: point(t),
+						height: heightAt(graph, segment, t),
+						dir: { x: k * dir.x, y: k * dir.y }
+					});
 			}
 			// Keep the length behind the middle arrow.
 			const [length] = measures;
 			if (length)
 				Object.assign(length, point(0.5 - k * Math.min(0.5, (reach * 1.25) / length.value)));
 		});
+		if (!warning && ghost.tightTurn()) warning = 'Not enough room for the turn';
+		// A deliberate unsnapped click can start or end a detached road on pavement.
+		if (!warning && !trace && !freeHeld && !freeStart && ghost.overlaps())
+			warning = 'Roads overlap';
 		ghost.point(arrows);
-		ghost.block(blocked);
+		ghost.block(!!warning);
 		pending = {
 			snapped: target.kind !== 'free',
 			curved: !!control,
 			parallel: !!trace,
-			blocked,
-			conflict: flow?.blocked
+			warning
 		};
-		return blocked ? null : { kind: 'road' as const, edit, flow };
+		return warning ? null : { kind: 'road' as const, edit, flow };
 	};
 
-	const updatePreview = (x: number, y: number) => propose({ x, y });
 	const pointer = (event: MouseEvent) => {
 		shiftHeld = event.shiftKey;
 		freeHeld = event.metaKey || event.ctrlKey;
-		const { x, z } = editor.sceneManager.screenToWorld(event.clientX, event.clientY);
-		lastWorld = { x, z };
-		return { x, y: z };
+		return propose();
 	};
 	const onMouseDown = (event: MouseEvent) => {
 		if (event.button !== 0 || event.altKey) return;
-		const p = pointer(event);
-		const proposal = propose(p);
+		const proposal = pointer(event);
 		if (!proposal) return;
+		height = cursorHeight;
 		if (proposal.kind === 'start') {
-			const { target } = proposal;
+			const { target, p } = proposal;
+			freeStart = freeHeld;
 			startNodeId = anchorIn(editor.graph, target);
 			startAt = target.kind === 'node' || target.kind === 'segment' ? p : null;
 			chainForward = null;
@@ -650,6 +706,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		} else {
 			const { edit, flow } = proposal;
 			const { roads, endId } = commitEdit(editor, edit);
+			freeStart = false;
 			cutForStart = false;
 			startAt = null;
 			startNodeId = flow && endId && editor.graph.nodes.has(endId) ? endId : null;
@@ -659,32 +716,28 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			chainFree = free.every((id) => editor.graph.segments.has(id)) ? free : [];
 		}
 		flipped = false;
-		propose(p);
+		propose();
+		explicitHeight = false;
 	};
 	const onMouseMove = (event: MouseEvent) => {
-		propose(pointer(event));
+		pointer(event);
 	};
 
 	const onKeyDown = (event: KeyboardEvent) => {
-		if (event.key === 'Shift' && lastWorld) {
+		if (event.key === 'Shift') {
 			shiftHeld = true;
-			updatePreview(lastWorld.x, lastWorld.z);
+			propose();
 			return;
 		}
-		if ((event.key === 'Meta' || event.key === 'Control') && lastWorld) {
+		if (event.key === 'Meta' || event.key === 'Control') {
 			freeHeld = true;
-			updatePreview(lastWorld.x, lastWorld.z);
+			propose();
 			return;
 		}
 		if (event.key.toLowerCase() === 'f' && !event.metaKey && !event.ctrlKey) {
-			if (
-				startNodeId === null ||
-				!lastWorld ||
-				(!pending?.parallel && editor.drawStyle === 'straight')
-			)
-				return;
+			if (startNodeId === null || (!pending?.parallel && editor.drawStyle === 'straight')) return;
 			flipped = !flipped;
-			updatePreview(lastWorld.x, lastWorld.z);
+			propose();
 			return;
 		}
 		if (event.key !== 'Escape') return;
@@ -695,7 +748,9 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			const uncut = cutForStart;
 			discardOrphanStart();
 			ghost.clear();
-			if (!uncut && lastWorld) updatePreview(lastWorld.x, lastWorld.z);
+			height = 0;
+			explicitHeight = false;
+			if (!uncut) propose();
 		} else {
 			editor.mode = 'select';
 		}
@@ -708,22 +763,14 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		marks.destroy();
 	};
 
-	const refresh = () => {
-		if (lastWorld) updatePreview(lastWorld.x, lastWorld.z);
-	};
-
 	const hints = () => {
 		if (startNodeId === null) return [];
 		if (pending?.parallel)
 			return [
 				{
-					keys: pending.blocked ? [] : ['Click'],
-					warning: pending.blocked,
-					label: pending.blocked
-						? 'Inside edge folds over'
-						: shiftHeld
-							? 'Add separate road'
-							: 'Add lane'
+					keys: pending.warning ? [] : ['Click'],
+					warning: !!pending.warning,
+					label: pending.warning ?? (shiftHeld ? 'Add separate road' : 'Add lane')
 				},
 				{ keys: ['F'], label: 'Flip side' },
 				...(!shiftHeld ? [{ keys: ['Shift'], label: 'Keep separate' }] : []),
@@ -735,15 +782,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				? [{ keys: ['Shift'], label: 'Snap the direction' }]
 				: [];
 		return [
-			...(pending?.blocked
-				? [
-						{
-							keys: [],
-							warning: true,
-							label: pending.conflict ? 'Lanes face opposite ways' : 'Inside edge folds over'
-						}
-					]
-				: []),
+			...(pending?.warning ? [{ keys: [], warning: true, label: pending.warning }] : []),
 			...reshape,
 			...(pending?.snapped ? [{ keys: ['Mod'], label: 'No snapping' }] : []),
 			chained
@@ -753,19 +792,23 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	};
 
 	const onKeyUp = (event: KeyboardEvent) => {
-		if (!lastWorld) return;
 		if (event.key === 'Shift') shiftHeld = false;
 		else if (event.key === 'Control' || event.key === 'Meta')
 			freeHeld = event.metaKey || event.ctrlKey;
 		else return;
-		refresh();
+		propose();
 	};
 	return {
+		adjustElevation(delta) {
+			height = Math.max(0, cursorHeight + delta);
+			explicitHeight = true;
+			propose();
+		},
 		onKeyUp,
 		onMouseDown,
 		onMouseMove,
 		onKeyDown,
-		refresh,
+		refresh: propose,
 		hints,
 		cleanup
 	};

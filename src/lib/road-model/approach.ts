@@ -161,7 +161,10 @@ export function approachesOf(
 		const turnLane = incoming.some((l) => movesOf.has(l) && !movesOf.get(l)!.has('through'));
 		if (control === 'none' && !turnLane) continue;
 		if (control !== 'none') {
-			const f = at(setback - (control === 'yield' ? STOP_GAP : STOP_LINE) / 2);
+			// Keep the whole marking on the approach when the next junction is close.
+			const back = setback - (control === 'yield' ? STOP_GAP : STOP_LINE) / 2;
+			const extent = control === 'yield' ? YIELD_HEIGHT : STOP_LINE / 2;
+			const f = at(Math.min(back, end.road.path.length - extent));
 			const a = offsetPoint(f.p, f.n, lo + 0.15);
 			const b = offsetPoint(f.p, f.n, hi - 0.15);
 			const lanes = incoming.map((l) => l.ref);

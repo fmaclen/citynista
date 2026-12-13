@@ -1,4 +1,5 @@
 import { segmentEnds } from './attach';
+import { heightAt } from './elevation';
 import { setControlPoint, type Graph, type Segment } from './graph';
 import { getTotalWidth, reverseLanes } from './lane-template';
 import { roadAt, type Pt } from './road-line';
@@ -86,8 +87,8 @@ export function applyParallel(graph: Graph, plan: Parallel) {
 		return host;
 	}
 	const ends = segmentEnds(graph, host)!;
-	const a = graph.createNode(ends.a.x, ends.a.y);
-	const b = graph.createNode(ends.b.x, ends.b.y);
+	const a = graph.createNode(ends.a.x, ends.a.y, heightAt(graph, host, 0));
+	const b = graph.createNode(ends.b.x, ends.b.y, heightAt(graph, host, 1));
 	const road = graph.createSegment(a.id, b.id, [{ ...lane }]);
 	if (host.hasControlPoint) setControlPoint(road, host.controlX!, host.controlY!);
 	const shift = (side * (host.totalWidth + lane.width)) / 2;

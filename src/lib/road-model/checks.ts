@@ -22,7 +22,7 @@ import {
 	segmentsCross,
 	signedArea
 } from './geometry';
-import { type Pt, isRoadway } from './model';
+import { type Place, type Pt, isRoadway } from './model';
 import type { Drawing } from './drawing';
 
 const sum = (paths: Paths) => paths.reduce((s, p) => s + area(p), 0);
@@ -51,9 +51,27 @@ function offsetBlocks(paths: Paths, ...steps: number[]) {
 
 export function check(scene: Drawing): string[] {
 	scene.build();
+	const { roads, junctions } = scene.place;
+	if (!roads.some((r) => r.elevated && !r.sloped) || !roads.some((r) => !r.elevated))
+		return checkLevel(scene, scene.place);
+
+	// A plan view superimposes the deck on the street below. Check ramps
+	// on both levels so an overlap at either landing is still visible.
+	return [false, true].flatMap((elevated) =>
+		checkLevel(scene, {
+			roads: roads.filter((r) => r.sloped || !!r.elevated === elevated),
+			junctions: junctions.filter((j) => {
+				const flat = j.ends.map((e) => scene.roadsById.get(e.road)!).find((r) => !r.sloped);
+				return !flat || !!flat.elevated === elevated;
+			})
+		})
+	);
+}
+
+function checkLevel(scene: Drawing, place: Place): string[] {
 	const out: string[] = [];
-	const roads = scene.place.roads.map((r) => ({ id: r.id, d: scene.road(r.id)! }));
-	const nodes = scene.place.junctions.map((j) => ({ id: j.id, d: scene.node(j.id)! }));
+	const roads = place.roads.map((r) => ({ id: r.id, d: scene.road(r.id)! }));
+	const nodes = place.junctions.map((j) => ({ id: j.id, d: scene.node(j.id)! }));
 	const all: { id: string; d: Description }[] = [...roads, ...nodes];
 
 	// A ribbon's outline covers what its quads do: none is turned over.
@@ -204,7 +222,7 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	for (const j of scene.place.junctions) {
+	for (const j of place.junctions) {
 		const d = scene.node(j.id)!;
 		const own = (role: string) =>
 			new Set(

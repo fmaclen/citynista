@@ -11,6 +11,7 @@ import {
 	type Pt
 } from './road-line';
 import { rehome } from './anchors';
+import { CLEARANCE, heightAlong, heightAt, nodeHeight } from './elevation';
 import { segmentEnds } from './attach';
 import { replacingRoads } from './junction-data';
 
@@ -18,10 +19,32 @@ import { addCrosswalk, crosswalkNear, crosswalkDepth, leastDepth, metWidths } fr
 import { laneLayout } from './lane-template';
 import type { Mode } from './lane-types';
 import type { Derived } from './place';
-import type { Road } from '../road-model/model';
+import type { EndRef, Road } from '../road-model/model';
+import {
+	curveBetween,
+	dot,
+	endFrame,
+	folded as inverted,
+	neg,
+	offsetPoint,
+	TAPER
+} from '../road-model/geometry';
 
 // Crossings this close to an existing endpoint are already junctions.
 export const ENDPOINT_EXCLUSION = 6;
+const HEIGHT_EPS = 1e-6;
+
+// A new road can form a junction at grade. Raising or lowering an existing
+// road cannot silently create a junction between two disconnected alignments.
+export function hasLowClearance(graph: Graph, laid: Segment[], editing = false) {
+	if (!editing && ![...graph.nodes.values()].some((n) => n.height)) return false;
+	const scope = new Set(laid);
+	const lines = linesOf(graph, graph.segments.values());
+	const changed = lines.filter((l) => scope.has(l.segment));
+	for (const hit of crossingsAmong(graph, changed, lines, 'clearance'))
+		if (hit.gap < CLEARANCE - HEIGHT_EPS && (editing || hit.gap > HEIGHT_EPS)) return true;
+	return false;
+}
 
 // Reuse an existing seam before cutting a new landing on either side of it.
 export function resolveCrossings(
@@ -76,6 +99,53 @@ export function resolveCrossings(
 	}
 
 	return [...scope];
+}
+
+// Test both outside edges after neighbouring junctions have taken their
+// setbacks. A centreline can still turn where the inside sidewalk folds back.
+export function tightTurnAt(build: Derived, nodeId: string) {
+	const junction = build.junctions.get(nodeId);
+	if (!junction || junction.ends.length !== 2 || junction.sides?.length) return false;
+	const mouth = ({ road, end }: EndRef) => {
+		const shape = build.roadsById.get(road)!;
+		if (laneLayout(shape.lanes).primary !== 'vehicle') return;
+		const { p, n, run, spans } = endFrame(shape, end);
+		const lo = offsetPoint(p, n, spans[0].left);
+		const hi = offsetPoint(p, n, spans.at(-1)!.right);
+		return end === 'start' ? { run, left: lo, right: hi } : { run, left: hi, right: lo };
+	};
+	const [a, b] = junction.ends.map(mouth);
+	if (!a || !b || dot(a.run, b.run) < -TAPER.STRAIGHT) return false;
+	const into = neg(a.run);
+	return inverted({
+		left: curveBetween(a.right, into, b.left, b.run, TAPER.STEPS),
+		right: curveBetween(a.left, into, b.right, b.run, TAPER.STEPS)
+	});
+}
+
+// Inspect the trimmed pieces in the local preview, after crossings have
+// become junctions. A street can run into a neighbour without its axis crossing.
+export function overlapsRoad(graph: Graph, build: Derived, placed: string[]) {
+	if (graph.segments.size < 2 || !placed.length) return false;
+	const shown = new Set(build.place.roads);
+	const ids = new Set(placed);
+	const roads = [...graph.segments.values()].filter(
+		(s) => laneLayout(s.lanes).primary === 'vehicle'
+	);
+	if (!roads.some((s) => ids.has(s.id))) return false;
+	const bodies = bodiesOf(graph, build, shown, roads);
+	for (const a of bodies) {
+		if (!ids.has(a.segment.id)) continue;
+		for (const b of bodies) {
+			if (a === b || !overlaps(a.box, b.box) || !bodiesOverlap(a, b)) continue;
+			// A ramp may start descending above the verge of a street it
+			// already clears at the centreline.
+			const [u, v] = linesOf(graph, [a.segment, b.segment]);
+			const hit = crossingsAmong(graph, [u], [v], 'clearance').next().value;
+			if (!hit || hit.gap < CLEARANCE - HEIGHT_EPS) return true;
+		}
+	}
+	return false;
 }
 
 // Compare with the press frame so an existing overlap never locks an unrelated edit.
@@ -138,20 +208,24 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 				[...ends].flatMap((id) => graph.nodes.get(id) ?? [])
 			)
 		];
+		for (const id of ends)
+			if (tightTurnAt(build, id))
+				for (const road of graph.nodes.get(id)!.connectedSegments) pairs.add(`${road} ${id} turn`);
 		for (const { segment } of moved) if (folded(graph, segment)) pairs.add(`${segment.id} folded`);
 		for (const pass of nodePasses(graph, moved, nodes))
 			for (const other of graph.nodes.get(pass.nodeId)?.connectedSegments ?? [])
 				pairs.add(`${pass.segment.id} ${other} across`);
-		for (const c of crossingsAmong(graph, moved, [...still, ...lines]))
+		for (const c of crossingsAmong(graph, moved, [...still, ...lines], 'overlap'))
 			pairs.add(`${c.segmentA.id} ${c.segmentB.id} across`);
 		const changed = new Set(moved.map((l) => l.segment));
 		const shown = new Set(build.place.roads);
-		const mine = bodiesOf(build, shown, watched);
+		const mine = bodiesOf(graph, build, shown, watched);
 		const movers = mine.filter((body) => changed.has(body.segment));
 		const near = stillBoxes.filter(({ box }) => movers.some((a) => overlaps(a.box, box)));
 		const bodies = [
 			...mine,
 			...bodiesOf(
+				graph,
 				build,
 				shown,
 				near.map((l) => l.segment)
@@ -189,7 +263,7 @@ function enclosing(parts: { box: Box }[]) {
 	return box;
 }
 
-function bodiesOf(build: Derived, shown: Set<Road>, roads: Segment[]) {
+function bodiesOf(graph: Graph, build: Derived, shown: Set<Road>, roads: Segment[]) {
 	return roads.flatMap((segment) => {
 		const geo = build.roadsById.get(segment.id);
 		if (!geo || !shown.has(geo)) return [];
@@ -200,6 +274,8 @@ function bodiesOf(build: Derived, shown: Set<Road>, roads: Segment[]) {
 			return [lo, lo + total];
 		};
 		const { length: whole, curve } = geo.path;
+		const profile = heightAlong(graph, segment);
+		const height = (d: number) => profile(geo.path.from + d);
 		const count = Math.max(1, Math.ceil(whole / (curve.c ? 0.75 : PIECE)));
 		const step = whole / count;
 		const pts = Array.from({ length: count + 1 }, (_, i) => frameAt(geo.path, step * i).p);
@@ -222,7 +298,15 @@ function bodiesOf(build: Derived, shown: Set<Road>, roads: Segment[]) {
 		}
 		const mode = laneLayout(segment.lanes).primary;
 		return [
-			{ segment, edges, whole, runs, box: runs.length === 1 ? runs[0].box : enclosing(runs), mode }
+			{
+				segment,
+				edges,
+				height,
+				whole,
+				runs,
+				box: runs.length === 1 ? runs[0].box : enclosing(runs),
+				mode
+			}
 		];
 	});
 }
@@ -241,7 +325,11 @@ function liesOver(graph: Graph, a: Body, b: Body, joining?: string[]) {
 		(shared ??= sharedReach(graph, a.segment, b.segment, joining)).some(
 			(c) => Math.hypot(p.x - c.x, p.y - c.y) < c.reach
 		);
-	const inside = (p: Pt, { edges, whole }: Body, near: Piece[]) =>
+	return bodiesOverlap(a, b, atJoint);
+}
+
+function bodiesOverlap(a: Body, b: Body, atJoint?: (p: Pt) => boolean) {
+	const inside = (p: Pt, h: number, { edges, height, whole }: Body, near: Piece[]) =>
 		near.some(({ p0, from, length, t, n }) => {
 			const along = (p.x - p0.x) * t.x + (p.y - p0.y) * t.y;
 			if (along < 0 || along > length) return false;
@@ -249,7 +337,11 @@ function liesOver(graph: Graph, a: Body, b: Body, joining?: string[]) {
 			const side = (p.x - p0.x) * n.x + (p.y - p0.y) * n.y;
 			const [lo, hi] = edges(from + along);
 			const over = Math.min(OVER_BY, (hi - lo) / 4);
-			return side > lo + over && side < hi - over;
+			return (
+				side > lo + over &&
+				side < hi - over &&
+				Math.abs(h - height(from + along)) < CLEARANCE - HEIGHT_EPS
+			);
 		});
 	const into = (mine: Body, theirs: Body) =>
 		mine.runs.some((run) => {
@@ -261,11 +353,12 @@ function liesOver(graph: Graph, a: Body, b: Body, joining?: string[]) {
 				for (let k = 0; k <= steps; k++) {
 					const d = (length * k) / steps;
 					const [lo, hi] = mine.edges(from + d);
+					const h = mine.height(from + d);
 					for (const q of [0, 0.25, 0.5, 0.75, 1]) {
 						const x = lo + (hi - lo) * q;
 						const p = { x: p0.x + t.x * d + n.x * x, y: p0.y + t.y * d + n.y * x };
-						if (!inside(p, theirs, near)) continue;
-						if (!atJoint(p)) return true;
+						if (!inside(p, h, theirs, near)) continue;
+						if (!atJoint?.(p)) return true;
 					}
 				}
 				return false;
@@ -286,6 +379,8 @@ function* nodePasses(graph: Graph, lines: Line[], list: Spot[], joinSeams = fals
 			const near = closestOnRoad(graph, segment, p.x, p.y);
 			if (near.distance >= (sameMode ? reach : 0.05) || isNearSegmentEndpoint(graph, segment, near))
 				continue;
+			const gap = Math.abs(heightAt(graph, segment, near.t) - nodeHeight(graph, node));
+			if (joinSeams ? gap > HEIGHT_EPS : gap >= CLEARANCE - HEIGHT_EPS) continue;
 			yield { segment, t: near.t, nodeId: node.id, p };
 		}
 	}
@@ -367,7 +462,7 @@ function* crossingsAmong(
 	graph: Graph,
 	changed: Line[],
 	lines: Line[],
-	kind: 'junction' | 'landing' = 'junction'
+	kind: 'junction' | 'landing' | 'overlap' | 'clearance' = 'junction'
 ) {
 	const visited = new Set<Line>();
 	for (const first of changed) {
@@ -380,14 +475,14 @@ function* crossingsAmong(
 			)
 				continue;
 			const landing = first.mode !== other.mode;
-			if (landing !== (kind === 'landing')) continue;
+			if (kind !== 'clearance' && landing !== (kind === 'landing')) continue;
 			if (landing && (!first.mode || !other.mode)) continue;
 			// A crossing always names the walkway first, in either drawing order.
 			const [a, b] = landing && first.mode === 'vehicle' ? [other, first] : [first, other];
 			const { segment: segmentA, line: u } = a,
 				{ segment: segmentB, line: v } = b;
 			if (
-				landing &&
+				(landing || kind === 'clearance') &&
 				(segmentA.startNodeId === segmentB.startNodeId ||
 					segmentA.startNodeId === segmentB.endNodeId ||
 					segmentA.endNodeId === segmentB.startNodeId ||
@@ -407,12 +502,22 @@ function* crossingsAmong(
 					);
 					if (
 						!landing &&
+						kind !== 'clearance' &&
 						(isNearSegmentEndpoint(graph, segmentA, result.at) ||
 							isNearSegmentEndpoint(graph, segmentB, result.at) ||
 							nearSharedNode(graph, segmentA, segmentB, result.at))
 					)
 						continue;
-					yield { segmentA, segmentB, ...result };
+					const gap = Math.abs(
+						heightAt(graph, segmentA, result.tA) - heightAt(graph, segmentB, result.tB)
+					);
+					if (
+						kind === 'junction' || kind === 'landing'
+							? gap > HEIGHT_EPS
+							: kind === 'overlap' && gap >= CLEARANCE - HEIGHT_EPS
+					)
+						continue;
+					yield { segmentA, segmentB, ...result, gap };
 				}
 		}
 	}
@@ -550,8 +655,10 @@ export function splitSegment(
 ) {
 	const startNode = graph.nodes.get(segment.startNodeId);
 	const endNode = graph.nodes.get(segment.endNodeId);
-	if (!startNode || !endNode) return;
+	const cutNode = graph.nodes.get(nodeId);
+	if (!startNode || !endNode || !cutNode) return;
 
+	if (!cutNode.connectedSegments.length) cutNode.height = heightAt(graph, segment, t);
 	const station = roadAt(graph, segment, t)!;
 	const cut = station.shift;
 	const hadControl = segment.hasControlPoint;
@@ -590,11 +697,9 @@ export function splitSegment(
 	left.startOrigin = segment.startOrigin;
 	right.endOrigin = segment.endOrigin;
 	if (target) {
-		const node = graph.nodes.get(nodeId)!;
 		// A pass through a displaced ring must land on its visible centre.
-
-		const x = target.x - station.normal.x * cut - node.x,
-			y = target.y - station.normal.y * cut - node.y;
+		const x = target.x - station.normal.x * cut - cutNode.x,
+			y = target.y - station.normal.y * cut - cutNode.y;
 		if (Math.hypot(x, y) > 1e-7) left.endOrigin = right.startOrigin = { x, y };
 	}
 	right.offsetStart = cut;
