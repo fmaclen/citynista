@@ -5,7 +5,7 @@ import type { Ribbon, Ring } from './description';
 import type { End, Lane, Pt, Road } from './model';
 
 import { frameAt, travel } from '../geometry/alignment';
-export { frameAt, project, type RoadPath } from '../geometry/alignment';
+export { frameAt, projectAlong, type RoadPath } from '../geometry/alignment';
 
 export function cubic(a: Pt, c1: Pt, c2: Pt, b: Pt, t: number): Pt {
 	const u = 1 - t;

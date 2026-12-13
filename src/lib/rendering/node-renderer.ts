@@ -1,6 +1,7 @@
-import type { Pt } from '../road-model/model';
 import * as THREE from 'three';
-import type { Node } from '../core/graph';
+import type { Graph } from '../core/graph';
+import { loose } from '../core/anchors';
+import { nodePoint } from '../core/road-line';
 import {
 	HOVER_COLOR,
 	SELECT_COLOR,
@@ -36,10 +37,12 @@ export class NodeRenderer {
 	private scene: THREE.Scene;
 	private screenSized: ScreenSized;
 	private geometry = nodeRingGeometry();
-	private meshes = new Map<string, THREE.Mesh>();
-	private selectedNodes = new Set<string>();
-	private hoveredNode: string | null = null;
-	private revealed = new Map<string, NodeTone>();
+	private rings = new Map<string, { mesh: THREE.Mesh; tone: NodeTone }>();
+	private materials = {
+		hover: ringMaterial(HOVER_COLOR),
+		selected: ringMaterial(SELECT_COLOR),
+		danger: ringMaterial(DANGER_COLOR)
+	};
 	private markers = new Map<string, THREE.Object3D>();
 	// The way every badge faces, kept to the camera's before each frame.
 	private facing = new THREE.Quaternion();
@@ -63,25 +66,39 @@ export class NodeRenderer {
 	}
 
 	get shown() {
-		return [...this.revealed].map(([id, tone]) => ({ id, tone }));
+		return [...this.rings].map(([id, { tone }]) => ({ id, tone }));
 	}
 
 	get loose() {
 		return [...this.markers.keys()];
 	}
 
-	private mark(nodeId: string, p: Pt | null) {
-		const marker = this.markers.get(nodeId);
-		if (!p) {
-			if (marker) this.unmark(nodeId, marker);
-		} else if (!marker) {
-			const badge = handleObject(DEAD_END_BADGE, p, { x: 1, y: 0 }, NODE_Y_OFFSET, LOOSE_ORDER);
-			badge.quaternion.copy(this.facing);
-			this.scene.add(badge);
-			this.screenSized.set(badge, Infinity);
-			this.markers.set(nodeId, badge);
-		} else {
-			marker.position.set(p.x, NODE_Y_OFFSET, p.y);
+	update(graph: Graph, building: boolean) {
+		for (const [id, { mesh }] of this.rings) {
+			const node = graph.nodes.get(id);
+			if (!node) this.removeNode(id);
+			else {
+				const p = nodePoint(graph, node);
+				mesh.position.set(p.x, NODE_Y_OFFSET, p.y);
+			}
+		}
+		for (const [id, marker] of this.markers) {
+			const node = graph.nodes.get(id);
+			if (!building || !node || !loose(graph, node)) this.unmark(id, marker);
+		}
+		if (!building) return;
+		for (const node of graph.nodes.values()) {
+			if (!loose(graph, node)) continue;
+			const p = nodePoint(graph, node);
+			const marker = this.markers.get(node.id);
+			if (marker) marker.position.set(p.x, NODE_Y_OFFSET, p.y);
+			else {
+				const badge = handleObject(DEAD_END_BADGE, p, { x: 1, y: 0 }, NODE_Y_OFFSET, LOOSE_ORDER);
+				badge.quaternion.copy(this.facing);
+				this.scene.add(badge);
+				this.screenSized.set(badge, Infinity);
+				this.markers.set(node.id, badge);
+			}
 		}
 	}
 
@@ -92,119 +109,48 @@ export class NodeRenderer {
 		this.markers.delete(nodeId);
 	}
 
-	createNode(node: Node) {
-		const material = new THREE.MeshBasicMaterial({
-			color: HOVER_COLOR,
-			transparent: true,
-			opacity: NODE_OPACITY,
-			side: THREE.DoubleSide
-		});
-		const mesh = new THREE.Mesh(this.geometry, material);
-
-		mesh.rotation.x = -Math.PI / 2;
-		mesh.position.set(node.x, NODE_Y_OFFSET, node.y);
-		mesh.userData = { type: 'node', id: node.id };
-		mesh.visible = false;
-
-		this.scene.add(mesh);
-		this.meshes.set(node.id, mesh);
-		this.applyVisibility(node.id);
-
-		return mesh;
+	removeNode(id: string) {
+		const ring = this.rings.get(id);
+		if (!ring) return;
+		this.scene.remove(ring.mesh);
+		this.screenSized.delete(ring.mesh);
+		this.rings.delete(id);
 	}
 
-	setPosition(node: Node, p: Pt, loose: boolean) {
-		this.mark(node.id, loose ? p : null);
-		const mesh = this.meshes.get(node.id) ?? this.createNode(node);
-		if (mesh.position.x !== p.x || mesh.position.z !== p.y)
+	setRevealed(graph: Graph, tones: ReadonlyMap<string, NodeTone>) {
+		for (const id of this.rings.keys()) if (!tones.has(id)) this.removeNode(id);
+		for (const [id, tone] of tones) {
+			const ring = this.rings.get(id);
+			if (ring) {
+				ring.tone = tone;
+				ring.mesh.material = this.materials[tone];
+				continue;
+			}
+			const node = graph.nodes.get(id);
+			if (!node) continue;
+			const p = nodePoint(graph, node);
+			const mesh = new THREE.Mesh(this.geometry, this.materials[tone]);
+			mesh.rotation.x = -Math.PI / 2;
 			mesh.position.set(p.x, NODE_Y_OFFSET, p.y);
-	}
-
-	keepOnly(nodes: ReadonlyMap<string, unknown>) {
-		for (const nodeId of [...this.meshes.keys()]) if (!nodes.has(nodeId)) this.removeNode(nodeId);
-	}
-
-	removeNode(nodeId: string) {
-		const mesh = this.meshes.get(nodeId);
-		if (mesh) {
-			this.scene.remove(mesh);
-			this.screenSized.delete(mesh);
-			(mesh.material as THREE.Material).dispose();
-			this.meshes.delete(nodeId);
-		}
-		const marker = this.markers.get(nodeId);
-		if (marker) this.unmark(nodeId, marker);
-		this.selectedNodes.delete(nodeId);
-		this.revealed.delete(nodeId);
-		if (this.hoveredNode === nodeId) {
-			this.hoveredNode = null;
+			this.scene.add(mesh);
+			this.screenSized.set(mesh, Infinity);
+			this.rings.set(id, { mesh, tone });
 		}
 	}
 
-	setSelected(nodeId: string, selected: boolean) {
-		if (selected) {
-			this.selectedNodes.add(nodeId);
-		} else {
-			this.selectedNodes.delete(nodeId);
-		}
-		this.applyStyle(nodeId);
+	dispose() {
+		for (const id of this.rings.keys()) this.removeNode(id);
+		for (const [id, marker] of this.markers) this.unmark(id, marker);
+		this.geometry.dispose();
+		for (const material of Object.values(this.materials)) material.dispose();
 	}
+}
 
-	setHovered(nodeId: string | null) {
-		if (this.hoveredNode === nodeId) return;
-
-		const previous = this.hoveredNode;
-		this.hoveredNode = nodeId;
-		if (previous) this.applyStyle(previous);
-		if (nodeId) this.applyStyle(nodeId);
-	}
-
-	clearSelection() {
-		const cleared = [...this.selectedNodes];
-		this.selectedNodes.clear();
-		for (const nodeId of cleared) {
-			this.applyStyle(nodeId);
-		}
-	}
-
-	private applyStyle(nodeId: string) {
-		const mesh = this.meshes.get(nodeId);
-		if (!mesh) return;
-
-		const tone = this.revealed.get(nodeId);
-		const selected = this.selectedNodes.has(nodeId) || tone === 'selected';
-		const material = mesh.material as THREE.MeshBasicMaterial;
-		material.color.setHex(selected ? SELECT_COLOR : tone === 'danger' ? DANGER_COLOR : HOVER_COLOR);
-	}
-
-	setRevealed(tones: ReadonlyMap<string, NodeTone>) {
-		for (const nodeId of [...this.revealed.keys()]) {
-			if (!tones.has(nodeId)) {
-				this.revealed.delete(nodeId);
-				this.applyVisibility(nodeId);
-			}
-		}
-		for (const [nodeId, tone] of tones) {
-			if (this.revealed.get(nodeId) !== tone) {
-				const isNew = !this.revealed.has(nodeId);
-				this.revealed.set(nodeId, tone);
-				if (isNew) this.applyVisibility(nodeId);
-				this.applyStyle(nodeId);
-			}
-		}
-	}
-
-	private applyVisibility(nodeId: string) {
-		const mesh = this.meshes.get(nodeId);
-		if (!mesh) return;
-		mesh.visible = this.revealed.has(nodeId);
-		if (mesh.visible) this.screenSized.set(mesh, Infinity);
-		else this.screenSized.delete(mesh);
-	}
-
-	clear() {
-		for (const [nodeId] of this.meshes) {
-			this.removeNode(nodeId);
-		}
-	}
+function ringMaterial(color: number) {
+	return new THREE.MeshBasicMaterial({
+		color,
+		transparent: true,
+		opacity: NODE_OPACITY,
+		side: THREE.DoubleSide
+	});
 }

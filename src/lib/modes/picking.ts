@@ -67,7 +67,7 @@ export function segmentHitAt(
 }
 
 export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number) =>
-	editor.crosswalks().find((cw) => pointInQuad(worldX, worldZ, cw.corners)) ?? null;
+	editor.crosswalks.find((cw) => pointInQuad(worldX, worldZ, cw.corners)) ?? null;
 
 export function pickAt(editor: Editor, worldX: number, worldZ: number) {
 	const none = { node: null, crosswalk: null, segment: null };

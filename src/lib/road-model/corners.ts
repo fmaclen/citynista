@@ -16,7 +16,7 @@ import { type EndInfo, type LaneEnd, laneEndOf, lateral } from './ends';
 import { bars, curveBetween, dedupe, dist, dot, neg, offsetPoint } from './geometry';
 import { type Junction, type Lane, type Pt, isRaised, isRoadway } from './model';
 import { chainBetween, type Outline } from './outline';
-import { laneStrips, roadRows } from './road';
+import { roadRows } from './road';
 
 // Two road ends whose headings are within this (a cosine, about 11°) of the
 // line between their curb points carry straight on into each other.
@@ -45,7 +45,17 @@ export function nearEnd(end: EndInfo, depth: number, keep: (lane: Lane) => boole
 	const [from, to] =
 		end.ref.end === 'start' ? [0, Math.min(length, depth)] : [Math.max(0, length - depth), length];
 	const rows = roadRows(end.road, from, to);
-	return union([...laneStrips(rows, keep).values()].map(toPath));
+	if (rows.length < 2) return [];
+	const strips: Paths = [];
+	// Keep every lane boundary at the mouth. After millimetre rounding a
+	// single edge across several lanes can leave a slit in the junction paint.
+	for (const [k, span] of rows[0].spans.entries()) {
+		if (!keep(span.lane) || span.right - span.left < 0.02) continue;
+		const left = rows.map((r) => offsetPoint(r.p, r.n, r.spans[k].left));
+		const right = rows.map((r) => offsetPoint(r.p, r.n, r.spans[k].right));
+		strips.push(toPath([...left, ...right.reverse()]));
+	}
+	return end.road.path.curve.c ? union(strips) : strips;
 }
 
 export const endPoints = ({ frame }: EndInfo) =>
@@ -149,6 +159,20 @@ function edgeAlong(
 	});
 }
 
+// Clip only where the two finite outer edges meet. A tight bend can turn
+// back before the intersection, in which case the pieces need a full union.
+function meet(a: Pt, b: Pt, c: Pt, d: Pt) {
+	const dx = b.x - a.x,
+		dy = b.y - a.y,
+		ex = d.x - c.x,
+		ey = d.y - c.y;
+	const det = dx * ey - dy * ex;
+	if (!det) return null;
+	const t = ((c.x - a.x) * ey - (c.y - a.y) * ex) / det;
+	const u = ((c.x - a.x) * dy - (c.y - a.y) * dx) / det;
+	return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? { x: a.x + t * dx, y: a.y + t * dy } : null;
+}
+
 function ribbon(
 	pts: Pt[],
 	blend: number[],
@@ -165,6 +189,12 @@ function ribbon(
 	};
 	const normals = normalsOf(pts, side);
 	const pieces: Paths = [];
+	const inner: Pt[] = [],
+		outer: Pt[] = [];
+	const finish = () => {
+		if (inner.length > 1) pieces.push(toPath([...inner, ...outer.reverse()]));
+		inner.length = outer.length = 0;
+	};
 	for (let k = 0; k + 1 < pts.length; k++) {
 		if (dist(pts[k], pts[k + 1]) < 1e-4) continue;
 		const n0 = k === 0 ? alongEnd(ends[0], normals[k]) : normals[k];
@@ -177,30 +207,48 @@ function ribbon(
 			offsetPoint(pts[k + 1], n1, b.o),
 			offsetPoint(pts[k], n0, a.o)
 		];
-		// An end piece's two ends lie along different lines and can cross where
-		// the curb turns tightly at the road's end: laid as two triangles, no
-		// part of it is wound against the rest.
-		if (n0 === n1) pieces.push(toPath([ai, bi, bo, ao]));
-		else pieces.push(toPath([ai, bi, bo]), toPath([ai, bo, ao]));
+		// A skewed end can fold. Lay its triangles separately.
+		const flipped = (a: Pt, b: Pt, c: Pt) =>
+			side * ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 0;
+		const folded = n0 !== n1 && (flipped(ai, bi, bo) || flipped(ai, bo, ao));
+		if (k) {
+			const prev = normals[k - 1];
+			const sweep = Math.atan2(
+				prev.x * normals[k].y - prev.y * normals[k].x,
+				dot(prev, normals[k])
+			);
+			if (side * sweep < 0) {
+				// Fill the outside of the bend with the same round join on both edges.
+				const steps = Math.ceil(Math.abs(sweep) / 0.25);
+				const start = Math.atan2(prev.y, prev.x);
+				for (let j = 1; j < steps; j++) {
+					const t = start + (sweep * j) / steps;
+					const n = { x: Math.cos(t), y: Math.sin(t) };
+					inner.push(offsetPoint(pts[k], n, a.i));
+					outer.push(offsetPoint(pts[k], n, a.o));
+				}
+			} else if (Math.abs(sweep) > 1e-10) {
+				const join =
+					!folded && a.i < 1e-9 && outer.length >= 2 && meet(outer.at(-2)!, outer.at(-1)!, ao, bo);
+				if (join) {
+					outer[outer.length - 1] = join;
+					inner.push(bi);
+					outer.push(bo);
+					continue;
+				}
+				finish();
+			}
+		}
+		inner.push(ai);
+		outer.push(ao);
+		if (folded) {
+			finish();
+			pieces.push(toPath([ai, bi, bo]), toPath([ai, bo, ao]));
+		}
+		inner.push(bi);
+		outer.push(bo);
 	}
-	for (let k = 1; k + 1 < pts.length; k++) {
-		const n0 = normals[k - 1];
-		const n1 = normals[k];
-		const a0 = Math.atan2(n0.y, n0.x);
-		let sweep = Math.atan2(n1.y, n1.x) - a0;
-		while (sweep > Math.PI) sweep -= 2 * Math.PI;
-		while (sweep < -Math.PI) sweep += 2 * Math.PI;
-		// Only where the line turns away from the band's side.
-		if (side * sweep >= 0) continue;
-		const { i, o } = at(k);
-		const steps = Math.max(1, Math.ceil(Math.abs(sweep) / 0.25));
-		const arc = (r: number) =>
-			Array.from({ length: steps + 1 }, (_, s) => {
-				const t = a0 + (sweep * s) / steps;
-				return { x: pts[k].x + Math.cos(t) * r, y: pts[k].y + Math.sin(t) * r };
-			});
-		pieces.push(toPath([...arc(o), ...arc(i).reverse()]));
-	}
+	finish();
 	return pieces;
 }
 
@@ -225,7 +273,7 @@ export function crossingOver(
 				}
 			] as const
 		).filter((run) => run.rings.length > 0),
-		body: toRings(union([...over, ...refuge]), faults)
+		body: toRings([...over, ...refuge], faults)
 	};
 }
 
@@ -255,11 +303,11 @@ export function cornersOf(
 	faults: Pt[]
 ) {
 	const roadways = new Map(ends.map((e) => [e, nearEnd(e, 8 + e.frame.distance, isRoadway)]));
-	const pavedAll = union([...asphalt, ...[...roadways.values()].flat()]);
-	const pavement: Paths = [];
+	const pavedAll = [...asphalt, ...[...roadways.values()].flat()];
+
 	const crossings: Crossing[] = [];
 	const across: Paths = [];
-	const verges: Paths = [];
+	const medians: Paths = [];
 	// Two roads leaving side by side with grass on their facing edges (the
 	// halves of a split avenue): the median carries on between them as
 	// grass, however far apart they are moved, instead of bare ground.
@@ -277,14 +325,14 @@ export function cornersOf(
 				intersect([toPath([...ea, ...[...eb].reverse()])], offset(union(together), gap / 2 + 1)),
 				union([...together, ...asphalt])
 			);
-			verges.push(...fill);
+			medians.push(...fill);
 		}
 	}
 	const crossDepth = new Map<string, number>();
 	const raised = bands
 		.filter((b) => b.role !== 'lane')
 		.map((b) => toPath([...b.left, ...[...b.right].reverse()]));
-	const refuges = union(raised);
+
 	const rings: Paths = [];
 	const landings: Paths = [];
 	const vergeRings: Paths = [];
@@ -318,7 +366,8 @@ export function cornersOf(
 				],
 				0.5
 			);
-		const outward = outwardSide(curbLine(chain.pts), asphalt);
+		const curb = curbLine(chain.pts);
+		const outward = outwardSide(curb, asphalt);
 		// A crossing between aligned sidewalks should stay straight even at a skewed mouth.
 		const span = dist(ca.leave, cb.arrive) || 1;
 		const on = { x: (cb.arrive.x - ca.leave.x) / span, y: (cb.arrive.y - ca.leave.y) / span };
@@ -337,7 +386,7 @@ export function cornersOf(
 					Math.max(2, Math.ceil(span / 0.5))
 				)
 			: chain.pts;
-		const pts = curbLine(run);
+		const pts = straight ? curbLine(run) : curb;
 		const square: [Pt, Pt] = [ea.end.frame.n, eb.end.frame.n];
 		const [ra, rb] = [neg(ea.end.frame.run), neg(eb.end.frame.run)];
 		// Metres along per metre of width (blendAlong): one over the tangent of
@@ -350,24 +399,30 @@ export function cornersOf(
 		const { lead, at: blend } = blendAlong(pts, straight ? [0, 0] : chain.lead, give);
 		const band = ribbon(pts, blend, ia, ib, oa, ob, outward, square);
 		const inside = straight ? ribbon(pts, blend, 0, 0, 1, 1, -outward, square) : [];
-		// Round the outer edge inside the corner to avoid a spike where the sidewalks meet.
-		const [oa0, ob0] = [
-			outerEdge(ea.end, ea.lane, ca.leave),
-			outerEdge(eb.end, eb.lane, cb.arrive)
-		];
-		const curve = chain.crossed.length
-			? null
-			: fillet(offsetPoint(oa0, ra, lead[0]), ra, offsetPoint(ob0, rb, lead[1]), rb);
-		const outer = curve && [oa0, ...curve, ob0];
-		const farthest = Math.max(oa, ob);
-		const rounded = outer
-			? intersect(
-					[toPath([...edgeAlong(pts, blend, ia, ib, outward, square), ...[...outer].reverse()])],
-					ribbon(pts, blend, ia, ib, farthest, farthest, outward, square)
-				)
+		rings.push(...band);
+		if (!verge) rings.push(...inside);
+		// With equal reaches the fillet is already contained in the sidewalk band.
+		if (!chain.crossed.length && Math.abs(oa - ob) > 1e-9) {
+			const a = outerEdge(ea.end, ea.lane, ca.leave);
+			const b = outerEdge(eb.end, eb.lane, cb.arrive);
+			const curve = fillet(offsetPoint(a, ra, lead[0]), ra, offsetPoint(b, rb, lead[1]), rb);
+			if (curve) {
+				const far = Math.max(oa, ob);
+				const edge = edgeAlong(pts, blend, ia, ib, outward, square);
+				rings.push(
+					...intersect(
+						[toPath([...edge, b, ...curve.reverse(), a])],
+						ribbon(pts, blend, oa, ob, far, far, outward, square)
+					)
+				);
+			}
+		}
+		if (verge) vergeRings.push(...ribbon(pts, blend, 0, 0, ia, ib, outward, square), ...inside);
+		if (!chain.crossed.length) continue;
+
+		const inLine = straight
+			? subtract(intersect(band, pavedAll), [...roadways.get(ea.end)!, ...roadways.get(eb.end)!])
 			: [];
-		const own = [...roadways.get(ea.end)!, ...roadways.get(eb.end)!];
-		const inLine = straight ? subtract(intersect(band, pavedAll), own) : [];
 		const onLine = (e: EndInfo) =>
 			dot({ x: e.frame.p.x - ca.leave.x, y: e.frame.p.y - ca.leave.y }, on);
 		const mouths = chain.crossed
@@ -383,7 +438,10 @@ export function cornersOf(
 			const box = (d: number, from: number, to: number) =>
 				toPath([at(0, from), at(d, from), at(d, to), at(0, to)]);
 			const far = width + 8;
-			const road = nearEnd(e, far + e.frame.distance, isRoadway);
+			const road =
+				8 + e.frame.distance >= e.road.path.length
+					? roadways.get(e)!
+					: nearEnd(e, far + e.frame.distance, isRoadway);
 			let piece: Paths;
 			if (straight) {
 				const half = (k: number) => (onLine(mouths[k]) + onLine(e)) / 2;
@@ -400,7 +458,7 @@ export function cornersOf(
 				);
 			}
 			// The stop line stands behind its deepest point over the roadway.
-			const deep = intersect(piece, road).flatMap(fromPath);
+			const deep = (straight ? intersect(piece, road) : piece).flatMap(fromPath);
 			if (!deep.length) return;
 			const depth = deep.map((p) =>
 				dot({ x: p.x - e.frame.p.x, y: p.y - e.frame.p.y }, e.frame.out)
@@ -410,26 +468,29 @@ export function cornersOf(
 			stripes.push(...intersect(laid, piece));
 			over.push(...piece);
 		});
-		rings.push(...band, ...(verge ? [] : inside), ...rounded);
 		landings.push(...landed);
-		if (verge) vergeRings.push(...ribbon(pts, blend, 0, 0, ia, ib, outward, square), ...inside);
-		const refuge = intersect(band, refuges);
 		if (over.length === 0) continue;
+		const refuge = intersect(band, raised);
 		crossings.push(crossingOver(w.corner, run, over, stripes, faults, refuge));
 		across.push(...over, ...refuge);
 	}
-	const reached = [...rings, ...landings, ...vergeRings].flatMap(fromPath);
-	const footprints = union(
-		ends.flatMap((e) => {
-			const { p, spans } = e.frame;
-			const reach = reached.reduce((r, q) => Math.max(r, dist(q, p)), 0);
-			const half = Math.max(...spans.map((s) => Math.max(-s.left, s.right)));
-			return nearEnd(e, (Math.PI / 2) * (reach + half), () => true);
-		})
-	);
+	let reached: Pt[] | undefined;
+	const footprints = ends.flatMap((e) => {
+		// A straight road has only two sections, however far it reaches.
+		if (!e.road.path.curve.c) return nearEnd(e, e.road.path.length, () => true);
+		reached ??= [...rings, ...landings, ...vergeRings].flatMap(fromPath);
+		const { p, spans } = e.frame;
+		const reach = Math.sqrt(
+			reached.reduce((r, q) => Math.max(r, (q.x - p.x) ** 2 + (q.y - p.y) ** 2), 0)
+		);
+		const half = Math.max(...spans.map((s) => Math.max(-s.left, s.right)));
+		return [...roadways.get(e)!, ...nearEnd(e, (Math.PI / 2) * (reach + half), () => true)];
+	});
 	// The junction trims every corner at once: nothing of it lies over the
 	// paving or a road, so each meets a road's end edge to edge.
-	pavement.push(...subtract([...rings, ...landings], [...pavedAll, ...footprints]));
-	verges.push(...subtract(vergeRings, [...pavedAll, ...footprints]));
+	const blocked = [...asphalt, ...footprints];
+	const pavement = subtract([...rings, ...landings], blocked);
+	const grass = subtract(vergeRings, blocked);
+	const verges = medians.length ? union([...medians, ...grass]) : grass;
 	return { roadways, raised, verges, pavement, crossings, across, crossDepth };
 }

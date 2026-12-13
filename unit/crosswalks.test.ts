@@ -5,7 +5,7 @@ import type { Control, GraphData } from '../src/lib/core/types';
 import { check } from '../src/lib/road-model/checks';
 import { inside, intersect, offset, toPath, union, area } from '../src/lib/road-model/clip';
 import type { Crossing, NodeDescription, Surface } from '../src/lib/road-model/description';
-import { crossSection, frameAt, offsetPoint, project } from '../src/lib/road-model/geometry';
+import { crossSection, frameAt, offsetPoint, projectAlong } from '../src/lib/road-model/geometry';
 import {
 	buildModel,
 	neighbourhood,
@@ -123,7 +123,7 @@ test('a crosswalk’s control stops each approaching lane short of it', () => {
 function offSidewalk(scene: Drawing, id: string, p: Pt, side: 'left' | 'right', width = 2) {
 	const road = scene.roadsById.get(id)!;
 	const { path } = road;
-	const s = project(path, p).s;
+	const s = projectAlong(path, p);
 	const f = frameAt(path, s);
 	const spans = crossSection(road, s);
 	const lane = side === 'left' ? spans[0] : spans[spans.length - 1];
@@ -231,7 +231,7 @@ function signsOn(derived: Derived, road: string) {
 	const scene = new Drawing(derived.place, derived.roadsById);
 	scene.build();
 	const path = derived.roadsById.get(road)!.path;
-	const along = (p: Pt) => project(path, p).s;
+	const along = (p: Pt) => projectAlong(path, p);
 	return [
 		...scene.place.junctions.flatMap((j) => scene.node(j.id)?.signs ?? []),
 		...(scene.road(road)?.signs ?? [])

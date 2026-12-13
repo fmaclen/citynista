@@ -16,7 +16,8 @@ const storedCity = (page: Page, id: string) =>
 	}, id);
 
 async function bulldozeStub(page: Page) {
-	await page.mouse.click(TOP_STREET_STUB.x, TOP_STREET_STUB.y);
+	// The city menu blocks canvas input until its closing animation finishes.
+	await page.locator('canvas').click({ position: TOP_STREET_STUB });
 }
 
 const cityBar = (page: Page) => page.getByRole('toolbar', { name: 'Cities' });

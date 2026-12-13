@@ -98,6 +98,47 @@ test('a seam a hair open or a crack a centimetre wide between a junction and its
 	expect(check(scene)).toContainEqual(expect.stringMatching(/^crack at c /));
 });
 
+test('clipped corners and missing seam points return in order along the original edge', () => {
+	const corner = { x: 0.0004, y: 0.0004 };
+	const first = { x: 1, y: 0.0002 };
+	const last = { x: 3, y: -0.0003 };
+	const outside = { x: 2, y: 0.0016 };
+	const path = toPath([corner, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }]);
+	const [ring] = toRings([path], [], 0, [last, outside, corner, first]);
+	const start = ring.indexOf(corner);
+	expect(start).toBeGreaterThanOrEqual(0);
+	expect(ring).toHaveLength(6);
+	expect(ring[(start + 1) % ring.length]).toBe(first);
+	expect(ring[(start + 2) % ring.length]).toBe(last);
+});
+
+test('restoring a seam on the opposite edge splits the pavement into two triangles', () => {
+	const tip = { x: 2, y: 0 };
+	const path = toPath([
+		{ x: 0, y: 0 },
+		{ x: 4, y: 0 },
+		{ x: 4, y: 4 },
+		{ x: 2, y: 0.001 },
+		{ x: 0, y: 4 }
+	]);
+	const rings = toRings([path], [], 0, [tip]);
+	expect(rings).toHaveLength(2);
+	for (const ring of rings) {
+		expect(ring).toHaveLength(3);
+		expect(ring).toContain(tip);
+		expect(area(toPath(ring))).toBe(4);
+	}
+});
+
+test('a small round offset still covers the tip of a narrow refuge', () => {
+	const tip = toPath([
+		{ x: 0, y: 0 },
+		{ x: 1, y: -0.268 },
+		{ x: 1, y: 0.268 }
+	]);
+	expect(inside(offset([tip], 0.01), { x: -0.007, y: 0 })).toBe(true);
+});
+
 test('a ring whose sides are put back on one exact point leaves no speck', () => {
 	// A sliver a millimetre wide, both points at its tip within a hair of
 	// one point another piece's edges end on.
@@ -108,6 +149,18 @@ test('a ring whose sides are put back on one exact point leaves no speck', () =>
 		{ x: 1, y: 0.001 }
 	];
 	expect(toRings([toPath(sliver)], [], 0, [tip])).toEqual([]);
+	const flipped = toPath([
+		{ x: 0, y: 0 },
+		{ x: 1, y: 0 },
+		{ x: 0.5, y: 0.001 }
+	]);
+	const patch = toPath([
+		{ x: 2, y: -1 },
+		{ x: 4, y: -1 },
+		{ x: 4, y: 1 },
+		{ x: 2, y: 1 }
+	]);
+	expect(toRings([patch, flipped], [], 0, [{ x: 0.5, y: -0.0003 }])).toEqual(toRings([patch], []));
 });
 
 test("a corner's sidewalk or grass pulled off a road's own point at its end is a seam open", () => {

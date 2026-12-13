@@ -12,6 +12,7 @@ import {
 	type Paths,
 	subtract,
 	toPath,
+	clippedRings,
 	toRings,
 	union
 } from './clip';
@@ -155,8 +156,10 @@ export function describeJunction(
 	let across: Across;
 	let outline: { corners: Outline['corners']; curbs: Iterable<Curb> };
 	let asphalt: Paths;
+	let hasSeams = false;
 	if (sides) {
 		const lanes = lanesAcross(ends, sides, routes, faults);
+		hasSeams = lanes.seams.length > 0;
 		const outlines = outlinesAcross(lanes.between);
 		asphalt = union([...outlines.polygons, ...lanes.seams].map(toPath));
 		[across, outline] = [lanes, outlines];
@@ -183,10 +186,16 @@ export function describeJunction(
 	const mouths = [
 		...new Map(curbs.flatMap((c) => c.mouth).map((p) => [`${p.x},${p.y}`, p])).values()
 	];
-	const rings = toRings(asphalt, faults, 0, mouths);
-	const bare = across.banded.length
-		? toRings(open(subtract(asphalt, across.banded), SLIVER), faults, 0, mouths)
-		: rings;
+	const rings = clippedRings(asphalt, faults, mouths);
+	let bare = rings;
+	if (across.banded.length) {
+		const uncovered = subtract(asphalt, across.banded);
+		// The seam between diverging lanes tapers to a point. Trimming slivers
+		// there would cut off its tip and expose the ground between the lanes.
+		bare = hasSeams
+			? clippedRings(uncovered, faults, mouths)
+			: clippedRings(open(uncovered, SLIVER), faults, mouths, SLIVER);
+	}
 	const surfaces: Ground[] = [
 		{ role: uncurbed ? 'walk' : 'paving', material: paving, shape: bare },
 		...across.surfaces
@@ -621,6 +630,7 @@ function roadsMeeting(
 
 	// The same walking band is pavement outside the curb and a crossing
 	// inside it. Clip paint afterwards so both pieces keep their dash phase.
+	const extra: Paths = [];
 	for (const route of resolved) {
 		if (route.fromEnd.roadway && route.toEnd.roadway) continue;
 		if (route.curve.from.lane.role !== 'pedestrian') continue;
@@ -630,7 +640,7 @@ function roadsMeeting(
 			TAPER.STEPS
 		);
 		const strip = [toPath([...left, ...right.reverse()])];
-		pavement.push(...subtract(strip, asphalt));
+		extra.push(...subtract(strip, asphalt));
 		const over = subtract(intersect(strip, asphalt), union(across));
 		if (over.reduce((area, path) => area + areaOf(path), 0) <= SHARED) continue;
 		crossings.push(
@@ -644,7 +654,7 @@ function roadsMeeting(
 		across.push(...over);
 	}
 
-	const blocked = union([...across, ...verges, ...raised]);
+	const blocked = out.marks.length ? union([...across, ...verges, ...raised]) : [];
 	const regions = new Map<string, { keep: Pt[][]; others: Pt[][] }>();
 	const regionOf = (own: EndInfo[]) => {
 		const key = own.map((e) => e.key).join('|');
@@ -678,8 +688,16 @@ function roadsMeeting(
 	return {
 		surfaces: [
 			...out.bands.map((b) => groundOf(b, faults)),
-			{ role: 'walk', material: 'concrete', shape: toRings(union(pavement), faults, 0, onEnds) },
-			{ role: 'verge', material: 'grass', shape: toRings(union(verges), faults, 0, onEnds) }
+			{
+				role: 'walk',
+				material: 'concrete',
+				shape: clippedRings(
+					extra.length ? union([...pavement, ...extra]) : pavement,
+					faults,
+					onEnds
+				)
+			},
+			{ role: 'verge', material: 'grass', shape: clippedRings(verges, faults, onEnds) }
 		],
 		banded: out.bands
 			.filter((b) => b.material === 'asphalt')

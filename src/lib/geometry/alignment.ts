@@ -98,7 +98,7 @@ export function pointAt({ a, b, c }: Curve, t: number): Pt {
 
 function basis(curve: Curve, t: number) {
 	const d = velocity(curve, t);
-	const v = Math.hypot(d.x, d.y);
+	const v = curve.c ? Math.hypot(d.x, d.y) : curve.length;
 	// A handle on an endpoint has zero speed but a definite limiting heading.
 	const fallback =
 		!v && (t === 0 || t === 1) ? { x: curve.b.x - curve.a.x, y: curve.b.y - curve.a.y } : d;
@@ -226,10 +226,19 @@ export function nearest(curve: Curve, x: number, y: number, shift = center, lo =
 	return { t, distance, ...at.point };
 }
 
-export function project(path: RoadPath, p: Pt) {
-	const { curve, from, length } = path;
-	const hit = nearest(curve, p.x, p.y, center, tAt(curve, from), tAt(curve, from + length));
-	return { s: Math.max(0, Math.min(length, distanceAt(curve, hit.t) - from)), d: hit.distance };
+export function projectAlong({ curve, from, length }: RoadPath, p: Pt) {
+	let distance: number;
+	if (curve.c) {
+		const hit = nearest(curve, p.x, p.y, center, tAt(curve, from), tAt(curve, from + length));
+		distance = distanceAt(curve, hit.t);
+	} else {
+		const { a, b } = curve;
+		const dx = b.x - a.x,
+			dy = b.y - a.y;
+		const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1);
+		distance = t * curve.length;
+	}
+	return Math.max(0, Math.min(length, distance - from));
 }
 
 // Split each chord at the point nearest the centre. Even a single straight

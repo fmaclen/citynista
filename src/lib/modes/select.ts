@@ -4,11 +4,9 @@ import { beginOffsetDrag, dragOffset, type OffsetDrag } from './offset';
 import { dragSetback, setbackHandleAt, type SetbackHandle } from './setback';
 import { segmentEnds, controlFrame, toFrame } from '../core/attach';
 import { closestOnRoad, crosswalkAt, sidewalkAt, widestAt } from '../core/road-line';
-import { controlHandle } from '../rendering/selection-renderer';
 import { setControlPoint, type Segment, type Node } from '../core/graph';
 
 import { HOVER_COLOR } from '../rendering/editor-palette';
-import { CURVE_HANDLE, hitsHandle } from '../rendering/handle-shapes';
 import { laneLayout } from '../core/lane-template';
 import { directionFrom, drawIndex, endpointAt, nodeLanes, pickAt } from './picking';
 import { createMarquee } from './marquee';
@@ -103,34 +101,14 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 	const worldPerPixel = () => editor.sceneManager.worldPerPixel();
 
-	const findControlPointAt = (worldX: number, worldZ: number) => {
-		for (const segmentId of editor.selectedSegments) {
-			const segment = editor.graph.segments.get(segmentId);
-			if (!segment) continue;
-
-			const startNode = editor.graph.nodes.get(segment.startNodeId);
-			const endNode = editor.graph.nodes.get(segment.endNodeId);
-			if (!startNode || !endNode) continue;
-
-			const ends = segmentEnds(editor.graph, segment);
-			if (!ends) continue;
-			const handle = controlHandle(segment, ends.a, ends.b);
-
-			if (hitsHandle(CURVE_HANDLE, handle, { x: 1, y: 0 }, worldX, worldZ, worldPerPixel())) {
-				return segment;
-			}
-		}
-		return null;
-	};
-
 	const handleAt = (worldX: number, worldZ: number): HandleRef | null => {
 		const taper = editor.selectedNodes.size === 1 && setbackHandleAt(editor, worldX, worldZ);
 		if (taper) return { kind: 'taper', index: taper.index };
 		if (editor.offsetHandleAt(worldX, worldZ)) return { kind: 'offset', index: 0 };
 		const width = widthHandleAt(editor, worldX, worldZ);
 		if (width !== null) return { kind: 'width', index: width };
-		const curve = findControlPointAt(worldX, worldZ);
-		return curve ? { kind: 'curve', segmentId: curve.id } : null;
+		const segmentId = editor.selectionRenderer.controlAt(worldX, worldZ, worldPerPixel());
+		return segmentId ? { kind: 'curve', segmentId } : null;
 	};
 
 	const moveControlPoint = (segmentId: string, dx: number, dz: number, factor: number) => {
@@ -401,18 +379,16 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		};
 
 		editor.setHoveredSegment(null);
-		editor.lightHandle(handleAt(worldPos.x, worldPos.z), 'active');
+		const active = handleAt(worldPos.x, worldPos.z);
+		editor.lightHandle(active, 'active');
 
-		if (editor.selectedNodes.size === 1) {
-			const handle = setbackHandleAt(editor, worldPos.x, worldPos.z);
-			if (handle) {
-				taperDrag = handle;
-				return;
-			}
+		if (active?.kind === 'taper') {
+			taperDrag = editor.currentTaperHandles[active.index];
+			return;
 		}
 
-		const offset = editor.offsetHandleAt(worldPos.x, worldPos.z);
-		if (offset) {
+		if (active?.kind === 'offset') {
+			const offset = editor.currentOffsetHandle!;
 			const drag = beginOffsetDrag(editor, offset, worldPos.x, worldPos.z);
 			offsetDrag = drag;
 			if (drag)
@@ -425,18 +401,16 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
-		const width = widthHandleAt(editor, worldPos.x, worldPos.z);
-		if (width !== null) {
+		if (active?.kind === 'width') {
 			isDragging = true;
-			dragTarget = { type: 'width', ...grabWidth(editor, width, worldPos.x, worldPos.z) };
+			dragTarget = { type: 'width', ...grabWidth(editor, active.index, worldPos.x, worldPos.z) };
 			watch(movedRoads(dragTarget));
 			return;
 		}
 
-		const controlPointSegment = findControlPointAt(worldPos.x, worldPos.z);
-		if (controlPointSegment) {
+		if (active?.kind === 'curve') {
 			isDragging = true;
-			dragTarget = { type: 'controlPoint', segmentId: controlPointSegment.id };
+			dragTarget = { type: 'controlPoint', segmentId: active.segmentId };
 			watch(movedRoads(dragTarget));
 			return;
 		}
@@ -515,14 +489,14 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		}
 
 		if (!isDragging || !dragTarget) {
-			editor.lightHandle(handleAt(worldPos.x, worldPos.z));
 			const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z);
-			editor.setHoveredNode(node?.id ?? null);
-			editor.setHoveredCrosswalk(crosswalk?.key ?? null);
-			// With a node selected, stay focused on it — don't light up other
-			// segments on hover. Click still reselects; Esc/empty ground clears.
-			editor.setHoveredSegment(editor.selectedNodes.size > 0 ? null : (segment?.id ?? null));
-			return;
+			// Keep the focus on selected nodes until the next click.
+			return editor.hover(
+				node?.id ?? null,
+				editor.selectedNodes.size ? null : (segment?.id ?? null),
+				crosswalk?.key ?? null,
+				handleAt(worldPos.x, worldPos.z)
+			);
 		}
 
 		const dx = worldPos.x - dragStartX;
@@ -625,12 +599,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			marquee.update(event.clientX, event.clientY);
 			const contents = marquee.contents();
 			marquee.end();
-			for (const nodeId of contents.nodeIds) {
-				editor.selectNode(nodeId);
-			}
-			for (const segmentId of contents.segmentIds) {
-				editor.selectSegment(segmentId);
-			}
+			editor.addSelection(contents.nodeIds, contents.segmentIds);
 			return;
 		}
 

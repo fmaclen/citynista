@@ -1,3 +1,4 @@
+import { bounds, extend, overlaps, type Box } from '../geometry/bounds';
 import { layerOf, paintOf } from '../rendering/road-meshes';
 import {
 	area,
@@ -13,13 +14,40 @@ import {
 	type Paths
 } from './clip';
 import type { Description, LanePath, Ribbon, Surface } from './description';
-import { crossesItself, folded, offsetPoint, project, segmentsCross, signedArea } from './geometry';
+import {
+	crossesItself,
+	folded,
+	offsetPoint,
+	projectAlong,
+	segmentsCross,
+	signedArea
+} from './geometry';
 import { type Pt, isRoadway } from './model';
 import type { Drawing } from './drawing';
 
 const sum = (paths: Paths) => paths.reduce((s, p) => s + area(p), 0);
 const TOL = 0.05;
 const GROWN = 0.01;
+const MOUTH_PROBE = 0.3;
+
+// Keep holes with their outer ring. Distant blocks can be offset independently,
+// avoiding a citywide sort of every sidewalk corner at each step.
+function offsetBlocks(paths: Paths, ...steps: number[]) {
+	const pad = steps.reduce((sum, d) => sum + 2 * Math.abs(d) + 0.002, 0);
+	const groups: { box: Box; paths: Paths }[] = [];
+	for (const path of paths) {
+		const box = bounds(fromPath(path));
+		const group = [path];
+		for (let i = groups.length - 1; i >= 0; i--) {
+			if (!overlaps(box, groups[i].box, pad)) continue;
+			extend(box, groups[i].box);
+			group.push(...groups[i].paths);
+			groups.splice(i, 1);
+		}
+		groups.push({ box, paths: group });
+	}
+	return groups.flatMap((group) => steps.reduce(offset, group.paths));
+}
 
 export function check(scene: Drawing): string[] {
 	scene.build();
@@ -40,38 +68,32 @@ export function check(scene: Drawing): string[] {
 		(s) => (s.role === 'verge' || s.role === 'median') && s.material !== 'asphalt'
 	);
 	const pavement = pick((s) => s.role === 'walk');
-	const paving = union(
-		all.flatMap(({ d }) =>
-			d.crossings.flatMap((c) =>
-				c.runs.filter((r) => r.kind !== 'zebra').flatMap((r) => r.rings.map(toPath))
-			)
+	const paving = all.flatMap(({ d }) =>
+		d.crossings.flatMap((c) =>
+			c.runs.filter((r) => r.kind !== 'zebra').flatMap((r) => r.rings.map(toPath))
 		)
 	);
+	const sidewalks = paving.length ? union([...pavement, ...paving]) : pavement;
 
-	// Paint stays on asphalt: inside roads and outlines, never on grass,
-	// concrete or sidewalk. Hatch bars count as paint. Where it strays, each
-	// piece whose paint lies there is named.
+	// Merge adjacent paint quads locally before Clipper sorts the entire city's edges.
 	const paintBy = all.map(({ id, d }) => ({
 		id,
-		paths: [
+		paths: union([
 			...paintOf(d).flatMap((p) => p.rings.map(toPath)),
 			...d.surfaces.flatMap((s) => (s.bars?.rings ?? []).map(toPath))
-		]
+		])
 	}));
 	const lines = union(paintBy.flatMap((p) => p.paths));
 	const stray = (rule: string, bad: Paths) => {
 		if (sum(bad) <= TOL) return;
 		for (const { id, paths } of paintBy) {
-			const on = sum(intersect(union(paths), bad));
+			const on = sum(intersect(paths, bad));
 			if (on > 1e-4) out.push(`${rule}: ${id} ${on.toFixed(2)} m²`);
 		}
 	};
 	stray('paint outside the roads and outlines', subtract(lines, offset(surface, 0.02 - GROWN)));
 	stray('paint on grass or concrete', intersect(lines, offset(raised, -0.02 - GROWN)));
-	stray(
-		'paint on sidewalk',
-		intersect(lines, offset(union([...pavement, ...paving]), -0.02 - GROWN))
-	);
+	stray('paint on sidewalk', intersect(lines, offsetBlocks(sidewalks, -0.02 - GROWN)));
 
 	for (const { id, d } of nodes) {
 		const bars = d.surfaces.flatMap((s) => (s.bars?.rings ?? []).map(toPath));
@@ -81,19 +103,17 @@ export function check(scene: Drawing): string[] {
 		if (on > TOL) out.push(`hatch bars on a car path: ${id} ${on.toFixed(2)} m²`);
 	}
 
-	const walkOver = sum(
-		intersect(offset(union([...pavement, ...paving]), -0.02 - 2 * GROWN), surface)
-	);
+	const walkOver = sum(intersect(offsetBlocks(sidewalks, -0.02 - 2 * GROWN), surface));
 	if (walkOver > TOL) out.push(`sidewalk over asphalt: ${walkOver.toFixed(2)} m²`);
 
 	// Inset vehicle paths slightly so a shared edge does not count as a missing crossing.
 	const bodies = union(all.flatMap(({ d }) => d.crossings.flatMap((c) => c.body.map(toPath))));
+	const crossed = offset(bodies, TOL);
 	for (const { id, d } of nodes) {
 		const walks = d.paths.filter((p) => p.kind === 'walk');
 		const cars = d.paths.filter((p) => p.kind === 'drive').map(bandOf);
 		if (!walks.length || !cars.length) continue;
 		const driven = offset(union(cars), -TOL);
-		const crossed = offset(bodies, TOL);
 		const bare = walks
 			.flatMap((p) =>
 				p.line.flatMap((q, k) => {
@@ -116,16 +136,10 @@ export function check(scene: Drawing): string[] {
 	const marks = all.flatMap(({ id, d }) => d.markings.map((m) => ({ m, who: id })));
 	// Lines whose boxes are apart can't cross; on a whole city that skips
 	// nearly every pair.
-	const boxes = marks.map(({ m }) => ({
-		x0: Math.min(...m.line.map((p) => p.x)),
-		x1: Math.max(...m.line.map((p) => p.x)),
-		y0: Math.min(...m.line.map((p) => p.y)),
-		y1: Math.max(...m.line.map((p) => p.y))
-	}));
+	const boxes = marks.map(({ m }) => bounds(m.line));
 	for (let i = 0; i < marks.length; i++) {
 		for (let k = i + 1; k < marks.length; k++) {
-			const [u, v] = [boxes[i], boxes[k]];
-			if (u.x1 < v.x0 || v.x1 < u.x0 || u.y1 < v.y0 || v.y1 < u.y0) continue;
+			if (!overlaps(boxes[i], boxes[k])) continue;
 			const p = marks[i].m.line;
 			const q = marks[k].m.line;
 			let hit = false;
@@ -138,9 +152,16 @@ export function check(scene: Drawing): string[] {
 		}
 	}
 
-	const covered = union([...surface, ...raised, ...pavement]);
+	const covered = union([...surface, ...raised, ...pavement]).map((path) => ({
+		path,
+		box: bounds(fromPath(path))
+	}));
 	for (const { id, d } of nodes) {
 		for (const m of d.outline.mouths) {
+			const mouth = bounds(m.line);
+			const local = covered
+				.filter(({ box }) => overlaps(mouth, box, MOUTH_PROBE + 0.001))
+				.map(({ path }) => path);
 			for (let k = 1; k < m.line.length; k++) {
 				const a = m.line[k - 1];
 				const b = m.line[k];
@@ -150,9 +171,9 @@ export function check(scene: Drawing): string[] {
 				if (Math.abs(dx * m.out.x + dy * m.out.y) > 0.5 * Math.hypot(dx, dy)) continue;
 				for (let f = 0.1; f <= 0.91; f += 0.2) {
 					const p = { x: a.x + dx * f, y: a.y + dy * f };
-					for (const s of [-0.3, 0.3]) {
+					for (const s of [-MOUTH_PROBE, MOUTH_PROBE]) {
 						const q = offsetPoint(p, m.out, s);
-						if (!inside(covered, q))
+						if (!inside(local, q))
 							out.push(`hole at ${id} ${m.end} (${q.x.toFixed(1)}, ${q.y.toFixed(1)})`);
 					}
 				}
@@ -218,52 +239,40 @@ export function check(scene: Drawing): string[] {
 
 	// Narrow seams disappear in a raster comparison. Closing the ground
 	// exposes them as long slivers, distinct from fillets and grid noise.
-	const hubs = nodes.map(({ id, d }) => ({ id, d, roads: d.ends.map((e) => e.ref.road) }));
-	for (const { id, d, roads } of hubs) {
-		const near = [
-			...d.surfaces.flatMap(shapeOf),
-			...d.crossings.flatMap((c) => c.runs.flatMap((run) => run.rings.map(toPath)))
-		];
-		if (!near.length) continue;
-		const pts = near.flatMap(fromPath);
-		const box = (grow: number) => [
-			toPath([
-				{ x: Math.min(...pts.map((p) => p.x)) - grow, y: Math.min(...pts.map((p) => p.y)) - grow },
-				{ x: Math.max(...pts.map((p) => p.x)) + grow, y: Math.min(...pts.map((p) => p.y)) - grow },
-				{ x: Math.max(...pts.map((p) => p.x)) + grow, y: Math.max(...pts.map((p) => p.y)) + grow },
-				{ x: Math.min(...pts.map((p) => p.x)) - grow, y: Math.max(...pts.map((p) => p.y)) + grow }
-			])
-		];
-		const roadsHere = roads.flatMap((r) => {
-			const road = scene.road(r);
-			if (!road) return [];
-			return [
-				...road.surfaces.flatMap(shapeOf),
-				...road.crossings.flatMap((c) => c.runs.flatMap((run) => run.rings.map(toPath)))
-			];
-		});
-		const ground = intersect(union([...near, ...roadsHere]), box(1));
-		const filled = subtract(intersect(close(ground, CRACK), box(0.9)), offset(ground, 0.002));
-		for (const ring of filled) {
-			const pts = fromPath(ring);
-			const half = perimeter(ring) / 2;
-			if (half >= 0.5 && Math.abs(area(ring)) / half <= 0.03)
-				out.push(
-					`crack at ${id} (${pts[0].x.toFixed(1)}, ${pts[0].y.toFixed(1)}) ${half.toFixed(1)} m long`
-				);
-		}
-	}
-
+	const footprint = (d: Description) => [
+		...d.surfaces.flatMap(shapeOf),
+		...d.crossings.flatMap((c) => c.runs.flatMap((run) => run.rings.map(toPath)))
+	];
 	for (const { id, d } of nodes) {
+		const near = footprint(d);
+		const roadsHere = d.ends.flatMap((e) => {
+			const road = scene.road(e.ref.road);
+			return road ? footprint(road) : [];
+		});
+		const whole = union([...near, ...roadsHere]);
+		if (near.length) {
+			const { x0, x1, y0, y1 } = bounds(near.flatMap(fromPath));
+			const box = (grow: number) => [
+				toPath([
+					{ x: x0 - grow, y: y0 - grow },
+					{ x: x1 + grow, y: y0 - grow },
+					{ x: x1 + grow, y: y1 + grow },
+					{ x: x0 - grow, y: y1 + grow }
+				])
+			];
+			const ground = intersect(whole, box(1));
+			const filled = subtract(intersect(close(ground, CRACK), box(0.9)), offset(ground, 0.002));
+			for (const ring of filled) {
+				const pts = fromPath(ring);
+				const half = perimeter(ring) / 2;
+				if (half >= 0.5 && Math.abs(area(ring)) / half <= 0.03)
+					out.push(
+						`crack at ${id} (${pts[0].x.toFixed(1)}, ${pts[0].y.toFixed(1)}) ${half.toFixed(1)} m long`
+					);
+			}
+		}
 		if (!d.outline.rings.length) continue;
-		const roads = d.ends.flatMap((e) => scene.road(e.ref.road) ?? []);
-		const ground = union(
-			[d, ...roads].flatMap((x) => [
-				...x.surfaces.flatMap(shapeOf),
-				...x.crossings.flatMap((c) => c.runs.flatMap((run) => run.rings.map(toPath)))
-			])
-		);
-		const bare = subtract(d.outline.rings.map(toPath), ground);
+		const bare = subtract(d.outline.rings.map(toPath), whole);
 		for (const ring of bare) {
 			if (area(ring) <= 0) continue;
 			const a = bare
@@ -280,9 +289,9 @@ export function check(scene: Drawing): string[] {
 	}
 
 	// Measure visible corners after filtering sub-8 cm seams. Ignore cuts made by crossing edges.
-	const walks = subtract(union([...pavement, ...paving]), surface);
+	const walks = subtract(sidewalks, surface);
 	const beside = offset(bodies, 0.1);
-	for (const ring of offset(offset(offset(walks, 0.04), -0.08), 0.04)) {
+	for (const ring of offsetBlocks(walks, 0.04, -0.08, 0.04)) {
 		// A speck too small to see isn't a spike.
 		if (Math.abs(area(ring)) < 0.05) continue;
 		const tip = spike(ring, (p) => !inside(beside, p));
@@ -309,11 +318,11 @@ export function check(scene: Drawing): string[] {
 			s <= d.cut.start.paint + LINE_END || s >= length - d.cut.end.paint - LINE_END;
 		const crossed = (s: number) =>
 			d.crossings.some((c) => {
-				const along = c.body.flat().map((q) => project(d.path, q).s);
+				const along = c.body.flat().map((q) => projectAlong(d.path, q));
 				return s >= Math.min(...along) - LINE_END && s <= Math.max(...along) + LINE_END;
 			}) ||
 			(d.signs ?? []).some(
-				(g) => 'a' in g && Math.abs(project(d.path, g.a).s - s) < 0.5 + LINE_END
+				(g) => 'a' in g && Math.abs(projectAlong(d.path, g.a) - s) < 0.5 + LINE_END
 			);
 		for (const m of d.markings) {
 			// A line closed round a median with a nose at either end has none.
@@ -386,10 +395,7 @@ export function check(scene: Drawing): string[] {
 			node: 'outline' in d,
 			roads: 'outline' in d ? new Set(d.ends.map((e) => e.ref.road)) : null,
 			layers,
-			x0: Math.min(...pts.map((p) => p.x)),
-			x1: Math.max(...pts.map((p) => p.x)),
-			y0: Math.min(...pts.map((p) => p.y)),
-			y1: Math.max(...pts.map((p) => p.y))
+			...bounds(pts)
 		};
 	});
 	for (let i = 0; i < grounds.length; i++) {
@@ -398,7 +404,7 @@ export function check(scene: Drawing): string[] {
 			const [node, road] = u.node ? [u, v] : [v, u];
 			const between = u.node !== v.node;
 			if (between && !node.roads?.has(road.id)) continue;
-			if (u.x1 < v.x0 || v.x1 < u.x0 || u.y1 < v.y0 || v.y1 < u.y0) continue;
+			if (!overlaps(u, v)) continue;
 			for (const [layer, shapes] of u.layers) {
 				const theirs = v.layers.get(layer) ?? [];
 				for (const ka of new Set(shapes.map((s) => s.kind)))

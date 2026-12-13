@@ -120,6 +120,26 @@ describe('a refused move', () => {
 		expect(north(-170)).toEqual(['segment-47']);
 	});
 
+	test('catches an overlap at a bend between two sampled points', () => {
+		// The bend reaches y = 0 halfway between samples at y = 0.5.
+		const lanes = createLanesFrom('path').map((lane) => ({ ...lane, width: 2 }));
+		const graph = liveShape({
+			nodes: [
+				{ id: 'a', x: -2080, y: 2112.5 },
+				{ id: 'b', x: 2016, y: 1984.5 },
+				{ id: 'c', x: -20, y: -31.33 },
+				{ id: 'd', x: 0, y: -11.33 }
+			],
+			segments: [
+				{ id: 'bend', startNodeId: 'a', endNodeId: 'b', lanes, controlX: -32, controlY: -2047.5 },
+				{ id: 'loose', startNodeId: 'c', endNodeId: 'd', lanes }
+			]
+		});
+		const check = watching(graph, ['loose']);
+		for (const id of ['c', 'd']) graph.nodes.get(id)!.y += 10;
+		expect(check()).toEqual(['loose']);
+	});
+
 	test('is a road laid exactly over another, however narrow', () => {
 		const pair = (lanes: Lane[], cy?: number) =>
 			liveShape({

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Graph } from '../core/graph';
 import { Network, type Derived } from '../core/place';
 import type { Description } from '../road-model/description';
-import { Drawing } from '../road-model/drawing';
+import { Drawing, type Preview } from '../road-model/drawing';
 import { work } from '../road-model/work';
 import { LAYERS, trianglesOf } from './road-meshes';
 
@@ -14,12 +14,13 @@ export class RoadRenderer {
 	scene: Drawing | null = null;
 	derived: Derived | null = null;
 	private root = new THREE.Group();
-	private overlay = new THREE.Group();
-	private pieces = new Map<string, { description: Description; group: THREE.Group }>();
+	private pieces = new Map<
+		string,
+		{ description: Description; group: THREE.Group; overlay?: THREE.Group }
+	>();
 	private materials = new Map<string, THREE.MeshBasicMaterial>();
-	private overlayKey = '';
+	private connections?: ReturnType<typeof connectionStyle>;
 	private tinted: number | null = null;
-	showConnections = false;
 
 	constructor(
 		private three: THREE.Scene,
@@ -27,23 +28,21 @@ export class RoadRenderer {
 	) {
 		this.root.position.y = look.lift;
 		this.three.add(this.root);
-		this.overlay.renderOrder = 10;
-		this.three.add(this.overlay);
 	}
 
 	// With `only`, draws just those roads and the junctions at those nodes.
-	update(graph: Graph, only?: { roads: Set<string>; nodes: Set<string> }) {
+	update(graph: Graph, only?: Preview) {
 		const derived = this.builder.update(graph);
 		this.derived = derived;
 		const scene = (this.scene ??= new Drawing(derived.place, derived.roadsById));
 		scene.place = derived.place;
 		scene.roadsById = derived.roadsById;
-		scene.build();
+		scene.build(only);
 
 		const live = new Set<string>();
 		for (const road of derived.place.roads) {
 			const description = scene.road(road.id);
-			if (!description || (only && !only.roads.has(road.id))) continue;
+			if (!description) continue;
 			live.add(`road:${road.id}`);
 			this.place(`road:${road.id}`, description);
 		}
@@ -58,7 +57,6 @@ export class RoadRenderer {
 			this.dispose(piece.group);
 			this.pieces.delete(id);
 		}
-		this.refreshOverlay();
 	}
 
 	tint(colour: number | null) {
@@ -81,8 +79,19 @@ export class RoadRenderer {
 	}
 
 	setShowConnections(show: boolean) {
-		this.showConnections = show;
-		this.refreshOverlay();
+		if (show === !!this.connections) return;
+		if (show) {
+			this.connections = connectionStyle();
+			for (const piece of this.pieces.values())
+				piece.overlay = this.drawConnections(piece.group, piece.description);
+		} else {
+			for (const piece of this.pieces.values()) {
+				if (piece.overlay) this.dispose(piece.overlay);
+				piece.overlay = undefined;
+			}
+			for (const resource of Object.values(this.connections!)) resource.dispose();
+			this.connections = undefined;
+		}
 	}
 
 	private place(id: string, description: Description) {
@@ -90,23 +99,39 @@ export class RoadRenderer {
 		if (existing?.description === description) return;
 		if (id.startsWith('road:')) work.roads++;
 		else if (id.startsWith('junction:')) work.junctions++;
-		if (existing) this.dispose(existing.group);
-		const group = new THREE.Group();
-		for (const batch of trianglesOf(description)) {
-			const positions = new Float32Array((batch.tris.length / 2) * 3);
-			for (let i = 0; i < batch.tris.length / 2; i++) {
-				positions[i * 3] = batch.tris[i * 2];
-				positions[i * 3 + 2] = batch.tris[i * 2 + 1];
+		if (existing?.overlay) this.dispose(existing.overlay);
+		const group = existing?.group ?? new THREE.Group();
+		const batches = trianglesOf(description);
+		while (group.children.length > batches.length) this.dispose(group.children.at(-1)!);
+		for (const [i, batch] of batches.entries()) {
+			const material = this.material(batch.colour);
+			let mesh = group.children[i] as THREE.Mesh;
+			if (!mesh) {
+				mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+				mesh.position.y = ROAD_Y;
+				group.add(mesh);
 			}
-			const geometry = new THREE.BufferGeometry();
-			geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-			const mesh = new THREE.Mesh(geometry, this.material(batch.colour));
-			mesh.position.y = ROAD_Y;
+			mesh.material = material;
 			mesh.renderOrder = batch.level - LAYERS.length;
-			group.add(mesh);
+			// Keep the GPU buffer while the number of triangles is unchanged.
+			const count = batch.tris.length / 2;
+			let position = mesh.geometry.getAttribute('position');
+			if (!position || position.count !== count) {
+				if (position) {
+					mesh.geometry.dispose();
+					mesh.geometry = new THREE.BufferGeometry();
+				}
+				position = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+				mesh.geometry.setAttribute('position', position);
+			}
+			for (let k = 0; k < count; k++)
+				position.setXYZ(k, batch.tris[k * 2], 0, batch.tris[k * 2 + 1]);
+			position.needsUpdate = true;
+			mesh.geometry.boundingSphere = mesh.geometry.boundingBox = null;
 		}
-		this.root.add(group);
-		this.pieces.set(id, { description, group });
+		if (!existing) this.root.add(group);
+		const overlay = this.connections && this.drawConnections(group, description);
+		this.pieces.set(id, { description, group, overlay });
 	}
 
 	private material(colour: string) {
@@ -124,98 +149,66 @@ export class RoadRenderer {
 		return m;
 	}
 
-	private refreshOverlay() {
-		const scene = this.scene;
-		const key = this.showConnections
-			? [...this.pieces.entries()]
-					.map(([id, p]) =>
-						`${id}`.concat(String(this.ids.get(p.description) ?? this.tag(p.description)))
-					)
-					.join('|')
-			: '';
-		if (key === this.overlayKey) return;
-		this.overlayKey = key;
-		for (const child of [...this.overlay.children]) this.dispose(child);
-		if (!this.showConnections || !scene) return;
-		const lineMaterial = new THREE.LineDashedMaterial({
-			color: 0x7fd3ff,
-			dashSize: 0.8,
-			gapSize: 0.6,
-			depthTest: false,
-			transparent: true
-		});
-		const inMaterial = new THREE.MeshBasicMaterial({
-			color: 0xffffff,
-			depthTest: false,
-			transparent: true
-		});
-		const outMaterial = new THREE.MeshBasicMaterial({
-			color: 0x111111,
-			depthTest: false,
-			transparent: true
-		});
-		const crossingMaterial = new THREE.LineDashedMaterial({
-			color: 0xffa94d,
-			dashSize: 0.8,
-			gapSize: 0.6,
-			depthTest: false,
-			transparent: true
-		});
+	private drawConnections(parent: THREE.Group, d: Description) {
+		const style = this.connections!;
+		const junction = 'paths' in d;
+		const lines = junction ? d.paths : d.crossings;
+		if (!junction && !lines.length) return;
+		const group = new THREE.Group();
+		group.renderOrder = 10;
+		parent.add(group);
 		const y = ROAD_Y + 0.2;
-		for (const road of scene.place.roads) {
-			for (const c of scene.road(road.id)?.crossings ?? []) {
-				const line = new THREE.Line(
-					new THREE.BufferGeometry().setFromPoints(
-						c.line.map((p) => new THREE.Vector3(p.x, y, p.y))
-					),
-					crossingMaterial
-				);
-				line.computeLineDistances();
-				line.renderOrder = 20;
-				this.overlay.add(line);
-			}
-		}
-		for (const j of scene.place.junctions) {
-			const node = scene.node(j.id);
-			if (!node) continue;
-			for (const c of node.paths) {
-				const geometry = new THREE.BufferGeometry().setFromPoints(
-					c.line.map((p) => new THREE.Vector3(p.x, y, p.y))
-				);
-				const line = new THREE.Line(geometry, lineMaterial);
-				line.computeLineDistances();
-				line.renderOrder = 20;
-				this.overlay.add(line);
-			}
-			for (const l of node.ends.flatMap((e) => e.lanes)) {
-				if (l.flow === 'none') continue;
-				const ring = new THREE.Mesh(new THREE.CircleGeometry(0.45, 16), outMaterial);
-				ring.rotateX(-Math.PI / 2);
-				ring.position.set(l.point.x, y, l.point.y);
-				ring.renderOrder = 21;
-				this.overlay.add(ring);
-				if (l.flow === 'in') {
-					const dot = new THREE.Mesh(new THREE.CircleGeometry(0.32, 16), inMaterial);
-					dot.rotateX(-Math.PI / 2);
-					dot.position.set(l.point.x, y + 0.01, l.point.y);
-					dot.renderOrder = 22;
-					this.overlay.add(dot);
+		// A single set of segments per junction, with a fresh dash phase for every route.
+		if (lines.length) {
+			const positions: number[] = [];
+			const distances: number[] = [];
+			const indices: number[] = [];
+			for (const { line } of lines) {
+				let distance = 0;
+				for (let i = 0; i < line.length; i++) {
+					const k = distances.length;
+					const x = Math.fround(line[i].x),
+						z = Math.fround(line[i].y);
+					if (i) {
+						indices.push(k - 1, k);
+						distance += Math.hypot(x - positions[3 * k - 3], z - positions[3 * k - 1]);
+					}
+					positions.push(x, y, z);
+					distances.push(distance);
 				}
 			}
+			const geometry = new THREE.BufferGeometry();
+			geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+			geometry.setAttribute('lineDistance', new THREE.Float32BufferAttribute(distances, 1));
+			geometry.setIndex(indices);
+			const segments = new THREE.LineSegments(geometry, junction ? style.path : style.crossing);
+			segments.renderOrder = 20;
+			group.add(segments);
 		}
-	}
-
-	private ids = new WeakMap<object, number>();
-	private counter = 0;
-	private tag(description: object) {
-		const id = this.counter++;
-		this.ids.set(description, id);
-		return id;
+		if (junction) {
+			const lanes = d.ends.flatMap((e) => e.lanes).filter((l) => l.flow !== 'none');
+			const dots = lanes.filter((l) => l.flow === 'in');
+			const matrix = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
+			for (const [points, shape, material, lift, order] of [
+				[lanes, style.ring, style.outer, 0, 21],
+				[dots, style.dot, style.inner, 0.01, 22]
+			] as const) {
+				if (!points.length) continue;
+				const mesh = new THREE.InstancedMesh(shape, material, points.length);
+				points.forEach(({ point }, i) =>
+					mesh.setMatrixAt(i, matrix.setPosition(point.x, y + lift, point.y))
+				);
+				mesh.renderOrder = order;
+				group.add(mesh);
+			}
+		}
+		return group;
 	}
 
 	private dispose(object: THREE.Object3D) {
 		object.traverse((o) => {
-			if (o instanceof THREE.Mesh || o instanceof THREE.Line) o.geometry.dispose();
+			if (o instanceof THREE.InstancedMesh) o.dispose();
+			else if (o instanceof THREE.Mesh || o instanceof THREE.Line) o.geometry.dispose();
 		});
 		object.removeFromParent();
 	}
@@ -223,8 +216,6 @@ export class RoadRenderer {
 	clear() {
 		for (const piece of this.pieces.values()) this.dispose(piece.group);
 		this.pieces.clear();
-		for (const child of [...this.overlay.children]) this.dispose(child);
-		this.overlayKey = '';
 		this.scene = null;
 		this.builder = new Network();
 	}
@@ -233,6 +224,20 @@ export class RoadRenderer {
 		this.clear();
 		for (const m of this.materials.values()) m.dispose();
 		this.root.removeFromParent();
-		this.overlay.removeFromParent();
+		this.setShowConnections(false);
 	}
+}
+
+function connectionStyle() {
+	const base = { depthTest: false, transparent: true };
+	const line = (color: number) =>
+		new THREE.LineDashedMaterial({ ...base, color, dashSize: 0.8, gapSize: 0.6 });
+	return {
+		path: line(0x7fd3ff),
+		crossing: line(0xffa94d),
+		inner: new THREE.MeshBasicMaterial({ ...base, color: 0xffffff }),
+		outer: new THREE.MeshBasicMaterial({ ...base, color: 0x111111 }),
+		ring: new THREE.CircleGeometry(0.45, 16),
+		dot: new THREE.CircleGeometry(0.32, 16)
+	};
 }
