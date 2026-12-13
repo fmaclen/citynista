@@ -3,7 +3,9 @@ import { getContext, setContext, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { fromPage } from './utils';
 import { Graph } from './core/graph';
-import { heightAt, nodeHeight } from './core/elevation';
+import { watchGrades } from './core/crossings';
+import { drawIndex } from './modes/draw-index';
+import { CLEARANCE, heightAlong, nodeHeight } from './core/elevation';
 import { CityStore, loadExample } from './core/city-store';
 import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } from './core/types';
 import {
@@ -15,7 +17,8 @@ import {
 	getTotalWidth
 } from './core/lane-template';
 import { join, joinPlan } from './core/join';
-import { folded, nodePoint } from './core/road-line';
+import { folded, nodePoint, type Pt } from './core/road-line';
+import { projectAlong } from './geometry/alignment';
 import { segmentEnds } from './core/attach';
 import type { Measure } from './core/measure';
 import type { Control } from './road-model/model';
@@ -27,6 +30,7 @@ import {
 	drawnCrosswalks,
 	mouthZebras,
 	removeCrosswalk,
+	type DrawnCrosswalk,
 	type PickedCrosswalk
 } from './core/crosswalks';
 import { RoadRenderer } from './rendering/road-renderer';
@@ -205,8 +209,11 @@ export class Editor {
 		this.handled++;
 		this.sceneManager.invalidate();
 	}
+	private blockedGrade = $state(false);
 	hints = $derived.by(() => {
 		void this.handled;
+		if (this.blockedGrade)
+			return [{ keys: [], warning: true, label: `Leave ${CLEARANCE} m between roads` }];
 		return this.modeHandlers?.hints?.() ?? [];
 	});
 	elevationNodes = $derived.by(() => {
@@ -221,10 +228,7 @@ export class Editor {
 			return node && !node.joined && !node.crosswalk ? [node] : [];
 		});
 	});
-	private lastPointer: { x: number; y: number } | null = null;
-	get drawPointer() {
-		return this.lastPointer ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-	}
+	drawPointer: { x: number; y: number } | null = null;
 	cameraMoved = $state(false);
 	pressedOnCanvas = false;
 	private readonly handleKeyUp = (e: KeyboardEvent) => {
@@ -301,11 +305,7 @@ export class Editor {
 			if (now === wpp) return;
 			wpp = now;
 			this.selectionRenderer.resizeGuides(now);
-			if (this.selectedCrosswalk)
-				this.widthRenderer.show(
-					widthHandles(this),
-					this.heightOf(this.crosswalks.find((c) => c.key === this.selectedCrosswalk)?.node)
-				);
+			if (this.selectedCrosswalk) this.widthRenderer.show(widthHandles(this));
 		});
 		this.connectionRenderer = new ConnectionRenderer(scene, screenSized);
 
@@ -470,6 +470,7 @@ export class Editor {
 	editSelectedLanes(change: (lanes: Lane[]) => void, live = false) {
 		const roads = [...this.selectedSegments].flatMap((id) => this.graph.segments.get(id) ?? []);
 		const width = roads[0]?.totalWidth;
+		const refused = this.guardGrades();
 		const accepted = this.graph.editSections(roads, change, (road, lanes) => {
 			const next = getTotalWidth(lanes);
 			return next <= road.totalWidth || !folded(this.graph, road, next);
@@ -478,10 +479,15 @@ export class Editor {
 			? ''
 			: 'Inside edge folds over. Use a narrower lane or ease the bend.';
 		if (!accepted) return;
+		this.rebuildRoads();
+		if (refused()) {
+			this.blockedGrade = false;
+			this.laneWarning = `Leave ${CLEARANCE} m between roads`;
+			return;
+		}
 		if (roads.length === 1 && width !== roads[0].totalWidth && this.offsetOrigin?.by !== 0) {
 			this.offsetOrigin = { width, by: 0 };
 		}
-		this.rebuildRoads();
 		this.refreshSelectionVisuals();
 		if (!live) this.graph.save();
 	}
@@ -801,7 +807,7 @@ export class Editor {
 		this.nodeRenderer.update(this.graph, this.building);
 	}
 
-	crosswalks = $derived.by((): PickedCrosswalk[] => {
+	crosswalks = $derived.by((): (DrawnCrosswalk | PickedCrosswalk)[] => {
 		void this.graphRevision;
 		const { derived, scene } = this.roadRenderer;
 		return [...drawnCrosswalks(derived), ...mouthZebras(scene)];
@@ -812,19 +818,33 @@ export class Editor {
 		return node ? nodeHeight(this.graph, node) : 0;
 	}
 
+	crosswalkSurface(cw: { road: string } | { node: string } | null) {
+		// A junction keeps ownership when its zebra slides up a ramp.
+		if (cw && 'road' in cw) {
+			const road = this.graph.segments.get(cw.road);
+			const path = this.roadRenderer.derived?.roadsById.get(cw.road)?.path;
+			if (road && path) {
+				const grade = heightAlong(this.graph, road);
+				return (point: Pt) => grade(path.from + projectAlong(path, point));
+			}
+		}
+		const level = cw && 'node' in cw ? this.heightOf(cw.node) : 0;
+		return () => level;
+	}
+
 	private refreshCrosswalks() {
 		const list = this.selectedCrosswalk || this.hoveredCrosswalk ? this.crosswalks : [];
 		const find = (key: string | null) => list.find((cw) => cw.key === key) ?? null;
 		const selected = find(this.selectedCrosswalk);
 		this.selectedCrosswalk = selected?.key ?? null;
 		const hovered = this.hoveredCrosswalk === selected?.key ? null : find(this.hoveredCrosswalk);
-		this.crosswalkRenderer.show('selected', selected, undefined, this.heightOf(selected?.node));
-		this.widthRenderer.show(widthHandles(this), this.heightOf(selected?.node));
+		this.crosswalkRenderer.show('selected', selected, this.crosswalkSurface(selected));
+		this.widthRenderer.show(widthHandles(this));
 		this.crosswalkRenderer.show(
 			'hover',
 			hovered,
-			this.mode === 'bulldoze' ? 'danger' : 'hover',
-			this.heightOf(hovered?.node)
+			this.crosswalkSurface(hovered),
+			this.mode === 'bulldoze' ? 'danger' : 'hover'
 		);
 	}
 
@@ -855,14 +875,15 @@ export class Editor {
 
 		// Camera gestures are consumed first. Listen on window so releasing over a panel ends the drag.
 		canvas.addEventListener('mousedown', (e) => {
-			this.lastPointer = { x: e.clientX, y: e.clientY };
+			this.drawPointer = { x: e.clientX, y: e.clientY };
 			if (this.sceneManager.isCameraPanning()) return;
+			this.blockedGrade = false;
 			this.pressedOnCanvas = true;
 			this.modeHandlers?.onMouseDown?.(e);
 			this.handledInput();
 		});
 		canvas.addEventListener('mousemove', (e) => {
-			this.lastPointer = { x: e.clientX, y: e.clientY };
+			this.drawPointer = { x: e.clientX, y: e.clientY };
 			if (this.sceneManager.isCameraPanning()) return this.cameraDragged();
 			if (this.modeHandlers?.onMouseMove?.(e) !== false) this.handledInput();
 		});
@@ -940,6 +961,7 @@ export class Editor {
 			// the lane panel or other UI controls.
 			this.boundKeyDown = (e) => {
 				if (!fromPage(e)) return;
+				this.blockedGrade = false;
 				if (
 					(e.key === 'PageUp' || e.key === 'PageDown') &&
 					this.modeHandlers?.adjustElevation &&
@@ -956,7 +978,8 @@ export class Editor {
 			window.addEventListener('keydown', this.boundKeyDown);
 			window.addEventListener('keyup', this.handleKeyUp);
 		}
-		if (this.building && this.lastPointer) this.modeHandlers?.refresh?.();
+		if (!this.sceneManager.getCanvas().matches(':hover')) this.drawPointer = null;
+		if (this.building && this.drawPointer) this.modeHandlers?.refresh?.();
 		this.handledInput();
 	}
 
@@ -1018,6 +1041,7 @@ export class Editor {
 	}
 
 	clearSelection() {
+		this.blockedGrade = false;
 		this.laneWarning = '';
 		if (this.selectedCrosswalk) this.selectCrosswalk(null);
 		this.highlightedLane = null;
@@ -1111,11 +1135,7 @@ export class Editor {
 	refreshOffsetHandle() {
 		this.currentOffsetHandle = this.sceneManager ? offsetHandle(this) : null;
 		const h = this.currentOffsetHandle;
-		if (h)
-			this.offsetRenderer?.show(
-				[{ at: h.point, dir: h.normal }],
-				heightAt(this.graph, this.graph.segments.get(h.segmentId)!, 0.25)
-			);
+		if (h) this.offsetRenderer?.show([{ at: h.point, dir: h.normal }], h.height);
 		else this.offsetRenderer?.clear();
 	}
 
@@ -1191,17 +1211,37 @@ export class Editor {
 		}
 	}
 
+	guardGrades(
+		selection: SelectionSnapshot = {
+			nodes: [...this.selectedNodes],
+			segments: [...this.selectedSegments],
+			crosswalk: this.selectedCrosswalk
+		}
+	) {
+		const blocked = watchGrades(this.graph);
+		const previous = this.roadRenderer.derived!;
+		return () => {
+			if (!blocked(this.roadRenderer.derived!, previous, drawIndex(this).nearRoad)) return false;
+			this.putBack(selection);
+			this.blockedGrade = true;
+			return true;
+		};
+	}
+
 	joinNode(nodeId: string) {
 		const plan = joinPlan(this.graph, nodeId);
 		if (!plan) return;
+		const refused = this.guardGrades();
 		const merged = join(this.graph, this.roadRenderer.derived, plan);
 		this.clearSelection();
 		this.selectSegment(merged.id);
 		this.rebuildRoads();
+		if (refused()) return;
 		this.graph.save();
 	}
 
 	deleteSelected() {
+		const refused = this.guardGrades();
 		// A mouth zebra, picked but not among the drawn crosswalks, stays.
 		const crosswalk = drawnCrosswalks(this.roadRenderer.derived).find(
 			(cw) => cw.key === this.selectedCrosswalk
@@ -1255,6 +1295,7 @@ export class Editor {
 		this.setHoveredNode(null);
 		this.setHoveredSegment(null);
 		this.rebuildRoads();
+		if (refused()) return;
 		this.graph.save();
 	}
 

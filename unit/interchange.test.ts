@@ -3,6 +3,25 @@ import { CLEARANCE, heightAlong } from '../src/lib/core/elevation';
 import { hasLowClearance } from '../src/lib/core/crossings';
 import { buildModel, liveShape, neighbourhood } from './model';
 
+test('all eight ramps continue the freeway lane straight into the first curve', () => {
+	const { scene } = buildModel(neighbourhood());
+	for (const id of [302, 65, 69, 71]) {
+		const junction = scene.node('node-' + id)!;
+		const ramps = junction.ends.filter((e) => e.lanes.length === 1);
+		expect(ramps).toHaveLength(2);
+		for (const { road } of ramps) {
+			const path = junction.paths.find((p) => p.from.road === road.id || p.to.road === road.id)!;
+			const highway = path.from.road === road.id ? path.line.at(-1)! : path.line[0];
+			// The freeway runs north-south. The attached end and its handle
+			// must both lie on the auxiliary lane's centreline.
+			const { a, c } = road.path.curve;
+			expect(a.x).toBeCloseTo(highway.x, 6);
+			expect(c!.x).toBeCloseTo(highway.x, 6);
+			expect(path.widths[0]).toBeCloseTo(path.widths.at(-1)!, 6);
+		}
+	}
+});
+
 test('Neighbourhood crosses traffic twice and keeps the walkways inside the two decks', () => {
 	const { scene } = buildModel(neighbourhood());
 	for (const [node, turns] of [

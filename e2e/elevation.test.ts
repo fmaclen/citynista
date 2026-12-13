@@ -231,3 +231,37 @@ test('lengthening a taper cannot lower a ramp into a crossing', async ({ page })
 	await expect(page.getByText('Leave 5 m between roads')).toBeVisible();
 	expect(await liveGraph(page)).toEqual(before);
 });
+
+test('a low ring needs clearance where its outer edge overlaps a street', async ({ page }) => {
+	await openGraph(page, {
+		nodes: [
+			{ id: 'a', x: -100, y: 53 },
+			{ id: 'b', x: 100, y: 53 }
+		],
+		segments: [{ id: 'under', startNodeId: 'a', endNodeId: 'b', lanes: createLanesFrom('street') }]
+	});
+	await page.keyboard.press('1');
+	await page.getByRole('button', { name: 'Circle', exact: true }).click();
+	await page.mouse.click(640, 360);
+	await page.mouse.move(712, 360);
+	for (let i = 0; i < 3; i++) await page.keyboard.press('PageUp');
+	await page.mouse.click(712, 360);
+	await expect(page.getByText('Leave 5 m between roads')).toBeVisible();
+	expect((await liveGraph(page)).segments).toHaveLength(1);
+	await page.keyboard.press('PageUp');
+	await page.keyboard.press('PageUp');
+	await page.mouse.click(712, 360);
+	expect((await liveGraph(page)).segments).toHaveLength(9);
+});
+
+test('choosing a height from the toolbar waits for a canvas position', async ({ page }) => {
+	await openEditor(page, 'topdown&model');
+	await page.mouse.move(420, 320);
+	await page.getByRole('button', { name: 'Street', exact: true }).click();
+	await page.keyboard.press('PageUp');
+	await page.keyboard.press('PageUp');
+	const marker = page.getByTestId('elevation');
+	await expect(marker).toHaveCount(0);
+	await page.mouse.move(680, 320);
+	await expect(marker).toHaveText('2 m');
+});

@@ -248,6 +248,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 			return;
 		}
 		ghost.preview(ring.edit);
+		blocked ||= ghost.lowClearance || ghost.overlaps(true);
 		ghost.block(blocked);
 		const across = onRing(ring.c, ring.r, ring.angle + Math.PI);
 		editor.readout = [{ kind: 'radius', height, value: metres(ring.r), ...across }];
@@ -265,6 +266,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 					]
 				: []
 		);
+		return ring;
 	};
 
 	const cancel = () => {
@@ -286,7 +288,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
-		const ring = pendingRing(world.x, world.z);
+		const ring = updatePreview(world.x, world.z);
 		if (!ring || blocked) return;
 		editor.clearSelection();
 		commitEdit(editor, ring.edit);
@@ -301,6 +303,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 	const refresh = () => {
 		const pointer = editor.drawPointer;
+		if (!pointer) return;
 		const world = editor.sceneManager.screenToWorld(pointer.x, pointer.y);
 		lastWorld = { x: world.x, y: world.z };
 		updatePreview(world.x, world.z);

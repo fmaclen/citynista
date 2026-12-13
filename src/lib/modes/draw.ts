@@ -6,14 +6,14 @@ import type { JoinData, Lane } from '../core/types';
 import { getTotalWidth, laneLayout, oneWay, reverseLanes } from '../core/lane-template';
 import { applyParallel, laneCentre, traceRoad } from '../core/parallel';
 import { CLEARANCE, heightAt, nodeHeight } from '../core/elevation';
-import { hasLowClearance, splitSegment } from '../core/crossings';
+import { splitSegment } from '../core/crossings';
 import { CORNER_PX, measureRoads } from '../core/measure';
 import { folded, nodePoint, roadAt, type Pt } from '../core/road-line';
 import { segmentEnds, attachToEdge } from '../core/attach';
 import { ghostCursor, joinMarks, roadGhost, type Arrow, type Join } from './ghost';
 import { endPlaces, placeAt, sidePlaces } from './lane-places';
 import { clearDrawIndex, directionFrom, endpointAt, roadSnapAt } from './picking';
-import { commitEdit, originAt, type RoadEdit } from './placement';
+import { commitEdit, originAt, splitBlocked, type RoadEdit } from './placement';
 
 // Shift snaps the pending direction to 22.5° increments — or exactly onto
 // the tangent of the road being extended when that is closer.
@@ -88,6 +88,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	let startNodeId: string | null = editor.takeDrawAnchor();
 	// Whether the first click cut a road to start from (undone on cancel).
 	let cutForStart = false;
+	let blockedStart = false;
 	const initial = startNodeId && editor.graph.nodes.get(startNodeId);
 	let height = initial ? nodeHeight(editor.graph, initial) : 0;
 	let explicitHeight = false;
@@ -319,7 +320,10 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const node = startNodeId === null ? undefined : editor.graph.nodes.get(startNodeId);
 		return node && startAt ? nodeAttach(node, startAt.x, startAt.y, toward, true) : null;
 	};
-	const resolveTarget = (start: (Pt & { id: string }) | null): { p: Pt; target: SnapResult } => {
+	const resolveTarget = (
+		{ x, y }: Pt,
+		start: (Pt & { id: string }) | null
+	): { p: Pt; target: SnapResult } => {
 		const brush = editor.activeBrush?.lanes ?? [];
 		const from = start ? (startPlace(null)?.point ?? start) : null;
 		const snapAt = (p: Pt, level: number, tolerance = 0.01): SnapResult | null => {
@@ -359,7 +363,6 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 
 		// Pick the visible deck first. The mesh approximates a ramp in triangles,
 		// so snap to the exact road profile once we know which level was hit.
-		const { x, y } = editor.drawPointer;
 		const raised = editor.roadRenderer.raised;
 		const hit =
 			!freeHeld && raised.size && (!explicitHeight || height)
@@ -558,9 +561,11 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	// Resolve the gesture once. Drawn roads and parallel traces differ in
 	// how they lay lanes, but preview and click consume the very same edit.
 	const propose = () => {
+		blockedStart = false;
+		if (!editor.drawPointer) return null;
 		const anchor = startNodeId ? editor.graph.nodes.get(startNodeId) : null;
 		const start = anchor ? { id: anchor.id, ...nodePoint(editor.graph, anchor) } : null;
-		const { p, target } = resolveTarget(start);
+		const { p, target } = resolveTarget(editor.drawPointer, start);
 		cursorHeight = target.height;
 		const startEdge = startPlace(target.edge?.point ?? target);
 		const node = target.kind === 'node' ? editor.graph.nodes.get(target.nodeId) : null;
@@ -606,9 +611,27 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		}
 		const control = trace ? null : solveControl(start, target, startEdge);
 		const flow = trace ? null : plan(start, target, control, startEdge);
+		const points = [
+			start,
+			target,
+			...edges.map((edge) => edge.point),
+			...(control ? [control] : [])
+		];
+		let reach = getTotalWidth(editor.activeBrush?.lanes ?? []) / 2;
+		if (trace) {
+			// The added lane follows the whole host, even around a bend outside the chord.
+			const host = editor.graph.segments.get(trace.host)!;
+			const { a, b } = segmentEnds(editor.graph, host)!;
+			points.push(a, b);
+			if (host.hasControlPoint) points.push({ x: host.controlX!, y: host.controlY! });
+			reach =
+				Math.max(Math.abs(host.offsetStart), Math.abs(host.offsetEnd)) +
+				host.totalWidth / 2 +
+				trace.lane.width;
+		}
 		const edit: RoadEdit = {
-			points: [start, target, ...edges.map((edge) => edge.point), ...(control ? [control] : [])],
-			reach: getTotalWidth(editor.activeBrush?.lanes ?? []) / 2,
+			points,
+			reach,
 			nodes: [
 				start.id,
 				...(node ? [node.id] : []),
@@ -625,8 +648,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		const arrows: Arrow[] = [];
 		editor.readout = [];
 		ghost.preview(edit, (graph, segment) => {
-			if (hasLowClearance(graph, [segment])) warning = `Leave ${CLEARANCE} m between roads`;
-			else if (!warning && folded(graph, segment)) warning = 'Inside edge folds over';
+			if (!warning && folded(graph, segment)) warning = 'Inside edge folds over';
 			if (trace) {
 				cursor.place(
 					laneCentre(graph, segment, trace, trace.backward ? 0 : 1),
@@ -666,10 +688,12 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			if (length)
 				Object.assign(length, point(0.5 - k * Math.min(0.5, (reach * 1.25) / length.value)));
 		});
+		if (ghost.lowClearance) warning = `Leave ${CLEARANCE} m between roads`;
 		if (!warning && ghost.tightTurn()) warning = 'Not enough room for the turn';
 		// A deliberate unsnapped click can start or end a detached road on pavement.
-		if (!warning && !trace && !freeHeld && !freeStart && ghost.overlaps())
-			warning = 'Roads overlap';
+		const clearanceOnly = !!trace || freeHeld || freeStart;
+		if (!warning && ghost.overlaps(clearanceOnly))
+			warning = clearanceOnly ? `Leave ${CLEARANCE} m between roads` : 'Roads overlap';
 		ghost.point(arrows);
 		ghost.block(!!warning);
 		pending = {
@@ -693,6 +717,13 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		height = cursorHeight;
 		if (proposal.kind === 'start') {
 			const { target, p } = proposal;
+			if (
+				target.kind === 'segment' &&
+				splitBlocked(editor, target.segment, target.t, target.line)
+			) {
+				blockedStart = true;
+				return;
+			}
 			freeStart = freeHeld;
 			startNodeId = anchorIn(editor.graph, target);
 			startAt = target.kind === 'node' || target.kind === 'segment' ? p : null;
@@ -764,6 +795,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	};
 
 	const hints = () => {
+		if (blockedStart)
+			return [{ keys: [], warning: true, label: `Leave ${CLEARANCE} m between roads` }];
 		if (startNodeId === null) return [];
 		if (pending?.parallel)
 			return [
@@ -800,7 +833,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	};
 	return {
 		adjustElevation(delta) {
-			height = Math.max(0, cursorHeight + delta);
+			height = cursorHeight = Math.max(0, cursorHeight + delta);
 			explicitHeight = true;
 			propose();
 		},

@@ -1,6 +1,6 @@
 import { extend, type Box } from '../geometry/bounds';
 import type { Editor } from '../editor.svelte';
-import type { Graph } from '../core/graph';
+import type { Graph, Segment } from '../core/graph';
 import type { Derived } from '../core/place';
 import { segmentEnds } from '../core/attach';
 import { crosswalkAt, nodePoint, type Pt } from '../core/road-line';
@@ -68,7 +68,7 @@ function build(graph: Graph, derived: Derived | null) {
 		const at = crosswalkAt(graph, derived, node);
 		return box(p, at?.left, at?.right);
 	});
-	const segments = nearby(graph.segments.values(), (s) => {
+	const roadBox = (s: Segment) => {
 		const ends = segmentEnds(graph, s);
 		if (!ends) return null;
 		const { a, b } = ends;
@@ -81,11 +81,19 @@ function build(graph: Graph, derived: Derived | null) {
 			control,
 			Math.max(Math.abs(s.offsetStart), Math.abs(s.offsetEnd)) + s.totalWidth / 2
 		);
-	});
+	};
+	const segments = nearby(graph.segments.values(), roadBox);
 	const drawn = new Set(drawnCrosswalks(derived).map((cw) => cw.node));
 	return {
 		nodes,
 		segments,
+		nearRoad(road: Segment) {
+			const box = roadBox(road);
+			if (!box) return [];
+			const w = (box.x1 - box.x0) / 2,
+				h = (box.y1 - box.y0) / 2;
+			return segments(box.x0 + w, box.y0 + h, w, h);
+		},
 		drawn,
 		nodeCount: graph.nodes.size,
 		roadCount: graph.segments.size

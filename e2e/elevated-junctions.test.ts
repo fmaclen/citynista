@@ -178,3 +178,206 @@ test('a return onto a raised street needs room for the inside of the bend', asyn
 		else expect((await liveGraph(page)).segments).toHaveLength(4);
 	}
 });
+
+test('a raised curve can be dragged by its handle over empty ground in a tilted view', async ({
+	page
+}) => {
+	await openGraph(
+		page,
+		{
+			nodes: [
+				{ id: 'west', x: -50, y: 0, height: 10 },
+				{ id: 'east', x: 50, y: 0, height: 10 }
+			],
+			segments: [{ ...bridge.segments[0], controlX: 0, controlY: -40 }]
+		},
+		'model',
+		'Bend',
+		{ zoom: 3, targetX: 0, targetZ: 0, azimuth: 0, polar: 1.1 }
+	);
+	// Projected road midpoint, then its control another 20 m behind the bend.
+	await page.mouse.click(640, 287);
+	await page.mouse.move(640, 259);
+	await page.mouse.down();
+	await page.mouse.move(640, 246, { steps: 4 });
+	await page.mouse.up();
+	expect((await liveGraph(page)).segments[0].controlY).toBeCloseTo(-50, 0);
+});
+
+test('lowering a parallel deck checks the full road width', async ({ page }) => {
+	await openGraph(page, {
+		nodes: [
+			{ id: 'west', x: -50, y: 3, height: 5 },
+			{ id: 'east', x: 50, y: 3, height: 5 },
+			{ id: 'north', x: -110, y: 0 },
+			{ id: 'south', x: 110, y: 0 }
+		],
+		segments: bridge.segments
+	});
+	const before = await liveGraph(page);
+	await page.mouse.click(640, 364);
+	await expect(page.getByTestId('elevation')).toHaveText('5 m');
+	await page.keyboard.press('PageDown');
+	await expect(page.getByText('Leave 5 m between roads')).toBeVisible();
+	expect(await liveGraph(page)).toEqual(before);
+	await page.keyboard.press('PageUp');
+	await expect(page.getByTestId('elevation')).toHaveText('6 m');
+});
+
+for (const join of [true, false]) {
+	test(
+		join
+			? 'joining across a crest cannot flatten a bridge onto a street'
+			: 'removing the flat continuation cannot lower a ramp into a street',
+		async ({ page }) => {
+			const lanes = createLanesFrom('street');
+			const x = join ? 0 : -56;
+			await openGraph(page, {
+				nodes: [
+					{ id: 'west', x: -100, y: 0 },
+					{ id: 'mid', x: 0, y: 0, height: 10 },
+					{ id: 'east', x: 100, y: 0, height: join ? 0 : 10 },
+					{ id: 'north', x, y: -80 },
+					{ id: 'south', x, y: 80 }
+				],
+				segments: [
+					{ id: 'ramp', startNodeId: 'west', endNodeId: 'mid', lanes },
+					{ id: 'next', startNodeId: 'mid', endNodeId: 'east', lanes },
+					{ id: 'under', startNodeId: 'north', endNodeId: 'south', lanes }
+				]
+			});
+			const before = await liveGraph(page);
+			await page.mouse.click(join ? 640 : 712, 360);
+			if (join) await page.getByTitle(/^Join —/).click();
+			else await page.keyboard.press('Delete');
+			await expect(page.getByText('Leave 5 m between roads')).toBeVisible();
+			expect(await liveGraph(page)).toEqual(before);
+		}
+	);
+}
+
+test('a path cannot snap onto the foot of a ramp if the new landing costs clearance', async ({
+	page
+}) => {
+	const lanes = createLanesFrom('path');
+	await openGraph(page, {
+		nodes: [
+			{ id: 'a', x: -100, y: 0 },
+			{ id: 'end', x: -20, y: 0 },
+			{ id: 'foot', x: 0, y: 0 },
+			{ id: 'top', x: 100, y: 0, height: 10 },
+			{ id: 'north', x: 52, y: -80 },
+			{ id: 'south', x: 52, y: 80 }
+		],
+		segments: [
+			{ id: 'path', startNodeId: 'a', endNodeId: 'end', lanes },
+			{ id: 'ramp', startNodeId: 'foot', endNodeId: 'top', lanes },
+			{ ...bridge.segments[1], lanes: createLanesFrom('street') }
+		]
+	});
+	const before = await liveGraph(page);
+	await page.mouse.move(611, 360);
+	await page.mouse.down();
+	await page.mouse.move(640, 360, { steps: 5 });
+	await page.mouse.up();
+	await expect(page.getByText('Leave 5 m between roads')).toBeVisible();
+	expect(await liveGraph(page)).toEqual(before);
+});
+
+test('widening a junction cannot push a ramp down onto a street', async ({ page }) => {
+	const lanes = createLanesFrom('street');
+	await openGraph(page, {
+		nodes: [
+			{ id: 'west', x: -100, y: 0 },
+			{ id: 'foot', x: 0, y: 0 },
+			{ id: 'branch', x: 0, y: 80 },
+			{ id: 'top', x: 100, y: 0, height: 10 },
+			{ id: 'north', x: 57, y: -80 },
+			{ id: 'south', x: 57, y: 80 }
+		],
+		segments: [
+			{ id: 'street', startNodeId: 'west', endNodeId: 'foot', lanes },
+			{ id: 'branch-road', startNodeId: 'foot', endNodeId: 'branch', lanes },
+			{ id: 'ramp', startNodeId: 'foot', endNodeId: 'top', lanes },
+			{ id: 'under', startNodeId: 'north', endNodeId: 'south', lanes }
+		]
+	});
+	const before = await liveGraph(page);
+	await page.mouse.click(568, 360);
+	const input = page.locator('aside input[type="number"]').first();
+	await input.fill('12');
+	await input.press('Tab');
+	await expect(page.getByRole('alert')).toHaveText('Leave 5 m between roads');
+	expect(await liveGraph(page)).toEqual(before);
+});
+
+test('widening a low deck cannot overlap the edge of a parallel street', async ({ page }) => {
+	const lanes = createLanesFrom('street');
+	await openGraph(page, {
+		nodes: [
+			{ id: 'west', x: -50, y: 12, height: 3 },
+			{ id: 'east', x: 50, y: 12, height: 3 },
+			{ id: 'north', x: -50, y: 0 },
+			{ id: 'south', x: 50, y: 0 }
+		],
+		segments: bridge.segments.map((s) => ({ ...s, lanes }))
+	});
+	const before = await liveGraph(page);
+	await page.locator('canvas').click({ position: screenAt(1)(0, 12) });
+	const input = page.locator('aside input[type="number"]').first();
+	await input.fill('8');
+	await input.press('Tab');
+	await expect(page.getByRole('alert')).toHaveText('Leave 5 m between roads');
+	expect(await liveGraph(page)).toEqual(before);
+});
+
+test('placing a zebra above another picks and deletes only the one on the bridge', async ({
+	page
+}) => {
+	await openGraph(page, {
+		nodes: [...bridge.nodes, { id: 'lower', x: 0, y: 0, crosswalk: { road: 'highway', t: 0.5 } }],
+		segments: bridge.segments.map((s) => ({ ...s, lanes: createLanesFrom('street') }))
+	});
+	await page
+		.locator('nav')
+		.getByTitle(/^Crosswalk/)
+		.click();
+	await page.mouse.click(640, 360);
+	const crossings = async () =>
+		(await liveGraph(page)).nodes.flatMap((n) => n.crosswalk?.road ?? []);
+	expect(await crossings()).toEqual(['highway', 'deck']);
+	await page.keyboard.press('Escape');
+	await page.mouse.click(640, 360);
+	await page.keyboard.press('Delete');
+	expect(await crossings()).toEqual(['highway']);
+	expect((await liveGraph(page)).segments).toHaveLength(2);
+});
+
+test('a refused first cut on a ramp explains why drawing cannot start', async ({ page }) => {
+	const lanes = createLanesFrom('street');
+	await openGraph(
+		page,
+		{
+			nodes: [
+				{ id: 'foot', x: -50, y: 0 },
+				{ id: 'top', x: 50, y: 0, height: 10 },
+				{ id: 'end', x: 110, y: 0, height: 10 },
+				{ id: 'north', x: -7, y: -50, height: 10 },
+				{ id: 'south', x: -7, y: 50, height: 10 }
+			],
+			segments: [
+				{ id: 'ramp', startNodeId: 'foot', endNodeId: 'top', lanes },
+				{ id: 'next', startNodeId: 'top', endNodeId: 'end', lanes },
+				{ id: 'bridge', startNodeId: 'north', endNodeId: 'south', lanes }
+			]
+		},
+		'topdown&model&cam=0,0,4'
+	);
+	const before = await liveGraph(page);
+	await page.keyboard.press('1');
+	await page.locator('canvas').click({ position: screenAt(4)(40, 0) });
+	await expect(page.getByText('Leave 5 m between roads')).toBeVisible();
+	expect(await liveGraph(page)).toEqual(before);
+	await page.mouse.move(340, 180);
+	await expect(page.getByText('Leave 5 m between roads')).toHaveCount(0);
+});

@@ -5,7 +5,6 @@ import { setControlPoint, Graph } from '../core/graph';
 import { commitEdit, originAt, type RoadEdit } from './placement';
 import { mapJunction } from '../core/junction-data';
 import { remap } from '../core/anchors';
-import { hasLowClearance } from '../core/crossings';
 import { nodeHeight } from '../core/elevation';
 import { closestOnRoad, nodePoint, type Pt } from '../core/road-line';
 import { NODE_Y_OFFSET, nodeRingGeometry } from '../rendering/node-renderer';
@@ -180,10 +179,8 @@ export function setupPlaceMode(editor: Editor) {
 	const preview = (event: MouseEvent) => {
 		clearCrossingMarkers();
 		const edit = proposal(event);
-		let blocked = false;
-		const crossings = ghost.preview(edit, (graph, _, roads) => {
-			blocked = hasLowClearance(graph, roads);
-		});
+		const crossings = ghost.preview(edit);
+		const blocked = ghost.lowClearance || ghost.overlaps(true);
 		ghost.block(blocked);
 		if (blocked) return null;
 		for (const crossing of crossings) {

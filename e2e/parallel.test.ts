@@ -254,3 +254,31 @@ test('a refused width leaves the curve and its input intact', async ({ page }, i
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	expect((await liveGraph(page)).segments[0].lanes[0].width).toBe(4);
 });
+
+test('tracing beside a low bridge checks the added lane and can flip to the clear side', async ({
+	page
+}) => {
+	const lanes = createLanesFrom('street');
+	await arm(page, {
+		nodes: [
+			{ id: 'a', x: -40, y: 0, height: 3 },
+			{ id: 'b', x: 40, y: 0, height: 3 },
+			{ id: 'c', x: -40, y: 12 },
+			{ id: 'd', x: 40, y: 12 }
+		],
+		segments: [
+			{ id: 'host', startNodeId: 'a', endNodeId: 'b', lanes },
+			{ id: 'lower', startNodeId: 'c', endNodeId: 'd', lanes }
+		]
+	});
+	const canvas = page.locator('canvas');
+	const before = await liveGraph(page);
+	await canvas.click({ position: at(-40, 0) });
+	await canvas.hover({ position: at(40, 0) });
+	await expect(page.getByText('Leave 5 m between roads')).toBeVisible();
+	await canvas.click({ position: at(40, 0) });
+	expect(await liveGraph(page)).toEqual(before);
+	await page.keyboard.press('f');
+	await canvas.click({ position: at(40, 0) });
+	expect((await liveGraph(page)).segments[0].lanes).toHaveLength(lanes.length + 1);
+});

@@ -16,7 +16,7 @@ import { segmentEnds } from './attach';
 import { replacingRoads } from './junction-data';
 
 import { addCrosswalk, crosswalkNear, crosswalkDepth, leastDepth, metWidths } from './crosswalks';
-import { laneLayout } from './lane-template';
+import { getTotalWidth, laneLayout } from './lane-template';
 import type { Mode } from './lane-types';
 import type { Derived } from './place';
 import type { EndRef, Road } from '../road-model/model';
@@ -37,13 +37,65 @@ const HEIGHT_EPS = 1e-6;
 // A new road can form a junction at grade. Raising or lowering an existing
 // road cannot silently create a junction between two disconnected alignments.
 export function hasLowClearance(graph: Graph, laid: Segment[], editing = false) {
-	if (!editing && ![...graph.nodes.values()].some((n) => n.height)) return false;
+	if (!laid.length || (!editing && ![...graph.nodes.values()].some((n) => n.height))) return false;
 	const scope = new Set(laid);
 	const lines = linesOf(graph, graph.segments.values());
 	const changed = lines.filter((l) => scope.has(l.segment));
 	for (const hit of crossingsAmong(graph, changed, lines, 'clearance'))
 		if (hit.gap < CLEARANCE - HEIGHT_EPS && (editing || hit.gap > HEIGHT_EPS)) return true;
 	return false;
+}
+
+type Grades = Map<string, ReturnType<typeof heightAlong>>;
+
+// Changing a junction can reshape the ramp on the other side, or a path it
+// carries. Compare profiles before and after, including newly split pieces.
+export function watchGrades(graph: Graph, placing = false) {
+	const raised = () => [...graph.nodes.values()].some((n) => n.height);
+	const wasRaised = raised();
+	const before: Grades = new Map();
+	for (const road of graph.segments.values()) before.set(road.id, heightAlong(graph, road));
+	return (build?: Derived, previous = build, nearRoad?: (s: Segment) => Segment[]) => {
+		if (!wasRaised && !raised()) return false;
+		const changed: Segment[] = [];
+		const reshaped: Segment[] = [];
+		// A new ground-level ID can be a simple join, or the remains of a
+		// collapsed bridge. Only the latter requires checking zero-height gaps.
+		const removedRaised =
+			!placing &&
+			[...before].some(([id, profile]) => !graph.segments.has(id) && profile.key !== '0');
+		for (const road of graph.segments.values()) {
+			const prior = before.get(road.id);
+			const key = heightAlong(graph, road).key;
+			if (!prior && key === '0' && !removedRaised && !placing) reshaped.push(road);
+			else if (prior?.key !== key) changed.push(road);
+			else if (previous && build !== previous && !placing) {
+				const old = previous.roadsById.get(road.id);
+				if (old && old.lanes !== road.lanes && getTotalWidth(old.lanes) < road.totalWidth)
+					reshaped.push(road);
+			}
+		}
+		if (hasLowClearance(graph, changed, !placing) || hasLowClearance(graph, reshaped)) return true;
+		// Placement resolves new at-grade junctions, but can also reshape an
+		// existing ramp far from the new pavement.
+		const edited = placing ? changed.filter((s) => before.has(s.id)) : changed;
+		if (placing && hasLowClearance(graph, edited, true)) return true;
+		if (!build) return false;
+		const overlaps = (roads: Segment[], clearanceOnly: boolean) =>
+			roads.length > 0 &&
+			overlapsRoad(
+				graph,
+				build,
+				roads.map((s) => s.id),
+				{
+					before,
+					previous,
+					candidates: nearRoad && new Set(roads.flatMap(nearRoad)),
+					clearanceOnly
+				}
+			);
+		return overlaps(edited, false) || overlaps(reshaped, true);
+	};
 }
 
 // Reuse an existing seam before cutting a new landing on either side of it.
@@ -125,19 +177,54 @@ export function tightTurnAt(build: Derived, nodeId: string) {
 
 // Inspect the trimmed pieces in the local preview, after crossings have
 // become junctions. A street can run into a neighbour without its axis crossing.
-export function overlapsRoad(graph: Graph, build: Derived, placed: string[]) {
+export function overlapsRoad(
+	graph: Graph,
+	build: Derived,
+	placed: string[],
+	{
+		before,
+		previous = build,
+		candidates = graph.segments.values(),
+		clearanceOnly = false
+	}: {
+		before?: Grades;
+		previous?: Derived;
+		candidates?: Iterable<Segment>;
+		clearanceOnly?: boolean;
+	} = {}
+) {
 	if (graph.segments.size < 2 || !placed.length) return false;
+	if (clearanceOnly && ![...graph.nodes.values()].some((n) => n.height)) return false;
 	const shown = new Set(build.place.roads);
 	const ids = new Set(placed);
-	const roads = [...graph.segments.values()].filter(
-		(s) => laneLayout(s.lanes).primary === 'vehicle'
-	);
+	const roads = [...candidates].filter((s) => laneLayout(s.lanes).primary === 'vehicle');
 	if (!roads.some((s) => ids.has(s.id))) return false;
 	const bodies = bodiesOf(graph, build, shown, roads);
+	let oldShown: Set<Road> | undefined;
+	const priorBody = (body: Body) => {
+		const profile = before?.get(body.segment.id);
+		if (!profile) return;
+		const old =
+			previous === build
+				? body
+				: bodiesOf(graph, previous, (oldShown ??= new Set(previous.place.roads)), [
+						body.segment
+					])[0];
+		if (!old) return;
+		const from = previous.roadsById.get(body.segment.id)!.path.from;
+		return { ...old, height: (d: number) => profile(from + d) };
+	};
 	for (const a of bodies) {
 		if (!ids.has(a.segment.id)) continue;
 		for (const b of bodies) {
-			if (a === b || !overlaps(a.box, b.box) || !bodiesOverlap(a, b)) continue;
+			if (a === b || !overlaps(a.box, b.box) || !bodiesOverlap(a, b, undefined, clearanceOnly))
+				continue;
+			// Existing overlaps should not lock unrelated edits.
+			if (before) {
+				const left = priorBody(a),
+					right = priorBody(b);
+				if (left && right && bodiesOverlap(left, right)) continue;
+			}
 			// A ramp may start descending above the verge of a street it
 			// already clears at the centreline.
 			const [u, v] = linesOf(graph, [a.segment, b.segment]);
@@ -189,6 +276,7 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 		return { segment, box: { x0: box.x0 - w, y0: box.y0 - w, x1: box.x1 + w, y1: box.y1 + w } };
 	});
 
+	const grades = new Map(watched.map((s) => [s, heightAlong(graph, s).key]));
 	const crossing = (from?: Map<Segment, Pt[]>, joining?: string[]) => {
 		const build = built();
 		const pairs = new Set<string>();
@@ -217,10 +305,22 @@ export function watchCrossings(graph: Graph, moving: Iterable<string>, built: ()
 				pairs.add(`${pass.segment.id} ${other} across`);
 		for (const c of crossingsAmong(graph, moved, [...still, ...lines], 'overlap'))
 			pairs.add(`${c.segmentA.id} ${c.segmentB.id} across`);
+		// A path can cross a street at grade, but still needs headroom below a bridge.
+		for (const c of crossingsAmong(graph, lines, [...still, ...lines], 'clearance'))
+			if (c.gap > HEIGHT_EPS && c.gap < CLEARANCE - HEIGHT_EPS)
+				pairs.add(
+					ids.has(c.segmentA)
+						? `${c.segmentA.id} ${c.segmentB.id} clearance`
+						: `${c.segmentB.id} ${c.segmentA.id} clearance`
+				);
 		const changed = new Set(moved.map((l) => l.segment));
 		const shown = new Set(build.place.roads);
 		const mine = bodiesOf(graph, build, shown, watched);
-		const movers = mine.filter((body) => changed.has(body.segment));
+		// A taper can change the height over a neighbouring street without moving the axis.
+		for (const { segment } of mine)
+			if (!changed.has(segment) && grades.get(segment) !== heightAlong(graph, segment).key)
+				changed.add(segment);
+		const movers = mine.filter(({ segment }) => changed.has(segment));
 		const near = stillBoxes.filter(({ box }) => movers.some((a) => overlaps(a.box, box)));
 		const bodies = [
 			...mine,
@@ -328,7 +428,7 @@ function liesOver(graph: Graph, a: Body, b: Body, joining?: string[]) {
 	return bodiesOverlap(a, b, atJoint);
 }
 
-function bodiesOverlap(a: Body, b: Body, atJoint?: (p: Pt) => boolean) {
+function bodiesOverlap(a: Body, b: Body, atJoint?: (p: Pt) => boolean, clearanceOnly = false) {
 	const inside = (p: Pt, h: number, { edges, height, whole }: Body, near: Piece[]) =>
 		near.some(({ p0, from, length, t, n }) => {
 			const along = (p.x - p0.x) * t.x + (p.y - p0.y) * t.y;
@@ -337,11 +437,9 @@ function bodiesOverlap(a: Body, b: Body, atJoint?: (p: Pt) => boolean) {
 			const side = (p.x - p0.x) * n.x + (p.y - p0.y) * n.y;
 			const [lo, hi] = edges(from + along);
 			const over = Math.min(OVER_BY, (hi - lo) / 4);
-			return (
-				side > lo + over &&
-				side < hi - over &&
-				Math.abs(h - height(from + along)) < CLEARANCE - HEIGHT_EPS
-			);
+			if (side <= lo + over || side >= hi - over) return false;
+			const gap = Math.abs(h - height(from + along));
+			return gap < CLEARANCE - HEIGHT_EPS && (!clearanceOnly || gap > HEIGHT_EPS);
 		});
 	const into = (mine: Body, theirs: Body) =>
 		mine.runs.some((run) => {
@@ -481,14 +579,12 @@ function* crossingsAmong(
 			const [a, b] = landing && first.mode === 'vehicle' ? [other, first] : [first, other];
 			const { segment: segmentA, line: u } = a,
 				{ segment: segmentB, line: v } = b;
-			if (
-				(landing || kind === 'clearance') &&
-				(segmentA.startNodeId === segmentB.startNodeId ||
-					segmentA.startNodeId === segmentB.endNodeId ||
-					segmentA.endNodeId === segmentB.startNodeId ||
-					segmentA.endNodeId === segmentB.endNodeId)
-			)
-				continue;
+			const shared =
+				segmentA.startNodeId === segmentB.startNodeId ||
+				segmentA.startNodeId === segmentB.endNodeId ||
+				segmentA.endNodeId === segmentB.startNodeId ||
+				segmentA.endNodeId === segmentB.endNodeId;
+			if (landing && kind !== 'clearance' && shared) continue;
 			for (let i = 1; i < u.length; i++)
 				for (let j = 1; j < v.length; j++) {
 					const hit = intersectLineSegments(u[i - 1], u[i], v[j - 1], v[j]);
@@ -500,6 +596,14 @@ function* crossingsAmong(
 						(i - 1 + hit.u) / (u.length - 1),
 						(j - 1 + hit.v) / (v.length - 1)
 					);
+					// The roads can meet at a junction and cross again farther along.
+					if (
+						kind === 'clearance' &&
+						shared &&
+						isNearSegmentEndpoint(graph, segmentA, result.at) &&
+						isNearSegmentEndpoint(graph, segmentB, result.at)
+					)
+						continue;
 					if (
 						!landing &&
 						kind !== 'clearance' &&

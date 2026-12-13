@@ -87,34 +87,73 @@ test('a path follows its crosswalk and keeps its current height when copied or d
 	expect(foot.height).toBe(6);
 });
 
-test('a low crossing on the second pasted road blocks the whole placement', () => {
-	const graph = new Graph();
-	const lanes = createLanesFrom('street');
-	graph.createSegment(graph.createNode(25, -50).id, graph.createNode(25, 50).id, lanes);
-	const copy = new Graph();
-	const mid = copy.createNode(0, 0, 4);
-	copy.createSegment(copy.createNode(-50, 0, 4).id, mid.id, lanes);
-	copy.createSegment(mid.id, copy.createNode(50, 0, 4).id, lanes);
-	const editor = {
-		graph,
-		pendingPlacement: { kind: 'segments', ...copy.toJSON() },
-		roadRenderer: { derived: null },
-		sceneManager: {
-			scene: new Scene(),
-			screenSized: new Map(),
-			screenToWorld: (x: number) => ({ x, z: 0 })
-		},
-		nodeRingRadius: () => 2,
-		setHoveredNode() {},
-		rebuildRoads() {}
-	} as unknown as Editor;
-	const mode = setupPlaceMode(editor);
-	const place = (clientX: number) => mode.onMouseDown!({ button: 0, clientX } as MouseEvent);
-	place(0);
-	expect(editor.ghost!.blocked).toBe(true);
-	expect(graph.segments.size).toBe(1);
-	place(100);
-	expect(editor.ghost!.blocked).toBe(false);
-	expect(graph.segments.size).toBe(3);
-	mode.cleanup!();
+test.each(['crossing', 'parallel'])(
+	'a low %s on the second pasted road blocks the whole placement',
+	(kind) => {
+		const graph = new Graph();
+		const lanes = createLanesFrom('street');
+		if (kind === 'crossing')
+			graph.createSegment(graph.createNode(25, -50).id, graph.createNode(25, 50).id, lanes);
+		else graph.createSegment(graph.createNode(8, 2).id, graph.createNode(42, 2).id, lanes);
+		const copy = new Graph();
+		const mid = copy.createNode(0, 0, 4);
+		copy.createSegment(copy.createNode(-50, 0, 4).id, mid.id, lanes);
+		copy.createSegment(mid.id, copy.createNode(50, 0, 4).id, lanes);
+		const editor = {
+			graph,
+			pendingPlacement: { kind: 'segments', ...copy.toJSON() },
+			roadRenderer: { derived: null },
+			sceneManager: {
+				scene: new Scene(),
+				screenSized: new Map(),
+				screenToWorld: (x: number) => ({ x, z: 0 })
+			},
+			nodeRingRadius: () => 2,
+			setHoveredNode() {},
+			rebuildRoads() {}
+		} as unknown as Editor;
+		const mode = setupPlaceMode(editor);
+		const place = (clientX: number) => mode.onMouseDown!({ button: 0, clientX } as MouseEvent);
+		place(0);
+		expect(editor.ghost!.blocked).toBe(true);
+		expect(graph.segments.size).toBe(1);
+		place(100);
+		expect(editor.ghost!.blocked).toBe(false);
+		expect(graph.segments.size).toBe(3);
+		mode.cleanup!();
+	}
+);
+
+test('a climb eases into a gentler climb and leaves a uniform slope alone', () => {
+	const { graph, road, b } = ramp();
+	const far = graph.createNode(200, 0, 9);
+	const next = graph.createSegment(b.id, far.id, road.lanes);
+	const before = heightAlong(graph, road);
+	const after = heightAlong(graph, next);
+	expect((8 - before(99.99)) / 0.01).toBeCloseTo((after(0.01) - 8) / 0.01, 4);
+	b.junction = { setbacks: { [next.id]: 36 } };
+	expect(heightAlong(graph, road)(80)).toBeGreaterThan(before(80));
+	far.height = 16;
+	expect(heightAlong(graph, road)(80)).toBeCloseTo(6.4);
+	expect(heightAlong(graph, next)(20)).toBeCloseTo(9.6);
+});
+
+test('a path keeps climbing through a seam when its far end rises with the host street', () => {
+	const { graph, road, a, b } = ramp();
+	const mid = graph.createNode(50, 105, 5);
+	const end = graph.createNode(50, 5);
+	const lanes = createLanesFrom('path');
+	const path = graph.createSegment(graph.createNode(50, 205).id, mid.id, lanes);
+	graph.createSegment(mid.id, end.id, lanes);
+	graph.anchors.set(end, { joined: { road: road.id, t: 0.5, side: 'right' } });
+	a.height = b.height = 10;
+	expect(heightAlong(graph, path)(99)).toBeCloseTo(4.95, 3);
+});
+
+test('a footpath returning to its own ramp takes its height from the ramp', () => {
+	const { graph, road, a } = ramp();
+	const end = graph.createNode(50, 5);
+	const path = graph.createSegment(a.id, end.id, createLanesFrom('path'));
+	graph.anchors.set(end, { joined: { road: road.id, t: 0.5, side: 'right' } });
+	expect(heightAt(graph, path, 1)).toBeCloseTo(heightAt(graph, road, 0.5));
 });

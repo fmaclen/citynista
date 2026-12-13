@@ -1,6 +1,7 @@
 import { curveOf, distanceAt, station, tAt, type Curve } from '../geometry/alignment';
 import { outOf, segmentEnds } from './attach';
 import type { Graph, Node, Segment } from './graph';
+import { carries } from './lane-types';
 
 // Road surface to road surface. The bridge deck takes up part of this distance.
 export const CLEARANCE = 5;
@@ -38,21 +39,38 @@ function forkLanding(graph: Graph, node: Node, segment: Segment, curve: Curve, f
 	return flat;
 }
 
-function transition(graph: Graph, node: Node, segment: Segment, direction: number, curve: Curve) {
+function transition(
+	graph: Graph,
+	node: Node,
+	segment: Segment,
+	level: number,
+	direction: number,
+	curve: Curve
+) {
 	const { length } = curve;
 	const roads = node.connectedSegments;
-	if (roads.length < 2) return { flat: 0, ease: 0 };
+	if (roads.length < 2) return { flat: 0, ease: 0, slope: 0 };
 	const setbacks = node.junction?.setbacks;
 	let reach = setbacks?.[segment.id] ?? GRADE_EASE;
-	let flat = 0;
+	let flat = 0,
+		slope = 0;
 	if (roads.length === 2) {
 		const other = graph.segments.get(roads[0] === segment.id ? roads[1] : roads[0]);
 		if (other) {
 			const far = graph.nodes.get(
 				other.startNodeId === node.id ? other.endNodeId : other.startNodeId
 			);
-			// A split in a continuing climb shouldn't introduce a level landing.
-			if (far && (far.height - node.height) * direction < 0) return { flat: 0, ease: 0 };
+			// Use the gentler grade on both sides of a continuing climb. Splitting
+			// a uniform slope then leaves it straight, even with long tapers.
+			const ends = far && segmentEnds(graph, other);
+			// An attached path can lead straight back to this road. The host
+			// sets the path's height, so it cannot take its grade from that path.
+			const rise =
+				far && (!far.joined || !carries(segment.lanes)) ? nodeHeight(graph, far) - level : 0;
+			if (ends && rise * direction < 0) {
+				const span = curveOf(other, ends.a, ends.b).length;
+				if (span && length) slope = Math.min(Math.abs(direction) / length, Math.abs(rise) / span);
+			}
 			// Both handles control the length over which the ramp levels out.
 			reach += setbacks?.[other.id] ?? GRADE_EASE;
 		}
@@ -62,15 +80,15 @@ function transition(graph: Graph, node: Node, segment: Segment, direction: numbe
 		flat = Math.min(flat, length / 4);
 		if (!node.junction?.sides) flat = forkLanding(graph, node, segment, curve, flat);
 	}
-	return { flat, ease: Math.max(1, reach) };
+	return { flat, ease: Math.max(1, reach), slope };
 }
 
 function grade(graph: Graph, segment: Segment, a: Node, b: Node, start: number, end: number) {
 	const ends = segmentEnds(graph, segment)!;
 	const curve = curveOf(segment, ends.a, ends.b);
 	const { length } = curve;
-	const left = transition(graph, a, segment, end - start, curve);
-	const right = transition(graph, b, segment, start - end, curve);
+	const left = transition(graph, a, segment, start, end - start, curve);
+	const right = transition(graph, b, segment, end, start - end, curve);
 	const run = length - left.flat - right.flat;
 	// On short ramps the curves can meet. Share the available length
 	// proportionally so either handle can still move the meeting point.
@@ -79,21 +97,27 @@ function grade(graph: Graph, segment: Segment, a: Node, b: Node, start: number, 
 		left.ease *= scale;
 		right.ease *= scale;
 	}
-	// Integrate a grade that grows linearly, holds steady, then returns to
-	// zero. Normalizing the area keeps both endpoint heights exact.
-	const slope = (end - start) / (run - (left.ease + right.ease) / 2 || 1);
+	// Integrate the two linear grade transitions and solve for the steady
+	// grade between them so both endpoint heights stay exact.
+	const sign = Math.sign(end - start);
+	const entry = sign * left.slope,
+		exit = sign * right.slope;
+	const slope =
+		(end - start - (entry * left.ease + exit * right.ease) / 2) /
+		(run - (left.ease + right.ease) / 2 || 1);
 	const along = (distance: number) => {
 		const d = distance - left.flat;
 		if (d <= 0) return start;
 		if (d >= run) return end;
-		if (d < left.ease) return start + (slope * d * d) / (2 * left.ease);
+		if (d < left.ease) return start + entry * d + ((slope - entry) * d * d) / (2 * left.ease);
 		const remaining = run - d;
-		if (remaining < right.ease) return end - (slope * remaining * remaining) / (2 * right.ease);
-		return start + slope * (d - left.ease / 2);
+		if (remaining < right.ease)
+			return end - exit * remaining - ((slope - exit) * remaining * remaining) / (2 * right.ease);
+		return start + slope * d + ((entry - slope) * left.ease) / 2;
 	};
 	return Object.assign(along, {
 		at: (t: number) => (t <= 0 ? start : t >= 1 ? end : along(distanceAt(curve, t))),
-		key: [start, end, length, left.flat, left.ease, right.flat, right.ease].join('/')
+		key: [start, end, length, left.flat, left.ease, right.flat, right.ease, entry, exit].join('/')
 	});
 }
 

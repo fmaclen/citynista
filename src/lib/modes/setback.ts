@@ -87,11 +87,15 @@ export function setbackHandles(editor: Editor) {
 	return { handles, guides, guideHeights };
 }
 
-export function setbackHandleAt(editor: Editor, worldX: number, worldZ: number) {
+export function setbackHandleAt(
+	editor: Editor,
+	pointer: (height: number) => { x: number; z: number }
+) {
 	const scale = editor.sceneManager.worldPerPixel();
 	let best: SetbackHandle | null = null;
 	let bestDistance = Infinity;
 	for (const handle of editor.currentTaperHandles) {
+		const { x: worldX, z: worldZ } = pointer(handle.height);
 		if (!hitsHandle(TAPER_HANDLE, handle.handle, handle.dir, worldX, worldZ, scale)) continue;
 		const distance = Math.hypot(handle.handle.x - worldX, handle.handle.y - worldZ);
 		// Nearer the node than the handle: that's the node.

@@ -1,3 +1,4 @@
+import { heightAt } from '../core/elevation';
 import type { Editor } from '../editor.svelte';
 import { setControlPoint, type Segment } from '../core/graph';
 import { segmentEnds, controlFrame, toFrame } from '../core/attach';
@@ -7,6 +8,7 @@ import { carriesOn } from '../core/place';
 import { offsetAt, roadAt, shownAt, shownLine, type Pt } from '../core/road-line';
 
 export interface OffsetHandle {
+	height: number;
 	segmentId: string;
 	point: Pt;
 	normal: Pt;
@@ -52,7 +54,12 @@ export function offsetHandle(editor: Editor): OffsetHandle | null {
 	const segment = editor.graph.segments.get([...editor.selectedSegments][0]);
 	const at = segment && roadAt(editor.graph, segment, AT);
 	if (!segment || !at) return null;
-	return { segmentId: segment.id, point: at.point, normal: at.normal };
+	return {
+		segmentId: segment.id,
+		point: at.point,
+		normal: at.normal,
+		height: heightAt(editor.graph, segment, AT)
+	};
 }
 
 function acrossAt(end: EndName, other: Segment, otherEnd: EndName) {

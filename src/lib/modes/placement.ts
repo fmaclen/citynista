@@ -1,7 +1,9 @@
 import type { Editor } from '../editor.svelte';
-import type { Graph, Segment } from '../core/graph';
-import { ENDPOINT_EXCLUSION, resolveCrossings } from '../core/crossings';
+import { Graph, type Segment } from '../core/graph';
+import { ENDPOINT_EXCLUSION, resolveCrossings, splitSegment, watchGrades } from '../core/crossings';
 import type { Drawn, Pt } from '../core/road-line';
+import { nodeHeight } from '../core/elevation';
+import { Network } from '../core/place';
 import { drawIndex } from './draw-index';
 
 // A visible endpoint can be displaced from the shared graph node.
@@ -22,7 +24,7 @@ export interface RoadEdit {
 	lay(graph: Graph): Segment[];
 }
 
-export function preparePreview(editor: Editor, scratch: Graph, edit: RoadEdit) {
+export function preparePreview(editor: Editor, scratch: Graph, edit: Omit<RoadEdit, 'lay'>) {
 	const { graph } = editor;
 	const index = drawIndex(editor);
 	const xs = edit.points.map((p) => p.x),
@@ -47,14 +49,38 @@ export function preparePreview(editor: Editor, scratch: Graph, edit: RoadEdit) {
 			else nodes.add(node.joined.crosswalk);
 		}
 	}
+	// An edit at either end of a ramp can change clearance along the whole
+	// ramp. Include those crossings, then both ends of every sampled slope.
+	const sloped = (road: Segment) =>
+		nodeHeight(graph, graph.nodes.get(road.startNodeId)!) !==
+		nodeHeight(graph, graph.nodes.get(road.endNodeId)!);
+	const includeCrossings = (road: Segment) => {
+		for (const other of index.nearRoad(road)) roads.add(other.id);
+	};
+	for (const id of [...roads]) {
+		const road = graph.segments.get(id);
+		if (road && sloped(road)) includeCrossings(road);
+	}
 	// Include all approaches to a touched landing so its width and host
 	// match the commit, without following every street beyond the edit.
 	for (const id of [...roads]) {
+		const host = graph.segments.get(id);
 		for (const anchor of graph.anchors.on(id)) {
 			nodes.add(anchor.id);
 			const ends = anchor.crosswalk ? graph.anchors.on(anchor.id) : [anchor];
-			for (const end of ends) for (const road of end.connectedSegments) roads.add(road);
+			for (const end of ends)
+				for (const road of end.connectedSegments) {
+					roads.add(road);
+					// A level footbridge can start sloping when its landing moves.
+					if (host && sloped(host)) includeCrossings(graph.segments.get(road)!);
+				}
 		}
+	}
+	for (const id of [...roads]) {
+		const road = graph.segments.get(id);
+		if (road && sloped(road))
+			for (const at of [road.startNodeId, road.endNodeId])
+				for (const arm of graph.nodes.get(at)!.connectedSegments) roads.add(arm);
 	}
 	for (const id of roads) {
 		const road = graph.segments.get(id);
@@ -75,6 +101,22 @@ export function preparePreview(editor: Editor, scratch: Graph, edit: RoadEdit) {
 		for (const on of graph.anchors.on(id)) if (on.crosswalk) nodes.add(on.id);
 	}
 	scratch.copyFrom(graph, index.nodes.ordered(nodes), index.segments.ordered(roads));
+}
+
+// A standalone cut can redistribute the easing along a ramp.
+export function splitBlocked(editor: Editor, segment: Segment, t: number, at: Pt) {
+	const { graph } = editor;
+	if (
+		nodeHeight(graph, graph.nodes.get(segment.startNodeId)!) ===
+		nodeHeight(graph, graph.nodes.get(segment.endNodeId)!)
+	)
+		return false;
+	const scratch = new Graph();
+	preparePreview(editor, scratch, { points: [at], reach: 0, roads: [segment.id] });
+	const blocked = watchGrades(scratch);
+	const cut = scratch.createNode(at.x, at.y);
+	splitSegment(scratch, editor.roadRenderer.derived, scratch.segments.get(segment.id)!, t, cut.id);
+	return blocked(new Network().update(scratch), editor.roadRenderer.derived ?? undefined);
 }
 
 // Both preview and click run this edit. Read measurements and arrows before

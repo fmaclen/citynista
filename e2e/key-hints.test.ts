@@ -35,7 +35,7 @@ test('drawing shows a key only while a road is under way', async ({ page }, test
 	await page.getByRole('button', { name: 'Straight', exact: true }).click();
 	await expect.poll(shown).toEqual(['Shift: Snap the direction', 'Esc: End the road']);
 	await hover(350, 400);
-	await expect.poll(shown).toEqual(['Mod: No snapping', 'Esc: End the road']);
+	await expect.poll(shown).toEqual([': Roads overlap', 'Mod: No snapping', 'Esc: End the road']);
 
 	await page.keyboard.press('Escape');
 	await expect.poll(shown).toEqual([]);

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { Graph } from '../src/lib/core/graph';
 import { buildModel, liveShape, readScene } from './model';
 import { loose } from '../src/lib/core/anchors';
 import { createLanesFrom } from '../src/lib/core/lane-template';
@@ -87,4 +88,25 @@ test.each([
 		'pedestrian'
 	);
 	expect(check(scene)).toEqual([]);
+});
+
+test('a skewed footpath crossing keeps full, traffic-aligned stripes', () => {
+	const { scene } = buildModel(readScene('footpaths'));
+	const stripes = scene.node('bend')!.crossings[0].runs[0].rings;
+	expect(stripes).toHaveLength(7);
+	for (const stripe of stripes) {
+		const y = stripe.map((p) => p.y);
+		expect(Math.max(...y) - Math.min(...y)).toBeGreaterThan(5);
+	}
+});
+
+test('a path crossing two outbound lanes still has stripes without a through movement', () => {
+	const graph = new Graph();
+	const centre = graph.createNode(0, 0);
+	for (const sign of [-1, 1]) {
+		graph.createSegment(centre.id, graph.createNode(sign * 50, 0).id, createLanesFrom('lane'));
+		graph.createSegment(centre.id, graph.createNode(0, sign * 50).id, createLanesFrom('path'));
+	}
+	const crossing = buildModel(graph).scene.node(centre.id)!.crossings[0];
+	expect(crossing.runs.map((r) => r.kind)).toEqual(['zebra']);
 });

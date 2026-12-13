@@ -13,11 +13,17 @@ const grown = (r: Pt[], g: number) =>
 		return { x: p.x + out[0].x + out[1].x, y: p.y + out[0].y + out[1].y };
 	});
 
-export function bandOutline(inner: Pt[], wpp: number) {
+type Surface = (point: Pt) => number;
+
+export function bandOutline(inner: Pt[], wpp: number, height: Surface) {
 	const out = grown(inner, RING_THICKNESS_PX * wpp);
 	const positions = [0, 1, 2, 3].flatMap((i) => {
 		const j = (i + 1) % 4;
-		return [out[i], out[j], inner[j], out[i], inner[j], inner[i]].flatMap((q) => [q.x, 0, q.y]);
+		return [out[i], out[j], inner[j], out[i], inner[j], inner[i]].flatMap((q) => [
+			q.x,
+			height(q),
+			q.y
+		]);
 	});
 	const geometry = new THREE.BufferGeometry();
 	geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -43,6 +49,7 @@ export class CrosswalkRenderer {
 			slot,
 			mesh,
 			corners: null as Pt[] | null,
+			height: (() => 0) as Surface,
 			key: null as string | null,
 			tone: slot as NodeTone
 		};
@@ -65,11 +72,11 @@ export class CrosswalkRenderer {
 	show(
 		slot: 'hover' | 'selected',
 		cw: { key: string; corners: Pt[] } | null,
-		tone?: NodeTone,
-		height = 0
+		height: Surface,
+		tone?: NodeTone
 	) {
 		const o = this.outlines.find((x) => x.slot === slot)!;
-		o.mesh.position.y = NODE_Y_OFFSET + height;
+		o.height = height;
 		o.key = cw?.key ?? null;
 		o.corners = cw?.corners ?? null;
 		o.tone = tone ?? slot;
@@ -81,6 +88,6 @@ export class CrosswalkRenderer {
 		o.mesh.visible = !!o.corners;
 		if (!o.corners) return;
 		o.mesh.geometry.dispose();
-		o.mesh.geometry = bandOutline(o.corners, this.wpp);
+		o.mesh.geometry = bandOutline(o.corners, this.wpp, o.height);
 	}
 }

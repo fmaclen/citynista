@@ -16,7 +16,15 @@ import {
 	toRings,
 	union
 } from './clip';
-import { cornersOf, crossingOver, densify, endPoints, nearEnd, STRIPE } from './corners';
+import {
+	cornersOf,
+	crossingOver,
+	densify,
+	endPoints,
+	nearEnd,
+	STRIPE,
+	stripesOver
+} from './corners';
 import { sameLanes } from './defaults';
 import type {
 	Crossing,
@@ -314,14 +322,40 @@ function barsAlong(
 	return [...mine.map(own.roadBar), ...between.map(own.bar), ...theirs.map(other.roadBar)];
 }
 
-// At a shallow merge, stripes parallel to traffic stretch almost the full
-// length of the crossing. Space them along the walking path instead.
-function zebra({ curve }: Route, over: Paths, faults: Pt[]) {
+function zebra({ curve }: Route, over: Paths, driving: Route[], faults: Pt[]) {
+	const stripes = over.flatMap((piece) => {
+		const pts = fromPath(piece);
+		const middle = {
+			x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
+			y: pts.reduce((s, p) => s + p.y, 0) / pts.length
+		};
+		const nearest = (paths: Pt[][]) => {
+			let best: { at: Pt; along: Pt } | undefined;
+			let distance = Infinity;
+			for (const points of paths) {
+				for (const [k, q] of points.entries()) {
+					const d = dist(q, middle);
+					if (distance <= d) continue;
+					const [a, b] = [points[Math.max(0, k - 1)], points[k + 1] ?? q];
+					const l = dist(a, b) || 1;
+					best = { at: q, along: { x: (b.x - a.x) / l, y: (b.y - a.y) / l } };
+					distance = d;
+				}
+			}
+			return best;
+		};
+		const lane = nearest(driving.map((r) => r.curve.points));
+		const walk = nearest([curve.points]);
+		// At a shallow merge, traffic-aligned bars stretch along the sidewalk.
+		if (!lane || (walk && Math.abs(dot(lane.along, walk.along)) > 0.9))
+			return intersect([piece], bars(curve.points, Math.max(...curve.widths)));
+		return stripesOver(pts, lane.at, lane.along, { x: -lane.along.y, y: lane.along.x });
+	});
 	return crossingOver(
 		`${laneKey(curve.from.ref)}~${laneKey(curve.to.ref)}`,
 		curve.points,
 		over,
-		bars(curve.points, Math.max(...curve.widths)),
+		union(stripes),
 		faults
 	);
 }
@@ -424,6 +458,9 @@ function lanesAcross(
 	const sum = (paths: Paths) => paths.reduce((total, q) => total + areaOf(q), 0);
 	const cars = union([...bands.filter((b) => b.car).map(shapeOf), ...seams.map(toPath)]);
 	// Where a vehicle path cuts a walkway, the shared patch becomes a zebra crossing.
+	const driving = routes.filter(
+		(r) => r.curve.from.lane.role === 'vehicle' && r.fromEnd !== r.toEnd
+	);
 	const crossings: Crossing[] = [];
 	for (const r of walked) {
 		const from = { end: r.fromEnd, lane: r.curve.from };
@@ -432,7 +469,7 @@ function lanesAcross(
 		const ground = laneEdges(x, y, steps);
 		const over = intersect([toPath([...ground.left, ...[...ground.right].reverse()])], cars);
 		if (sum(over) <= SHARED) continue;
-		crossings.push(zebra(r, over, faults));
+		crossings.push(zebra(r, over, driving, faults));
 	}
 	const bodies = crossings.flatMap((c) => c.body);
 	const clear = (m: (typeof lines)[number]): Marking[] => {
@@ -665,7 +702,14 @@ function roadsMeeting(
 		extra.push(...subtract(strip, asphalt));
 		const over = subtract(intersect(strip, asphalt), union(across));
 		if (over.reduce((area, path) => area + areaOf(path), 0) <= SHARED) continue;
-		crossings.push(zebra(route, over, faults));
+		crossings.push(
+			zebra(
+				route,
+				over,
+				resolved.filter((r) => r.travel),
+				faults
+			)
+		);
 		across.push(...over);
 	}
 

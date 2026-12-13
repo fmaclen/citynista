@@ -340,10 +340,13 @@ export class SelectionRenderer {
 		return this.joined.map(({ id, lanes }) => ({ id, lanes }));
 	}
 
-	controlAt(x: number, z: number, scale: number) {
+	controlAt(pointer: (height: number) => { x: number; z: number }, scale: number) {
 		for (const [id, { control }] of this.visuals) {
 			const at = { x: control.position.x, y: control.position.z };
-			if (control.visible && hitsHandle(CURVE_HANDLE, at, { x: 1, y: 0 }, x, z, scale)) return id;
+			const height = control.position.y - CONTROL_Y;
+			const { x, z } = pointer(height);
+			if (control.visible && hitsHandle(CURVE_HANDLE, at, { x: 1, y: 0 }, x, z, scale))
+				return { id, height };
 		}
 		return null;
 	}

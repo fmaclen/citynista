@@ -74,8 +74,12 @@ export function segmentHitAt(
 	return { segment: best, score: bestScore, near };
 }
 
-export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number) =>
-	editor.crosswalks.find((cw) => pointInQuad(worldX, worldZ, cw.corners)) ?? null;
+export const crosswalkHitAt = (editor: Editor, worldX: number, worldZ: number, height: number) =>
+	editor.crosswalks.find(
+		(cw) =>
+			pointInQuad(worldX, worldZ, cw.corners) &&
+			Math.abs(editor.crosswalkSurface(cw)({ x: worldX, y: worldZ }) - height) < 1
+	) ?? null;
 
 export function roadPoint(editor: Editor, event: MouseEvent) {
 	return editor.sceneManager.roadPoint(event.clientX, event.clientY, editor.roadRenderer.raised);
@@ -92,9 +96,8 @@ export function pickAt(editor: Editor, worldX: number, worldZ: number, height = 
 		index
 	).node;
 	if (node) return { ...none, node };
-	const crosswalk = crosswalkHitAt(editor, worldX, worldZ);
-	if (crosswalk && Math.abs(editor.heightOf(crosswalk.node) - height) < 1)
-		return { ...none, crosswalk };
+	const crosswalk = crosswalkHitAt(editor, worldX, worldZ, height);
+	if (crosswalk) return { ...none, crosswalk };
 	return {
 		...none,
 		segment: segmentHitAt(editor, worldX, worldZ, undefined, index, SEGMENT_HIT_PX, height, 1)
