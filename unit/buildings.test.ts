@@ -184,3 +184,39 @@ test('the drive can be seen from above, and starts at the wall that faces the st
 	expect(seen.some((x) => renderer.covers({ x: x + 0.5, y: 20 }, 0))).toBe(false);
 	expect(renderer.covers({ x: 10, y: 5 }, 0)).toBe(true);
 });
+
+test('of two drives that would cross only one is laid, and none through a building', () => {
+	const renderer = new BuildingRenderer(new Scene());
+	// How many metres of drive there are along a line across the front.
+	const drives =
+		(y: number, street: (p: { x: number }) => { x: number; y: number }) =>
+		(...rings: (typeof BOX)[]) => {
+			renderer.update(
+				rings.map((ring) => building(ring)),
+				street
+			);
+			const spots = Array.from({ length: 120 }, (_, i) => i / 2 - 10);
+			return spots.filter((x) => renderer.covers({ x, y }, 0)).length / 2;
+		};
+	const ahead = drives(29, ({ x }) => ({ x, y: 30 }));
+	expect(ahead(BOX, turned(BOX, 0, 24))).toBeCloseTo(10, 0);
+	// The house behind would have to go through the one in front.
+	expect(ahead(turned(BOX, 0, -2, -14), BOX)).toBeCloseTo(5, 0);
+	const together = drives(12, () => ({ x: 22, y: 45 }));
+	expect(together(BOX)).toBeCloseTo(5, 0);
+	expect(together(BOX, turned(BOX, 0, 24))).toBeCloseTo(5, 0);
+	renderer.destroy();
+});
+
+test('buildings that stand wall to wall share their colours, and others have their own', () => {
+	const colours = (...rings: (typeof BOX)[]) => {
+		const { meshes } = built(...rings.map((ring) => building(ring)));
+		const { array, itemSize } = meshes()[0].geometry.getAttribute('color');
+		const each = Array.from({ length: array.length / itemSize }, (_, i) =>
+			array.slice(i * itemSize, (i + 1) * itemSize).join()
+		);
+		return new Set(each).size;
+	};
+	expect(colours(BOX, turned(BOX, 0, 20))).toBe(colours(BOX));
+	expect(colours(BOX, turned(BOX, 0, 22))).toBeGreaterThan(colours(BOX));
+});
