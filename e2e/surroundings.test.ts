@@ -33,3 +33,30 @@ test('houses line a street, and the button takes them and the trees away until i
 	await button.click();
 	await expect(button).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('streets laid while the houses are hidden have theirs when they come back', async ({
+	page
+}) => {
+	await openGraph(page, STREET, 'cam=0,0,2,0,40&stats');
+	const drawn = () =>
+		page.evaluate(
+			() =>
+				(window as unknown as { __renderStats: () => { triangles: number } }).__renderStats()
+					.triangles
+		);
+	const button = page.getByTitle('Show houses and trees');
+	const bare = await drawn();
+	await button.click();
+	await expect.poll(drawn).toBeGreaterThan(2 * bare);
+	const lined = await drawn();
+	await button.click();
+	await expect.poll(drawn).toBeLessThan(lined / 2);
+
+	await page.getByRole('button', { name: 'Street' }).click();
+	await page.mouse.click(440, 200);
+	await page.mouse.click(840, 200);
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await button.click();
+	await expect.poll(drawn).toBeGreaterThan(1.3 * lined);
+});

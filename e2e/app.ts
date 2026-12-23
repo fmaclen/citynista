@@ -13,7 +13,7 @@ export type Pt = { x: number; y: number };
 
 // Houses and trees are beside the point of most tests, and slow to draw
 // without a graphics card.
-const bare = (page: Page) =>
+export const bare = (page: Page) =>
 	page.addInitScript(() => {
 		if (!localStorage.getItem('citynista:surroundings'))
 			localStorage.setItem('citynista:surroundings', '0');

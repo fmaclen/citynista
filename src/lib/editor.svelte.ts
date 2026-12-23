@@ -766,7 +766,8 @@ export class Editor {
 	// its own. Any other is lined with as many as its streets have room for.
 	private settle() {
 		const drawing = this.roadRenderer.scene;
-		if (!drawing || this.unfolding || (this.sceneryId && !this.scenery)) return;
+		if (!drawing || !this.surroundings || this.unfolding) return;
+		if (this.sceneryId && !this.scenery) return;
 		const houses = this.scenery?.buildings ?? housesAlong(drawing);
 		const housed = this.scenery ? this.sceneryId! : JSON.stringify(houses);
 		if (housed !== this.housed) {
@@ -779,6 +780,19 @@ export class Editor {
 		}
 		this.trees.update(drawing);
 		this.sceneManager.invalidate();
+	}
+
+	// Fit the signs, houses and trees to the streets. While they are hidden there
+	// is nothing to do.
+	private surround() {
+		const drawing = this.roadRenderer.scene;
+		if (!drawing || !this.surroundings) return;
+		this.signs.update(drawing);
+		if (this.housed) {
+			this.buildings.makeWay(drawing);
+			this.trees.update(drawing);
+		}
+		this.settleSoon();
 	}
 
 	// Houses give way at once to a road being moved. New ones wait until it has
@@ -796,6 +810,9 @@ export class Editor {
 		for (const { group } of [this.buildings, this.trees, this.signs])
 			group.visible = this.surroundings;
 		remember(SURROUNDINGS_KEY, this.surroundings ? '1' : '0');
+		// The streets may have changed while they were away.
+		this.surround();
+		this.settle();
 		this.sceneManager.invalidate();
 	}
 
@@ -895,12 +912,7 @@ export class Editor {
 		this.graphRevision++;
 		this.sceneManager.invalidate();
 		this.roadRenderer.update(this.graph, this.unfolding ?? undefined);
-		this.signs.update(this.roadRenderer.scene!);
-		if (this.housed) {
-			this.buildings.makeWay(this.roadRenderer.scene!);
-			this.trees.update(this.roadRenderer.scene!);
-		}
-		this.settleSoon();
+		this.surround();
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.refreshCrosswalks();
