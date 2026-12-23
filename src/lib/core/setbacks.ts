@@ -48,7 +48,10 @@ export function linkSetbacks(a: Arm, b: Arm, reach: number[]) {
 // It can't do without `clear`: short of it the arm's end lies on another road.
 export function reaches(runs: Arm[][]) {
 	const arms = runs.map((run) => run[0]);
-	const bodies = runs.map(bodyOf);
+	// A road that loops back to its own junction gives each end half of itself.
+	const loops = (run: Arm[]) =>
+		runs.some((other) => other !== run && other[0].segment === run[run.length - 1].segment);
+	const bodies = runs.map((run) => bodyOf(run, loops(run) ? 0.5 : 1));
 	const bends = runs.map((run) => run.some((a) => a.curve.c || dot(a.out, run[0].out) < 0.9999));
 	// Curved roads can part sooner than their headings at the node say.
 	const parted = (i: number, k: number, estimate: number) => {
@@ -146,7 +149,7 @@ function pieceOf({ curve, segment, full, roadway, end }: Arm, from: number) {
 	return { line, end, from, span: at(full), roadway: at(roadway), wide };
 }
 
-function bodyOf(run: Arm[]) {
+function bodyOf(run: Arm[], share: number) {
 	let length = 0;
 	const pieces = run.map((arm) => {
 		const piece = pieceOf(arm, length);
@@ -158,12 +161,14 @@ function bodyOf(run: Arm[]) {
 		const s = piece.end === 'start' ? d - piece.from : piece.line.length - (d - piece.from);
 		return { ...frameAt(piece.line, s), span: piece.span(s) };
 	};
-	return { arm: run[0], pieces, length, frame, wide: Math.max(...pieces.map((p) => p.wide)) };
+	const wide = Math.max(...pieces.map((p) => p.wide));
+	return { arm: run[0], pieces, length: length * share, frame, wide };
 }
 
 type Body = ReturnType<typeof bodyOf>;
 
-function overlapOf(own: Body, theirs: Body, to = Infinity) {
+function overlapOf(own: Body, theirs: Body, limit = Infinity) {
+	const to = Math.min(limit, theirs.length);
 	const [arm, other] = [own.arm, theirs.arm];
 	// A fork has no shared curb. Cut both branches clear of one another
 	// so the junction and its banks can meet each whole end face.

@@ -241,3 +241,38 @@ test('splitting an arm beside a junction keeps its sign, and its crosswalk where
 	const signs = scene.place.junctions.flatMap((j) => scene.node(j.id)!.signs);
 	expect(signs.filter((s) => s.kind === 'yield')).toHaveLength(4);
 });
+
+test('a road that loops back to its own junction is drawn all the way round', () => {
+	const lanes = () => createLanesFrom('street').map((l, i) => ({ ...l, id: `l${i}` }));
+	const at = (deg: number) => ({
+		x: 24 - 20 * Math.cos((deg * Math.PI) / 180),
+		y: 20 * Math.sin((deg * Math.PI) / 180)
+	});
+	for (const count of [3, 4, 6]) {
+		const stops = Array.from({ length: count }, (_, i) => ({
+			id: i ? `loop${i}` : 'mouth',
+			...at((360 * i) / count)
+		}));
+		const graph: GraphData = {
+			nodes: [{ id: 'far', x: -60, y: 0 }, ...stops],
+			segments: [
+				{ id: 'stem', startNodeId: 'far', endNodeId: 'mouth', lanes: lanes() },
+				...stops.map((from, i) => {
+					const middle = at((360 * (i + 0.5)) / count);
+					const reach = 1 / Math.cos(Math.PI / count) ** 2;
+					return {
+						id: `round${i}`,
+						startNodeId: from.id,
+						endNodeId: stops[(i + 1) % count].id,
+						controlX: 24 + (middle.x - 24) * Math.sqrt(reach),
+						controlY: middle.y * Math.sqrt(reach),
+						lanes: lanes()
+					};
+				})
+			]
+		};
+		const { scene } = buildModel(graph);
+		expect(check(scene), `${count} pieces`).toEqual([]);
+		expect(scene.place.roads, `${count} pieces`).toHaveLength(count + 1);
+	}
+});
