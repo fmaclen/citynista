@@ -9,7 +9,8 @@ const hints = (page: Page) => async () =>
 	(await editorLook(page)).hints.map((h) => `${h.keys.join('/')}: ${h.label}`);
 
 const CAMERA = ['Alt-drag/Space-drag: Move the camera'];
-const ADD = ['Shift-click: Add to the selection'];
+const HEIGHT = 'PgUp/PgDn: Raise or lower';
+const ADD = ['Shift-click: Add to the selection', HEIGHT];
 
 test('drawing shows a key only while a road is under way', async ({ page }, testInfo) => {
 	await openEditor(page);
@@ -25,15 +26,15 @@ test('drawing shows a key only while a road is under way', async ({ page }, test
 
 	await click(250, 400);
 	await hover(450, 400);
-	await expect.poll(shown).toEqual(['Shift: Snap the direction', 'Tab: Change draw style']);
+	await expect.poll(shown).toEqual(['Shift: Snap the direction', HEIGHT, 'Tab: Change draw style']);
 
 	await click(450, 400);
 	await hover(600, 250);
-	await expect.poll(shown).toEqual(['F: Flip the curve', 'Esc: End the road']);
+	await expect.poll(shown).toEqual(['F: Flip the curve', HEIGHT, 'Esc: End the road']);
 	await page.screenshot({ path: testInfo.outputPath('curving.png') });
 
 	await page.getByRole('button', { name: 'Straight', exact: true }).click();
-	await expect.poll(shown).toEqual(['Shift: Snap the direction', 'Esc: End the road']);
+	await expect.poll(shown).toEqual(['Shift: Snap the direction', HEIGHT, 'Esc: End the road']);
 	await hover(350, 400);
 	await expect.poll(shown).toEqual([': Roads overlap', 'Mod: No snapping', 'Esc: End the road']);
 
@@ -43,7 +44,22 @@ test('drawing shows a key only while a road is under way', async ({ page }, test
 	await click(250, 400);
 	await click(250, 400);
 	await hover(250, 300);
-	await expect.poll(shown).toEqual(['Shift: Snap the direction', 'Tab: Change draw style']);
+	await expect.poll(shown).toEqual(['Shift: Snap the direction', HEIGHT, 'Tab: Change draw style']);
+});
+
+test('the keys for height show until they have been used once', async ({ page }) => {
+	const toScreen = screenAt(4);
+	await openScene(page, 'handles', 'topdown&model&cam=0,0,4');
+	const shown = hints(page);
+	const road = toScreen(-53.4, 12.41);
+	await page.mouse.click(road.x, road.y);
+	await expect.poll(shown).toEqual(ADD);
+	await page.keyboard.press('PageUp');
+	await expect.poll(shown).toEqual(ADD.slice(0, 1));
+	await page.reload();
+	await expect.poll(shown).toEqual(CAMERA);
+	await page.mouse.click(road.x, road.y);
+	await expect.poll(shown).toEqual(ADD.slice(0, 1));
 });
 
 test('a ring under way shows F only where turning it round shows', async ({ page }) => {
