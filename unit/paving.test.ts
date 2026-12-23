@@ -62,7 +62,7 @@ test('paving is painted onto the ground and under every road, and hides nothing 
 test('trees keep off paving, decks and pitches, but may stand in an island', () => {
 	const renderer = new PavingRenderer(new Scene());
 	renderer.update(everything);
-	const { bare } = landOf([], () => false, [], [], renderer.covers);
+	const { bare } = landOf([], () => false, [], [], [], renderer.covers);
 	const at = (x: number, y: number) => bare({ x, y });
 	expect([at(5, 5), at(105, 5), at(215, 8)]).toEqual([true, true, true]);
 	expect([at(25, 15), at(80, 5), at(350, 350)]).toEqual([false, false, false]);

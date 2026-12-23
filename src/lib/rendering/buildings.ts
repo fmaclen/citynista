@@ -62,6 +62,7 @@ const DRIVES = ['#c9c5ba', '#bdb8ad', '#d2b6a4', '#aeb0b1'];
 // A garage door, and the drive that leads to it.
 const GARAGE = { at: 3.6, wide: 5, wall: 11, least: 5.6 };
 const DRIVE = { long: 42, short: 2 };
+const SHRUBS = { apart: 1.35, out: 0.75, end: 0.7, door: 1.4, share: 0.8 };
 const SHADE = '#2a2d25';
 
 // What the shader draws on a face.
@@ -493,6 +494,34 @@ function driveOf(front: Edge, seed: number, street?: Street) {
 	return signedArea(ring) > 0 ? ring.reverse() : ring;
 }
 
+// Where a front wall's garage ends and its bays begin. The first has the door.
+const BAYS = { from: 6.6, end: 0.8, wide: 3.1 };
+
+function doorOf(long: number) {
+	const room = long - BAYS.from - BAYS.end;
+	return BAYS.from + room / Math.max(1, Math.floor(room / BAYS.wide)) / 2;
+}
+
+// Shrubs under the windows that face the street.
+function bedsOf(front: Edge, edges: Edge[], seed: number, at: Pt): Pt[] {
+	if (chance(at, 7) > SHRUBS.share) return [];
+	return edges.flatMap((edge) => {
+		const { a, b, n } = edge;
+		if (n.x * front.n.x + n.y * front.n.y < 0.9) return [];
+		const long = longOf(edge);
+		// A short front is all garage.
+		if (edge === front && long <= GARAGE.wall) return [];
+		const from = edge === front ? doorOf(long) + SHRUBS.door : SHRUBS.end;
+		const count = Math.floor((long - from - SHRUBS.end) / SHRUBS.apart) + 1;
+		const t = { x: (b.x - a.x) / long, y: (b.y - a.y) / long };
+		return Array.from({ length: Math.max(0, count) }, (_, i) => {
+			const along = from + i * SHRUBS.apart;
+			const mirrored = edge === front && seed % 1000 > 500;
+			return moved(moved(a, t, mirrored ? long - along : along), n, SHRUBS.out);
+		});
+	});
+}
+
 const cornersOf = ({ x0, y0, x1, y1 }: Box, along: Pt) =>
 	[
 		{ x: x0, y: y1 },
@@ -558,7 +587,8 @@ function house(
 		for (const p of ring.reverse()) out.corner(p, eaves - FASCIA);
 		out.quad();
 	}
-	return { edges, drive };
+	const beds = small > 5 ? bedsOf(front, edges, seed(front, edges.indexOf(front)), at) : [];
+	return { edges, drive, beds };
 }
 
 // A flat roof behind a parapet, with a few units standing on a larger one.
@@ -586,7 +616,7 @@ function block(out: Mould, ring: Pt[], plan: Plan | null, tall: number, home: bo
 	for (let i = 0; i < triangles.length; i += 3)
 		out.index.push(first + triangles[i], first + triangles[i + 2], first + triangles[i + 1]);
 	if (!home && plan) units(out, plan, tall, at);
-	return { edges, drive: null };
+	return { edges, drive: null, beds: [] };
 }
 
 function units(out: Mould, { along, rects }: Plan, tall: number, at: Pt) {
@@ -659,13 +689,13 @@ const FRAGMENT = `
 		if (home && front > 0.5 && along > ${GARAGE.least.toFixed(1)} && level < 0.5) {
 			// A short front is all garage.
 			bool roomy = along > ${GARAGE.wall.toFixed(1)};
-			left = roomy ? 6.6 : along;
+			left = roomy ? ${BAYS.from.toFixed(1)} : along;
 			float groove = 1.0 - smoothstep(0.1, 0.3, wide.y);
 			vec3 panel = frame * (1.08 - 0.3 * groove * step(0.86, fract(rise / 0.56)));
 			colour = mix(colour, panel, window(vec2(at.x - (roomy ? ${GARAGE.at.toFixed(1)} : 0.5 * along), rise), wide, 2.45, 0.0, 2.3));
 		}
-		float room = along - left - 0.8;
-		float bays = max(floor(room / (home ? 3.1 : 3.4)), step(1.5, room));
+		float room = along - left - ${BAYS.end.toFixed(1)};
+		float bays = max(floor(room / (home ? ${BAYS.wide.toFixed(1)} : 3.4)), step(1.5, room));
 		if (bays > 0.5) {
 			float bay = room / bays;
 			float k = floor((at.x - left) / bay);
@@ -693,7 +723,7 @@ const FRAGMENT = `
 			float bar = low > 0.0 ? between(centre, wide.x, -0.03, 0.03) : 0.0;
 			glass *= mix(0.6, 1.5, clamp((top - rise) / (top - low), 0.0, 1.0));
 			vec3 sharp = mix(mix(colour, frame, hole), glass, pane * (1.0 - bar));
-			float share = (home ? 0.17 : 0.36) * between(at.x, wide.x, left, along - 0.8);
+			float share = (home ? 0.17 : 0.36) * between(at.x, wide.x, left, along - ${BAYS.end.toFixed(1)});
 			colour = mix(sharp, mix(colour, glass, share), smoothstep(0.45, 1.1, max(wide.x, wide.y)));
 		}
 		if (!home) colour *= 1.0 - 0.2 * between(rise, wide.y, -0.06, 0.06) * step(0.5, level);
@@ -776,6 +806,8 @@ export class BuildingRenderer {
 	readonly group = new THREE.Group();
 	private buildings: Building[] | undefined;
 	private cells = new Map<number, Standing[]>();
+	// Where shrubs stand along the fronts of the houses.
+	readonly beds: Pt[] = [];
 	private drives = new Map<number, { ring: Pt[]; box: Box }[]>();
 	private roads = new Map<string, { description: object; struck: Standing[] }>();
 
@@ -812,7 +844,7 @@ export class BuildingRenderer {
 			const plan = fitPlan(ring);
 			const home = kind !== 1;
 			const kin = middleOf(first(one).box);
-			const { edges, drive } =
+			const { edges, drive, beds } =
 				home && plan
 					? house(
 							walls,
@@ -825,6 +857,7 @@ export class BuildingRenderer {
 						)
 					: block(walls, ring, plan, eaves, home, at);
 			contact(ground, edges);
+			this.beds.push(...beds);
 			if (drive) this.file({ ring: drive, box: bounds(drive) }, this.drives);
 			tile.standing.push({ one, from });
 		}
@@ -966,6 +999,7 @@ export class BuildingRenderer {
 		this.group.clear();
 		this.cells.clear();
 		this.drives.clear();
+		this.beds.length = 0;
 		this.roads.clear();
 		this.buildings = undefined;
 	}

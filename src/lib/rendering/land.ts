@@ -40,6 +40,7 @@ export class Region {
 export function landOf(
 	houses: Building[],
 	built: Land['built'],
+	beds: Pt[] = [],
 	parks: Park[] = [],
 	shore: Pt[][] = [],
 	paved: (p: Pt) => boolean = () => false
@@ -51,6 +52,7 @@ export function landOf(
 		wooded: new Region(woods).has,
 		woods: woods.map((ring) => bounds(ring)),
 		built,
+		beds,
 		houses: houses
 			.filter(([kind]) => kind !== 1)
 			.map((house) => {

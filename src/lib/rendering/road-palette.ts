@@ -13,6 +13,7 @@ export const SCENE = {
 	water: '#7fb0bf',
 	canopy: '#93bb76',
 	palm: '#9dbc7a',
+	shrub: '#86ab6c',
 	trunk: '#8d7a66',
 	woods: '#728d5d'
 };
