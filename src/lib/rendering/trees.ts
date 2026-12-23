@@ -77,7 +77,11 @@ export class TreeRenderer {
 	private land: Land | null = null;
 	private yards = new Map<string, Box[]>();
 
-	constructor(private scene: THREE.Scene) {}
+	readonly group = new THREE.Group();
+
+	constructor(scene: THREE.Scene) {
+		scene.add(this.group);
+	}
 
 	settle(land: Land | null) {
 		this.clear();
@@ -295,7 +299,7 @@ export class TreeRenderer {
 			mesh.name = 'trees';
 			// Trees are scenery. The pointer reaches the road behind them.
 			mesh.raycast = () => {};
-			this.scene.add(mesh);
+			this.group.add(mesh);
 			return [{ mesh, species, trees: list.length }];
 		});
 	}
@@ -316,6 +320,7 @@ export class TreeRenderer {
 
 	destroy() {
 		this.clear();
+		this.group.removeFromParent();
 		for (const { near, far } of Object.values(this.geometry)) {
 			near.dispose();
 			far.dispose();

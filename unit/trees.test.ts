@@ -13,15 +13,14 @@ const drawings = new Map<Graph, RoadRenderer>();
 const town = liveShape(neighbourhood());
 
 function plant(graph: Graph, land?: Land) {
-	const three = new Scene();
-	const trees = new TreeRenderer(three);
+	const trees = new TreeRenderer(new Scene());
 	let roads = drawings.get(graph)!;
 	if (!roads) drawings.set(graph, (roads = new RoadRenderer(new Scene())));
 	const update = () => {
 		roads.update(graph);
 		trees.update(roads.scene!);
 	};
-	const meshes = () => three.children.filter((o) => o instanceof InstancedMesh);
+	const meshes = () => trees.group.children.filter((o) => o instanceof InstancedMesh);
 	const spots = () =>
 		meshes().flatMap((mesh) =>
 			Array.from({ length: mesh.count }, (_, i) => {
