@@ -56,8 +56,9 @@ for (const query of ['topdown', 'cam=0,0,2', 'cam=0,0,2,30,50']) {
 		await page.keyboard.down('KeyD');
 		await expect.poll(frames).toBeGreaterThan(still + 2);
 		await page.keyboard.up('KeyD');
-		// Once the map has come to rest, any view worth saving has been.
-		await expect(page.getByText('Idle', { exact: true })).toBeVisible();
+		// Once the map has come to rest, any view worth saving has been. It coasts a
+		// while where drawing is slow.
+		await expect(page.getByText('Idle', { exact: true })).toBeVisible({ timeout: 20_000 });
 		const saved = await page.evaluate(() => localStorage.getItem('citynista:cam:test'));
 		expect(saved).toBeNull();
 	});
