@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Graph } from '../src/lib/core/graph';
+import { getTotalWidth } from '../src/lib/core/lane-template';
 import { Network } from '../src/lib/core/place';
 import type { GraphData } from '../src/lib/core/types';
 import { fitStreet } from '../scripts/fit-curves';
@@ -8,6 +9,7 @@ import {
 	applyTurns,
 	index,
 	layRoads,
+	makeRoom,
 	mergeStranded,
 	networkOf,
 	type OsmRelation,
@@ -313,4 +315,17 @@ test('a building keeps its outline, and walls lower than the top the map records
 	expect(start({ building: 'retail', height: '10' }, 10, 10)).toEqual([1, 5.5]);
 	expect(start({ building: 'school', 'building:levels': '2' }, 10, 10)).toEqual([1, 8.4]);
 	expect(start({ building: 'shed' }, 3, 3)).toBeUndefined();
+});
+
+test('two roads mapped closer than they are wide are narrowed until they fit, if they can', () => {
+	const { graph } = lay(
+		[0, 5.5, 60, 64].map((y, i) => way({}, [2 * i + 1, 0, y], [2 * i + 2, 100, y]))
+	);
+	const widths = () => graph.segments.map((s) => getTotalWidth(s.lanes));
+	expect(widths()).toEqual([6, 6, 6, 6]);
+	makeRoom(graph);
+	const [a, b, ...tooClose] = widths();
+	expect((a + b) / 2).toBeLessThan(5.5);
+	expect((a + b) / 2).toBeGreaterThan(5.4);
+	expect(tooClose).toEqual([6, 6]);
 });

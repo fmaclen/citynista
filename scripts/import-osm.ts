@@ -662,8 +662,10 @@ function exitsBySign(sign: string[], from: EndInfo, exits: EndInfo[]): EndInfo[]
 }
 
 // Which lane of an exit each of its lanes in takes, both left to right.
-function spread(from: EndInfo, to: EndInfo, lanes: LaneEnd[]) {
-	const exits = fromLeft(to, false);
+function spread(from: EndInfo, to: EndInfo, lanes: LaneEnd[], leadsBack: (l: LaneEnd) => boolean) {
+	const every = fromLeft(to, false);
+	const good = every.filter((l) => !leadsBack(l));
+	const exits = good.length ? good : every;
 	const spare = exits.length - lanes.length;
 	const side = sideOf(turnFrom(from, to));
 	const shifted = (by: number) =>
@@ -688,12 +690,43 @@ const back = (from: EndInfo, to: EndInfo) =>
 // Replace the automatic turns of an approach by the arrows mapped on it, and
 // keep the rest from doubling back where a road divides.
 export function applyTurns(data: GraphData, approaches: Map<string, Approach>) {
+	// The lanes across a median first: a turn into one depends on where they lead.
+	for (const links of [true, false]) layTurns(data, approaches, links);
+}
+
+const ACROSS = 40;
+
+function layTurns(data: GraphData, approaches: Map<string, Approach>, links: boolean) {
 	const { junctions, roadsById } = networkFor(data);
+	const isLink = (road: string) => {
+		const s = data.segments.find((x) => x.id === road)!;
+		const joined = [s.startNodeId, s.endNodeId].every(
+			(n) => (junctions.get(n)?.ends.length ?? 0) > 2
+		);
+		return joined && roadsById.get(road)!.path.curve.length < ACROSS;
+	};
 	for (const node of data.nodes) {
 		const junction = junctions.get(node.id);
 		if (!junction || junction.ends.length < 3) continue;
 		const ends = endsOf(junction, roadsById);
 		for (const from of ends) {
+			if (isLink(from.ref.road) !== links) continue;
+			// Across a median, where each lane goes next: not back beside the road
+			// this approach came in by.
+			const leadsBack = (l: LaneEnd) => {
+				const { curve } = roadsById.get(l.ref.road)!.path;
+				if (curve.length >= ACROSS) return false;
+				const s = data.segments.find((x) => x.id === l.ref.road)!;
+				const there = junctions.get(l.ref.end === 'start' ? s.endNodeId : s.startNodeId);
+				const beyond = there ? endsOf(there, roadsById) : [];
+				const on = (there?.connections ?? []).filter(
+					(c) =>
+						c.from.road === l.ref.road && c.from.end !== l.ref.end && c.from.lane === l.ref.lane
+				);
+				const out = on.flatMap((c) => beyond.find((e) => e.key === endKey(c.to))?.frame.out ?? []);
+				const { x, y } = from.frame.out;
+				return out.length > 0 && out.every((h) => h.x * x + h.y * y > 0.7);
+			};
 			const sign = approaches.get(from.key)?.turns;
 			const exits = ends.filter((to) => to !== from && to.outgoing.length);
 			const lanes = fromLeft(from, true);
@@ -703,7 +736,7 @@ export function applyTurns(data: GraphData, approaches: Map<string, Approach>) {
 			const mapped = taken
 				? exits.flatMap((to) => {
 						const into = lanes.filter((_, i) => taken[i].includes(to));
-						return into.length ? spread(from, to, into) : [];
+						return into.length ? spread(from, to, into, leadsBack) : [];
 					})
 				: automatic.filter(
 						(c) =>
@@ -813,6 +846,58 @@ function streetLines({ nodes, segments }: GraphData) {
 	});
 }
 
+// The narrowest lane worth having.
+const LEAST_LANE = 2.65;
+// Metres two roads keep between them, and run together before that matters.
+const BETWEEN = 0.05;
+const ALONGSIDE = 25;
+
+// Two roads can be mapped closer together than they are wide. Narrow the lanes
+// of both, where that is enough for them to fit side by side.
+export function makeRoom(data: GraphData) {
+	const roads = streetLines(data).map((r, i) => ({ ...r, road: data.segments[i] }));
+	const near = index(roads.flatMap((r) => straights(r.line).map((l) => ({ ...l, ...r }))));
+	const widest = Math.max(...roads.map((r) => r.half));
+	const widths = new Map<SegmentData, number>();
+	for (const { line, half, road } of roads) {
+		const reach = half + widest;
+		// The gaps to each road beside this one, a metre apart along it.
+		const beside = new Map<SegmentData, number[]>();
+		for (const { a, b } of straights(line)) {
+			const n = Math.ceil(dist(a, b));
+			for (let i = 0; i < n; i++) {
+				const p = { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n };
+				const here = new Map<SegmentData, number>();
+				for (const other of near(
+					{ x: p.x - reach, y: p.y - reach },
+					{ x: p.x + reach, y: p.y + reach }
+				)) {
+					const gap = toSegment(p, other.a, other.b);
+					if (other.road !== road && gap < half + other.half + BETWEEN)
+						here.set(other.road, Math.min(gap, here.get(other.road) ?? Infinity));
+				}
+				for (const [other, gap] of here) beside.set(other, [...(beside.get(other) ?? []), gap]);
+			}
+		}
+		for (const [other, gaps] of beside) {
+			const ends = [other.startNodeId, other.endNodeId];
+			if (ends.includes(road.startNodeId) || ends.includes(road.endNodeId)) continue;
+			if (gaps.length < ALONGSIDE) continue;
+			const lanes = [...road.lanes, ...other.lanes];
+			const cars = lanes.filter((l) => l.role === 'vehicle');
+			const walks = getTotalWidth(lanes) - getTotalWidth(cars);
+			const room = 2 * (Math.min(...gaps) - BETWEEN) - walks;
+			const width = Math.floor((100 * room) / cars.length) / 100;
+			if (width < LEAST_LANE) continue;
+			for (const r of [road, other]) widths.set(r, Math.min(width, widths.get(r) ?? width));
+		}
+	}
+	for (const [road, width] of widths)
+		road.lanes = road.lanes.map((lane) =>
+			lane.role === 'vehicle' ? { ...lane, width: Math.min(lane.width, width) } : lane
+		);
+}
+
 export function importCity(elements: OsmElement[]) {
 	const town = townOf(elements);
 	const project = projection(town);
@@ -838,6 +923,7 @@ export function importCity(elements: OsmElement[]) {
 		elements.flatMap((e) => (e.type === 'node' && e.tags ? [[String(e.id), e.tags]] : []))
 	);
 	const { graph, approaches } = layRoads(streets, signs);
+	makeRoom(graph);
 	applyTurns(graph, approaches);
 	mergeStranded(graph);
 	applyControls(graph, approaches);
