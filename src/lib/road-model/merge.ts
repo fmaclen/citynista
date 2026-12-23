@@ -4,16 +4,18 @@ import { bounds, overlaps, type Box } from '../geometry/bounds';
 import { intersect, offset, toPath, union, type Paths } from './clip';
 import { connectionKey, cornerConnections, priorityPairs } from './defaults';
 import { type EndInfo, endsOf } from './ends';
-import { dot, offsetPoint } from './geometry';
+import { crossSection, dot, frameAt, offsetPoint } from './geometry';
 import { outlineOf } from './outline';
 import {
 	endKey,
+	isRoadway,
 	isTravel,
 	laneKey,
 	type Connection,
 	type EndRef,
 	type Junction,
 	type LaneRef,
+	type Pt,
 	type Road
 } from './model';
 
@@ -33,8 +35,6 @@ export interface Stretch {
 	nodes: string[];
 	drawn: [number, number];
 	left: number;
-	// Something lies between the two however close they come: an island, say.
-	apart: boolean;
 }
 
 export function effectiveJunctions(
@@ -65,15 +65,15 @@ export function effectiveJunctions(
 	};
 	const near = (a: Junction, b: Junction) =>
 		overlaps(outline(a).box, outline(b).box, MERGE_GAP + 0.02);
-	for (const { roads, nodes, drawn, left, apart } of stretches) {
+	for (const { roads, nodes, drawn, left } of stretches) {
 		const a = junctions.get(nodes[0]);
 		const b = junctions.get(nodes[nodes.length - 1]);
 		const one =
 			a &&
 			b &&
 			a !== b &&
-			!(apart && islandBetween(a, b, roads, roadsById)) &&
 			left < SEARCH &&
+			!islandBetween(a, b, roads, roadsById) &&
 			(left < MERGE_GAP ||
 				memo(
 					roads[0],
@@ -174,18 +174,24 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 		const lane = roadsById.get(from.road)?.lanes.find((l) => l.id === from.lane);
 		if (lane && !isTravel(lane)) link(to, from);
 	}
-	// A merged junction can contain forks and loops. Follow every branch,
-	// visiting each lane end at most once per entry.
+	// A merged junction can contain forks and loops. Follow every branch, but
+	// never back to a node already passed.
+	const nodeOf = new Map(members.flatMap((m) => m.ends.map((e) => [endKey(e), m.id] as const)));
 	const chained: Connection[] = [];
 	for (const { from, to } of entries) {
 		const visited = new Set<string>();
-		const pending = [to];
-		for (const at of pending) {
+		const pending = [{ at: to, passed: [nodeOf.get(endKey(from))] }];
+		for (const { at, passed } of pending) {
 			const key = laneKey(at);
 			if (visited.has(key)) continue;
 			visited.add(key);
-			if (hidden.has(at.road)) pending.push(...(exits.get(key) ?? []));
-			else if (key !== laneKey(from)) chained.push({ from, to: at });
+			if (!hidden.has(at.road)) {
+				if (key !== laneKey(from)) chained.push({ from, to: at });
+				continue;
+			}
+			const next = nodeOf.get(endKey({ ...at, end: at.end === 'start' ? 'end' : 'start' }));
+			if (passed.includes(next)) continue;
+			for (const on of exits.get(key) ?? []) pending.push({ at: on, passed: [...passed, next] });
 		}
 	}
 	const seen = new Set(kept.map(connectionKey));
@@ -206,7 +212,19 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 	const passes = members.filter((m) => m.ends.length === 2).map((m) => m.ends);
 	for (const { at, from } of follow(ends, passes, hidden))
 		if (j.control[at]) j.control[from] = j.control[at];
+	// A road that goes first at each node it passes goes first through them all.
+	const first = members.flatMap(({ ends, priority }) =>
+		priority.map((pair) => pair.map((key) => ends.find((e) => endKey(e) === key)!))
+	);
+	const through = follow(ends, [...passes, ...first], hidden);
 	const mouths = endsOf(j, roadsById);
+	const outward = new Map(mouths.map((e) => [e.key, e.frame.out]));
+	for (const { from, to, via } of through) {
+		const [a, b] = [outward.get(from), outward.get(to ?? '')];
+		if (a && b && via.length && dot(a, b) > 0)
+			(j.curbs ??= {})[`${from}~${to}`] = curbRound(from, via, to!, roadsById);
+	}
+	j.connections = withoutBacktracking(mouths, j.connections, through);
 	if (mouths.length > 2) {
 		// Recompute the perimeter, but only for movements that survived the edits.
 		const corners = new Map(cornerConnections(mouths).map((c) => [connectionKey(c), c]));
@@ -214,18 +232,60 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 			(c) => corners.get(connectionKey(c)) ?? { from: c.from, to: c.to }
 		);
 	}
-	// A road that goes first at each node it passes goes first through them all.
-	const first = members.flatMap(({ ends, priority }) =>
-		priority.map((pair) => pair.map((key) => ends.find((e) => endKey(e) === key)!))
-	);
-	const through = follow(ends, [...passes, ...first], hidden);
 	j.priority = through.flatMap(({ from, to }) => (to && from < to ? [[from, to]] : []));
 	if (!j.priority.length) j.priority = priorityPairs(mouths, j.connections);
 	return j;
 }
 
+// A lane with somewhere else to go does not turn back round the median, unless
+// its own road goes round: half a ring, say.
+function withoutBacktracking(
+	ends: EndInfo[],
+	connections: Connection[],
+	through: { from: string; to?: string }[]
+) {
+	const out = new Map(ends.map((e) => [e.key, e.frame.out]));
+	const back = (c: Connection) => {
+		const [from, to] = [endKey(c.from), endKey(c.to)];
+		const [a, b] = [out.get(from), out.get(to)];
+		if (!a || !b || from === to || dot(a, b) <= 0.7) return false;
+		return !through.some((t) => t.from === from && t.to === to);
+	};
+	const onward = new Set(connections.filter((c) => !back(c)).map((c) => laneKey(c.from)));
+	return connections.filter((c) => !back(c) || !onward.has(laneKey(c.from)));
+}
+
+// The left curb of a road on its way in at one end of a junction, through the
+// hidden roads it enters at `via`, and out at another.
+function curbRound(from: string, via: EndRef[], to: string, roadsById: Map<string, Road>) {
+	const refs = [from, ...via.map(endKey), to].map((key) => {
+		const [road, end] = key.split(':');
+		return { road: roadsById.get(road)!, start: end === 'start' };
+	});
+	return refs.flatMap(({ road, start }, i): Pt[] => {
+		const { curve, from: near, length } = road.path;
+		const far = near + length;
+		const node = start ? 0 : curve.length;
+		const mouth = start ? near : far;
+		const [s0, s1] =
+			i === 0 ? [mouth, node] : i === refs.length - 1 ? [node, mouth] : [node, curve.length - node];
+		const whole = { ...road, path: { curve, from: 0, length: curve.length } };
+		whole.offset -= (road.lean ?? 0) * near;
+		const steps = Math.ceil(Math.abs(s1 - s0));
+		// The ends of two roads can lap where they meet. Leave both out.
+		return Array.from({ length: Math.max(0, steps - 1) }, (_, k) => {
+			const s = s0 + ((s1 - s0) * (k + 1)) / steps;
+			const f = frameAt(whole.path, s);
+			const spans = crossSection(whole, s).filter((sp) => isRoadway(sp.lane));
+			const left = s1 > s0 ? spans[0].left : spans[spans.length - 1].right;
+			return offsetPoint(f.p, f.n, left);
+		});
+	});
+}
+
 // Follow each road in through hidden ones, by the pairs of ends that carry on
-// into each other: `at` is where it stops, and `to` the end it leaves by.
+// into each other: `at` is where it stops, `to` the end it leaves by, and `via`
+// where it enters each on the way.
 function follow(ends: EndRef[], pairs: EndRef[][], hidden: Set<string>) {
 	const across = new Map<string, EndRef>();
 	for (const [a, b] of pairs) across.set(endKey(a), b).set(endKey(b), a);
@@ -233,10 +293,12 @@ function follow(ends: EndRef[], pairs: EndRef[][], hidden: Set<string>) {
 		const from = endKey(end);
 		let at = from;
 		let to = across.get(at);
+		const via: EndRef[] = [];
 		for (let i = 0; to && hidden.has(to.road) && i < hidden.size; i++) {
+			via.push(to);
 			at = endKey({ road: to.road, end: to.end === 'start' ? 'end' : 'start' });
 			to = across.get(at);
 		}
-		return { from, at, to: to && !hidden.has(to.road) ? endKey(to) : undefined };
+		return { from, at, via, to: to && !hidden.has(to.road) ? endKey(to) : undefined };
 	});
 }

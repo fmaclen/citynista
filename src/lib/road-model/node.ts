@@ -200,7 +200,7 @@ export function describeJunction(
 	let asphalt: Paths;
 	let hasSeams = false;
 	if (sides) {
-		const lanes = lanesAcross(ends, sides, routes, faults);
+		const lanes = lanesAcross(junction, ends, sides, routes, faults);
 		hasSeams = lanes.seams.length > 0;
 		const outlines = outlinesAcross(lanes.between);
 		asphalt = union([...outlines.polygons, ...lanes.seams].map(toPath));
@@ -208,7 +208,12 @@ export function describeJunction(
 	} else {
 		// Footpaths crossing a bend leave the two street curbs on their through curves.
 		const streets = ends.filter((e) => e.roadway);
-		const whole = outlineOf(ends, streets.length === 2 ? [[streets[0]], [streets[1]]] : null);
+		const whole = outlineOf(
+			ends,
+			streets.length === 2 ? [[streets[0]], [streets[1]]] : null,
+			undefined,
+			junction.curbs
+		);
 		asphalt = whole.polygon.length >= 3 ? union([toPath(whole.polygon)]) : [];
 		across = uncurbed
 			? {
@@ -440,6 +445,7 @@ function deckEdges(a: EndInfo, b: EndInfo, joined: Set<LaneEnd>, faults: Pt[]) {
 
 // Connect corresponding lane edges first. Clip overlapping bands before assigning the remaining pavement.
 function lanesAcross(
+	junction: Junction,
 	ends: EndInfo[],
 	sides: [EndInfo[], EndInfo[]],
 	routes: Route[],
@@ -573,7 +579,13 @@ function lanesAcross(
 			surfaces.push(...deckEdges(a, b, lanes, faults));
 	}
 
-	const signs: Sign[] = [];
+	const controlled = (e: EndInfo) => (junction.control[e.key] ?? 'none') !== 'none';
+	const { signs, approaches, setbackOf } = approachesOf(
+		junction,
+		ends.filter(controlled),
+		[],
+		new Map()
+	);
 	for (const e of ends)
 		for (const l of e.lanes) {
 			if (!isTravel(l.lane) || l.flow !== 'in' || driven.some((r) => r.curve.from === l)) continue;
@@ -596,8 +608,12 @@ function lanesAcross(
 		markings: lines.flatMap(clear),
 		signs,
 		crossings,
-		approaches: [],
-		cut: () => ({ carried: true, linesOn: false, setback: 0 }),
+		approaches,
+		cut: (e) => ({
+			carried: !controlled(e),
+			linesOn: false,
+			setback: controlled(e) ? setbackOf(e) : 0
+		}),
 		between: [...between.values()],
 		seams
 	};

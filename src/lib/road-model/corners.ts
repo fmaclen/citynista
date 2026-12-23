@@ -1,16 +1,6 @@
 import { getQuadraticBezierPoint } from '../geometry/bezier';
 import type { Band } from './carry';
-import {
-	fromPath,
-	inside,
-	intersect,
-	offset,
-	type Paths,
-	subtract,
-	toPath,
-	toRings,
-	union
-} from './clip';
+import { fromPath, intersect, offset, type Paths, subtract, toPath, toRings, union } from './clip';
 import type { Crossing } from './description';
 import { type EndInfo, type LaneEnd, laneEndOf, lateral } from './ends';
 import { bars, curveBetween, dedupe, dist, dot, neg, offsetPoint } from './geometry';
@@ -73,16 +63,6 @@ export function densify(pts: Pt[], step: number) {
 			out.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
 	}
 	return dedupe(out);
-}
-
-// Which side of a curb line is outside the asphalt: +1 for the left normal.
-function outwardSide(pts: Pt[], asphalt: Paths) {
-	const i = Math.floor(pts.length / 2);
-	const a = pts[Math.max(0, i - 1)];
-	const b = pts[Math.min(pts.length - 1, i + 1)];
-	const l = dist(a, b) || 1;
-	const probe = { x: pts[i].x - ((b.y - a.y) / l) * 0.3, y: pts[i].y + ((b.x - a.x) / l) * 0.3 };
-	return inside(asphalt, probe) ? -1 : 1;
 }
 
 function outerEdge(end: EndInfo, walk: LaneEnd, curb: Pt) {
@@ -367,7 +347,12 @@ export function cornersOf(
 				0.5
 			);
 		const curb = curbLine(chain.pts);
-		const outward = outwardSide(curb, asphalt);
+		const [ra, rb] = [neg(ea.end.frame.run), neg(eb.end.frame.run)];
+		// The curb line's left or right, whichever the sidewalk it leaves lies on.
+		const beside = outerEdge(ea.end, ea.lane, ca.leave);
+		const outward = Math.sign(
+			dot({ x: -ra.y, y: ra.x }, { x: beside.x - ca.leave.x, y: beside.y - ca.leave.y })
+		);
 		// A crossing between aligned sidewalks should stay straight even at a skewed mouth.
 		const span = dist(ca.leave, cb.arrive) || 1;
 		const on = { x: (cb.arrive.x - ca.leave.x) / span, y: (cb.arrive.y - ca.leave.y) / span };
@@ -388,7 +373,6 @@ export function cornersOf(
 			: chain.pts;
 		const pts = straight ? curbLine(run) : curb;
 		const square: [Pt, Pt] = [ea.end.frame.n, eb.end.frame.n];
-		const [ra, rb] = [neg(ea.end.frame.run), neg(eb.end.frame.run)];
 		// Metres along per metre of width (blendAlong): one over the tangent of
 		// half the turn from one road's curb to the other's.
 		const along = (1 - dot(ra, rb)) / Math.max(Math.abs(ra.x * rb.y - ra.y * rb.x), 1e-3);

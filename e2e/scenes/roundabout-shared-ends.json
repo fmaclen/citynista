@@ -1,0 +1,498 @@
+{
+	"nodes": [
+		{ "id": "node-0", "x": 12.346, "y": 0.0 },
+		{
+			"id": "node-1",
+			"x": 8.73,
+			"y": -8.73,
+			"junction": {
+				"sides": {
+					"segment-9": { "road": "segment-1", "side": "right" },
+					"segment-19": { "road": "segment-0", "side": "left" }
+				}
+			}
+		},
+		{ "id": "node-2", "x": 0.0, "y": -12.346 },
+		{
+			"id": "node-3",
+			"x": -8.73,
+			"y": -8.73,
+			"junction": {
+				"sides": {
+					"segment-13": { "road": "segment-2", "side": "left" },
+					"segment-18": { "road": "segment-3", "side": "right" }
+				}
+			}
+		},
+		{ "id": "node-4", "x": -12.346, "y": 0.0 },
+		{
+			"id": "node-5",
+			"x": -8.73,
+			"y": 8.73,
+			"junction": {
+				"sides": {
+					"segment-12": { "road": "segment-5", "side": "right" },
+					"segment-16": { "road": "segment-4", "side": "left" }
+				}
+			}
+		},
+		{ "id": "node-6", "x": 0.0, "y": 12.346 },
+		{
+			"id": "node-7",
+			"x": 8.73,
+			"y": 8.73,
+			"junction": {
+				"sides": {
+					"segment-10": { "road": "segment-6", "side": "left" },
+					"segment-15": { "road": "segment-7", "side": "right" }
+				}
+			}
+		},
+		{ "id": "node-8", "x": 79.861, "y": 0.0 },
+		{
+			"id": "node-9",
+			"x": 33.951,
+			"y": 0.0,
+			"junction": {
+				"sides": {
+					"segment-9": { "road": "segment-8", "side": "left" },
+					"segment-10": { "road": "segment-8", "side": "right" }
+				}
+			}
+		},
+		{ "id": "node-10", "x": -80.054, "y": 0.0 },
+		{
+			"id": "node-11",
+			"x": -34.144,
+			"y": 0.0,
+			"junction": {
+				"sides": {
+					"segment-12": { "road": "segment-11", "side": "left" },
+					"segment-13": { "road": "segment-11", "side": "right" }
+				}
+			}
+		},
+		{ "id": "node-12", "x": 0.0, "y": 57.857 },
+		{
+			"id": "node-13",
+			"x": 0.0,
+			"y": 33.946,
+			"junction": {
+				"sides": {
+					"segment-15": { "road": "segment-14", "side": "left" },
+					"segment-16": { "road": "segment-14", "side": "right" }
+				}
+			}
+		},
+		{ "id": "node-14", "x": 0.0, "y": -58.076 },
+		{
+			"id": "node-15",
+			"x": 0.0,
+			"y": -34.148,
+			"junction": {
+				"sides": {
+					"segment-18": { "road": "segment-17", "side": "left" },
+					"segment-19": { "road": "segment-17", "side": "right" }
+				}
+			}
+		}
+	],
+	"segments": [
+		{
+			"id": "segment-0",
+			"startNodeId": "node-0",
+			"endNodeId": "node-1",
+			"controlX": 12.346,
+			"controlY": -5.114,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-1",
+			"startNodeId": "node-1",
+			"endNodeId": "node-2",
+			"controlX": 5.114,
+			"controlY": -12.346,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-2",
+			"startNodeId": "node-2",
+			"endNodeId": "node-3",
+			"controlX": -5.114,
+			"controlY": -12.346,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-3",
+			"startNodeId": "node-3",
+			"endNodeId": "node-4",
+			"controlX": -12.346,
+			"controlY": -5.114,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-4",
+			"startNodeId": "node-4",
+			"endNodeId": "node-5",
+			"controlX": -12.346,
+			"controlY": 5.114,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-5",
+			"startNodeId": "node-5",
+			"endNodeId": "node-6",
+			"controlX": -5.114,
+			"controlY": 12.346,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-6",
+			"startNodeId": "node-6",
+			"endNodeId": "node-7",
+			"controlX": 5.114,
+			"controlY": 12.346,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-7",
+			"startNodeId": "node-7",
+			"endNodeId": "node-0",
+			"controlX": 12.346,
+			"controlY": 5.114,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-8",
+			"startNodeId": "node-8",
+			"endNodeId": "node-9",
+			"lanes": [
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l0"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l1"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l2"
+				},
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l3"
+				}
+			]
+		},
+		{
+			"id": "segment-9",
+			"startNodeId": "node-9",
+			"endNodeId": "node-1",
+			"controlX": 19.934,
+			"controlY": -4.225,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-10",
+			"startNodeId": "node-9",
+			"endNodeId": "node-7",
+			"controlX": 19.934,
+			"controlY": 4.225,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-11",
+			"startNodeId": "node-10",
+			"endNodeId": "node-11",
+			"lanes": [
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l0"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l1"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l2"
+				},
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l3"
+				}
+			]
+		},
+		{
+			"id": "segment-12",
+			"startNodeId": "node-11",
+			"endNodeId": "node-5",
+			"controlX": -19.934,
+			"controlY": 4.225,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-13",
+			"startNodeId": "node-11",
+			"endNodeId": "node-3",
+			"controlX": -19.934,
+			"controlY": -4.225,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-14",
+			"startNodeId": "node-12",
+			"endNodeId": "node-13",
+			"lanes": [
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l0"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l1"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l2"
+				},
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l3"
+				}
+			]
+		},
+		{
+			"id": "segment-15",
+			"startNodeId": "node-13",
+			"endNodeId": "node-7",
+			"controlX": 4.225,
+			"controlY": 19.934,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-16",
+			"startNodeId": "node-13",
+			"endNodeId": "node-5",
+			"controlX": -4.225,
+			"controlY": 19.934,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-17",
+			"startNodeId": "node-14",
+			"endNodeId": "node-15",
+			"lanes": [
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l0"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l1"
+				},
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l2"
+				},
+				{
+					"role": "pedestrian",
+					"material": "concrete",
+					"width": 2,
+					"direction": "bidirectional",
+					"id": "l3"
+				}
+			]
+		},
+		{
+			"id": "segment-18",
+			"startNodeId": "node-15",
+			"endNodeId": "node-3",
+			"controlX": -4.225,
+			"controlY": -19.934,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "forward",
+					"id": "l0"
+				}
+			]
+		},
+		{
+			"id": "segment-19",
+			"startNodeId": "node-15",
+			"endNodeId": "node-1",
+			"controlX": 4.225,
+			"controlY": -19.934,
+			"lanes": [
+				{
+					"role": "vehicle",
+					"material": "asphalt",
+					"width": 3.5,
+					"direction": "backward",
+					"id": "l0"
+				}
+			]
+		}
+	]
+}

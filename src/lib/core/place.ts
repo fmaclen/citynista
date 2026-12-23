@@ -5,6 +5,7 @@ import {
 	crossingsAtEnd
 } from '../road-model/approach';
 
+import type { Onward } from '../road-model/connect';
 import { defaultCrossings, solveJunction, SHORT_LINK } from '../road-model/defaults';
 import { endsOf } from '../road-model/ends';
 import { crossSection, dot, frameAt, offsetPoint, TAPER } from '../road-model/geometry';
@@ -14,6 +15,7 @@ import {
 	type End,
 	endKey,
 	type Junction,
+	laneKey,
 	type Place,
 	type Pt,
 	type Road
@@ -36,7 +38,7 @@ import {
 import type { Drawn, ShownCrosswalk, Span } from './road-line';
 import { curveOf, distanceAt, headingFrom, station, pointAt, STEPS } from '../geometry/alignment';
 import { crosswalkDepth, gapBetween, leastDepth, metWidths, sameCrossing } from './crosswalks';
-import { type Arm, linkSetbacks, reaches, taperFor } from './setbacks';
+import { type Arm, linkSetbacks, partedAt, reaches, taperFor } from './setbacks';
 import type { Control, JunctionCrossing, JunctionData } from './types';
 
 type Crossings = NonNullable<Road['crossings']>;
@@ -65,7 +67,10 @@ function trim(source: Road, from: number, back: number): Road {
 const ROAD_LEFT = 5;
 // Roads parting at both ends of a short one may leave it only this much.
 const LEAST_LEFT = 1;
-// A shorter piece of road goes into the junction beside it.
+// A road between two junctions no longer than this crosses a median.
+const MEDIAN = 40;
+// A shorter piece of road goes into the junction beside it. One with a sign at
+// its end needs room for the crossing and the line it stops at.
 const PIECE = 0.5;
 
 // Read a continuation in the same direction on both sides of its node.
@@ -132,13 +137,31 @@ function share(length: number, near: Ask, far: Ask) {
 	return [near, far].map(({ stop, clear }) => clear * k + (stop - clear * k) * t);
 }
 
+// Note the headings each lane of a run can take at the junction it leads to,
+// by the lane where the run starts.
+function leadOn(onward: Onward, { arms }: Run, there: Junction, exits: Arm[]) {
+	const [first, last] = [arms[0], arms[arms.length - 1]];
+	const { lanes } = first.segment;
+	const end = opposite(last.end);
+	for (const { from, to } of there.connections) {
+		if (from.road !== last.segment.id || from.end !== end) continue;
+		const out = exits.find((a) => a.segment.id === to.road && a.end === to.end)?.out;
+		const i = last.segment.lanes.findIndex((l) => l.id === from.lane);
+		const lane = lanes[first.end === last.end ? i : lanes.length - 1 - i];
+		if (!out || !lane) continue;
+		const key = laneKey({ road: first.segment.id, end: first.end, lane: lane.id });
+		onward.set(key, [...(onward.get(key) ?? []), out]);
+	}
+}
+
 // Lay two junctions' reaches along the road between them. A node within either,
 // or too near it to leave a piece of road between, goes into that junction.
 // Returns the roads still drawn, from the first to before the second.
 function cover(
 	{ arms, length }: Run,
 	[near, far]: number[],
-	trims: Map<Segment, Record<End, number>>
+	trims: Map<Segment, Record<End, number>>,
+	least: number[]
 ): [number, number] {
 	const count = arms.length;
 	if (count === 1) {
@@ -153,12 +176,12 @@ function cover(
 	let [first, past] = [0, count];
 	for (let i = 1; i < count && at[i] <= middle; i++) {
 		const { segment, end } = arms[i - 1];
-		if (at[i] - trims.get(segment)![opposite(end)] - near >= PIECE) break;
+		if (at[i] - trims.get(segment)![opposite(end)] - near >= least[0]) break;
 		[first, near] = [i, Math.max(near, at[i])];
 	}
 	for (let i = count - 1; i > first && at[i] > middle; i--) {
 		const { segment, end } = arms[i];
-		if (length - at[i] - trims.get(segment)![end] - far >= PIECE) break;
+		if (length - at[i] - trims.get(segment)![end] - far >= least[1]) break;
 		[past, far] = [i, Math.max(far, length - at[i])];
 	}
 	arms.forEach((a, i) => {
@@ -197,9 +220,10 @@ function wayOf(arm: Arm, lead: Arm, hosts: Arm[]) {
 // Keep the seam and any crossing over a sidewalk inside the junction.
 function clearOf(groups: [Arm[], Arm[]], attached: NonNullable<JunctionData['sides']>) {
 	const hosts = groups.flat().filter((a) => !attached[a.segment.id]);
-	if (!groups.every((g) => g.some((a) => hosts.includes(a)))) return [0, 0];
-	return groups.map((group) => {
-		let reach = 0;
+	const parted = groups.map((group) => partedAt(group.filter((a) => !hosts.includes(a))));
+	if (!groups.every((g) => g.some((a) => hosts.includes(a)))) return parted;
+	return groups.map((group, k) => {
+		let reach = parted[k];
 		for (const arm of group) {
 			if (hosts.includes(arm)) continue;
 			const { curve, end } = arm;
@@ -261,6 +285,8 @@ function linkGroups(arms: Arm[], sides: JunctionData['sides']): [Arm[], Arm[]] |
 	if (!arms.some(attached)) return null;
 	const mains = arms.filter((a) => !attached(a));
 	if (mains.length > 2) return null;
+	// A road that crosses the one the others attach to does not carry it on.
+	if (mains.length === 2 && dot(mains[0].out, mains[1].out) > -0.8) return null;
 	const lead = mains[0] ?? arms[0];
 	const hosts = mains.length ? mains : [lead];
 	const a = arms.filter(
@@ -277,7 +303,8 @@ function junctionOf(
 	arms: Arm[],
 	stored: JunctionData | undefined,
 	roadsById: Map<string, Road>,
-	groups?: [Arm[], Arm[]]
+	groups?: [Arm[], Arm[]] | null,
+	onward?: Onward
 ) {
 	const ends = arms.map((a) => ({ road: a.segment.id, end: a.end }));
 	const junction: Junction = {
@@ -302,7 +329,7 @@ function junctionOf(
 		}
 	}
 	const info = endsOf(junction, roadsById);
-	return { junction: solveJunction(junction, info, stored), info };
+	return { junction: solveJunction(junction, info, stored, onward), info };
 }
 
 export interface Derived extends Drawn {
@@ -361,6 +388,8 @@ export class Network {
 		string,
 		{ key: string; junction: Junction; defaults: NodeCrossing[] }
 	>();
+	// Each junction read on its own, before looking across a median.
+	private soloCache: typeof this.junctionCache = new Map();
 	private sources = new WeakMap<Segment, Road>();
 	private crossingCache = new Map<
 		string,
@@ -381,7 +410,7 @@ export class Network {
 			plain: boolean;
 			runs: Run[];
 			reach: Reach[];
-			crossed?: Set<string>;
+			painted?: { crossed: Set<string>; signed: Set<string> };
 		}
 	>();
 	private version = 0;
@@ -633,17 +662,21 @@ export class Network {
 		}
 		this.measured = measured;
 
-		// The arms where a junction shows a crossing, which lies on their own road.
-		const crossed = (id: string) => {
+		// The roads on which a junction shows a crossing or a sign.
+		const painted = (id: string) => {
 			const entry = measured.get(id);
 			if (!entry || entry.groups) return;
-			if (!entry.crossed) {
+			if (!entry.painted) {
 				const stored = graph.nodes.get(id)!.junction;
 				const { junction, info } = junctionOf(id, entry.arms, stored, whole);
 				const list = crossingList(defaultCrossings(junction, info), stored?.crossings);
-				entry.crossed = new Set(list.flatMap((c) => (c.on ? c.road : [])));
+				const signed = info.filter((e) => (junction.control[e.key] ?? 'none') !== 'none');
+				entry.painted = {
+					crossed: new Set(list.flatMap((c) => (c.on ? c.road : []))),
+					signed: new Set(signed.map((e) => e.ref.road))
+				};
 			}
-			return entry.crossed;
+			return entry.painted;
 		};
 		const plain = new Map<string, Arm[]>();
 		const junctionEntries = [];
@@ -652,7 +685,8 @@ export class Network {
 			else if (
 				carries &&
 				!arms.some(
-					(a) => graph.anchors.on(a.segment.id).length || crossed(farNode(a))?.has(a.segment.id)
+					(a) =>
+						graph.anchors.on(a.segment.id).length || painted(farNode(a))?.crossed.has(a.segment.id)
 				)
 			)
 				plain.set(id, arms);
@@ -768,15 +802,20 @@ export class Network {
 				};
 				const near = ask(run.arms[0], run.arms[0].end, reach[i]);
 				const ends = share(run.length, near, ask(last, opposite(last.end), theirs));
+				const nodes = [
+					farNode({ ...run.arms[0], end: opposite(run.arms[0].end) }),
+					...run.arms.map(farNode)
+				];
+				const least = [run.arms[0], last].map((arm, k) =>
+					run.arms.length > 1 && painted(nodes[k && nodes.length - 1])?.signed.has(arm.segment.id)
+						? APPROACH_PAINT
+						: PIECE
+				);
 				const stretch = {
 					roads: run.arms.map((a) => a.segment.id),
-					nodes: [
-						farNode({ ...run.arms[0], end: opposite(run.arms[0].end) }),
-						...run.arms.map(farNode)
-					],
-					drawn: cover(run, ends, trims),
-					left: run.length - ends[0] - ends[1],
-					apart: !!theirs?.beside && reach[i].beside
+					nodes,
+					drawn: cover(run, ends, trims, least),
+					left: run.length - ends[0] - ends[1]
 				};
 				for (const a of run.arms) stretches.set(a.segment, stretch);
 			}
@@ -804,8 +843,7 @@ export class Network {
 					roads: [segment.id],
 					nodes: [a, b],
 					drawn: [0, 1],
-					left: curve.length - d0 - d1,
-					apart: !!(measured.get(a)?.plain || measured.get(b)?.plain)
+					left: curve.length - d0 - d1
 				});
 			}
 			const road = trim(source, d0, d1);
@@ -814,22 +852,45 @@ export class Network {
 		}
 		const junctions = new Map<string, Junction>();
 		const junctionKeys = new Map<string, string>();
+		const solve = (cache: typeof this.junctionCache, id: string, key: string, onward?: Onward) => {
+			let cached = cache.get(id);
+			if (cached?.key !== key) {
+				const stored = graph.nodes.get(id)!.junction;
+				const { arms } = measured.get(id)!;
+				const { junction, info } = junctionOf(id, arms, stored, roadsById, null, onward);
+				cached = { key, junction, defaults: defaultCrossings(junction, info) };
+				cache.set(id, cached);
+			}
+			return cached.junction;
+		};
 		for (const [nodeId, { arms }] of measured) {
 			const stored = graph.nodes.get(nodeId)!.junction;
 			const key = `${arms.map((a) => roadsById.get(a.segment.id)!.key).join()}|${this.json(stored)}`;
 			junctionKeys.set(nodeId, key);
-			let junction = linked.get(nodeId);
-			if (!junction) {
-				let cached = this.junctionCache.get(nodeId);
-				if (cached?.key !== key) {
-					const { junction, info } = junctionOf(nodeId, arms, stored, roadsById);
-					cached = { key, junction, defaults: defaultCrossings(junction, info) };
-					this.junctionCache.set(nodeId, cached);
-				}
-				junction = cached.junction;
-			}
-			junctions.set(nodeId, junction);
+			junctions.set(nodeId, linked.get(nodeId) ?? solve(this.soloCache, nodeId, key));
 		}
+		// Across a median the lanes a turn should take depend on where they lead
+		// beyond it, which the far junction decides without looking back.
+		const solo = new Map(junctions);
+		for (const [nodeId, { groups, runs }] of measured) {
+			if (groups) continue;
+			const across = runs.filter(
+				({ length, to }) => length < MEDIAN && !links.has(to) && solo.has(to)
+			);
+			if (!across.length) {
+				this.junctionCache.set(nodeId, this.soloCache.get(nodeId)!);
+				continue;
+			}
+			const onward: Onward = new Map();
+			for (const run of across) leadOn(onward, run, solo.get(run.to)!, measured.get(run.to)!.arms);
+			const key = [nodeId, ...across.map((run) => run.to)]
+				.map((id) => this.soloCache.get(id)!.key)
+				.join('>');
+			junctions.set(nodeId, solve(this.junctionCache, nodeId, key, onward));
+			junctionKeys.set(nodeId, key);
+		}
+		for (const id of [...this.soloCache.keys()])
+			if (!measured.has(id) || links.has(id)) this.soloCache.delete(id);
 		for (const id of [...this.junctionCache.keys()])
 			if (!measured.has(id) || links.has(id)) this.junctionCache.delete(id);
 		for (const id of [...this.linkCache.keys()]) if (!links.has(id)) this.linkCache.delete(id);
