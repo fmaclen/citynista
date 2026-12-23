@@ -3,7 +3,8 @@
 import { bounds, overlaps, type Box } from '../geometry/bounds';
 import { intersect, offset, toPath, union, type Paths } from './clip';
 import { connectionKey, cornerConnections, priorityPairs } from './defaults';
-import { endsOf } from './ends';
+import { type EndInfo, endsOf } from './ends';
+import { dot, offsetPoint } from './geometry';
 import { outlineOf } from './outline';
 import {
 	endKey,
@@ -20,6 +21,8 @@ const MERGE_GAP = 2.5;
 const SEARCH = 30;
 // Nodes where a road only carries on draw as one when this close.
 const SPECK = 1;
+// Two roads may still lap this much where they part.
+const PARTED = 0.5;
 // The longest road that can be left inside a merged junction.
 const INSIDE = 10;
 
@@ -69,7 +72,7 @@ export function effectiveJunctions(
 			a &&
 			b &&
 			a !== b &&
-			!apart &&
+			!(apart && islandBetween(a, b, roads, roadsById)) &&
 			left < SEARCH &&
 			(left < MERGE_GAP ||
 				memo(
@@ -119,6 +122,32 @@ export function effectiveJunctions(
 		});
 	}
 	return { junctions: out, hidden };
+}
+
+// Roads leaning toward the one between two junctions shut in an island if they
+// do so from the same side of it and have parted from it by where they start.
+function islandBetween(a: Junction, b: Junction, roads: string[], roadsById: Map<string, Road>) {
+	const parted = (j: Junction, road: string, ahead: 1 | -1) => {
+		const ends = endsOf(j, roadsById);
+		const own = ends.find((e) => e.ref.road === road);
+		if (!own?.roadway) return [];
+		const { out } = own.frame;
+		const side = { x: -out.y, y: out.x };
+		const middle = ({ frame, roadway }: EndInfo) =>
+			offsetPoint(frame.p, frame.n, (roadway!.lo + roadway!.hi) / 2);
+		const half = ({ roadway }: EndInfo) => (roadway!.hi - roadway!.lo) / 2;
+		const from = middle(own);
+		return ends.flatMap((e) => {
+			const lean = dot(e.frame.out, out);
+			if (e === own || !e.roadway || lean <= 0.2) return [];
+			const at = middle(e);
+			const off = dot({ x: at.x - from.x, y: at.y - from.y }, side);
+			const apart = Math.abs(off) > half(own) + half(e) * lean - PARTED;
+			return apart ? [Math.sign(off) * ahead] : [];
+		});
+	};
+	const to = parted(b, roads[roads.length - 1], -1);
+	return parted(a, roads[0], 1).some((side) => to.includes(side));
 }
 
 function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string, Road>): Junction {
