@@ -45,6 +45,7 @@ import { RoadRenderer } from './rendering/road-renderer';
 import { BuildingRenderer } from './rendering/buildings';
 import { landOf } from './rendering/land';
 import { housesAlong, streets } from './rendering/lots';
+import { SignRenderer } from './rendering/signs';
 import { TreeRenderer } from './rendering/trees';
 import { SelectionRenderer } from './rendering/selection-renderer';
 import { HandleRenderer } from './rendering/handle-renderer';
@@ -141,6 +142,7 @@ export class Editor {
 	roadRenderer!: RoadRenderer;
 	private buildings!: BuildingRenderer;
 	private trees!: TreeRenderer;
+	private signs!: SignRenderer;
 	private shore: Pt[][] = [];
 	private settling: ReturnType<typeof setTimeout> | undefined;
 	private housed = '';
@@ -311,9 +313,11 @@ export class Editor {
 		this.roadRenderer = new RoadRenderer(scene);
 		this.buildings = new BuildingRenderer(scene);
 		this.trees = new TreeRenderer(scene);
-		this.sceneManager.beforeFrame.add(() =>
-			this.trees.detail(this.sceneManager.camera, container.clientHeight)
-		);
+		this.signs = new SignRenderer(scene);
+		this.sceneManager.beforeFrame.add((worldPerPixel) => {
+			this.trees.detail(this.sceneManager.camera, container.clientHeight);
+			this.signs.detail(worldPerPixel);
+		});
 		this.selectionRenderer = new SelectionRenderer(
 			this.graph,
 			scene,
@@ -776,7 +780,8 @@ export class Editor {
 
 	toggleSurroundings() {
 		this.surroundings = !this.surroundings;
-		this.buildings.group.visible = this.trees.group.visible = this.surroundings;
+		for (const { group } of [this.buildings, this.trees, this.signs])
+			group.visible = this.surroundings;
 		remember(SURROUNDINGS_KEY, this.surroundings ? '1' : '0');
 		this.sceneManager.invalidate();
 	}
@@ -877,6 +882,7 @@ export class Editor {
 		this.graphRevision++;
 		this.sceneManager.invalidate();
 		this.roadRenderer.update(this.graph);
+		this.signs.update(this.roadRenderer.scene!);
 		if (this.housed) {
 			this.buildings.makeWay(this.roadRenderer.scene!);
 			this.trees.update(this.roadRenderer.scene!);
@@ -1424,6 +1430,7 @@ export class Editor {
 		clearTimeout(this.settling);
 		this.buildings?.destroy();
 		this.trees?.destroy();
+		this.signs?.destroy();
 		this.sceneManager?.dispose();
 	}
 }
