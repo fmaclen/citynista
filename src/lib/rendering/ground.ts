@@ -18,6 +18,8 @@ import { COLOURS, SCENE } from './road-palette';
 // edge once the camera tilts.
 const DEPTH = 200;
 const WATER_LEVEL = -0.9;
+// Before anything painted on it.
+const FIRST = -100;
 const SHORE = 3;
 
 const square = (size: number): Pt[] => {
@@ -103,6 +105,7 @@ export class Ground {
 		);
 		surface.position.y = WATER_LEVEL;
 		surface.receiveShadow = true;
+		surface.renderOrder = FIRST;
 		this.group.add(surface);
 	}
 
@@ -111,6 +114,7 @@ export class Ground {
 		geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
 		const mesh = new THREE.Mesh(geometry, material);
 		mesh.receiveShadow = true;
+		mesh.renderOrder = FIRST;
 		this.group.add(mesh);
 	}
 

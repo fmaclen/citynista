@@ -18,6 +18,10 @@
 //     node(w.roads)[highway~"^(traffic_signals|stop|give_way)$"];
 //     wr[building](area.inside);
 //     wr[building](around.town:150);
+//     wr[amenity=parking](area.inside);
+//     wr[amenity=parking](around.town:150);
+//     wr[leisure~"^(swimming_pool|pitch)$"](area.inside);
+//     wr[leisure~"^(swimming_pool|pitch)$"](around.town:150);
 //   );
 //   out body geom;
 //   (
@@ -44,6 +48,7 @@ import type {
 	NodeData,
 	SegmentData
 } from '../src/lib/core/types';
+import { curveOf, station } from '../src/lib/geometry/alignment';
 import { lateral, turnFrom } from '../src/lib/road-model/connect';
 import { connectionKey } from '../src/lib/road-model/defaults';
 import { type EndInfo, endsOf, type LaneEnd } from '../src/lib/road-model/ends';
@@ -793,6 +798,21 @@ export function roadWays(elements: OsmElement[]) {
 		.sort((a, b) => a.id - b.id);
 }
 
+// The streets as they are drawn: the middle of each, and half its width.
+function streetLines({ nodes, segments }: GraphData) {
+	const at = new Map(nodes.map((n) => [n.id, n]));
+	return segments.map((road) => {
+		const shift = { offsetStart: road.offsetStart ?? 0, offsetEnd: road.offsetEnd ?? 0 };
+		const curve = curveOf(road, at.get(road.startNodeId)!, at.get(road.endNodeId)!);
+		const steps = curve.c ? 12 : 1;
+		const line = Array.from(
+			{ length: steps + 1 },
+			(_, i) => station(shift, curve, i / steps).point
+		);
+		return { line, half: getTotalWidth(road.lanes) / 2 };
+	});
+}
+
 export function importCity(elements: OsmElement[]) {
 	const town = townOf(elements);
 	const project = projection(town);
@@ -828,7 +848,10 @@ export function importCity(elements: OsmElement[]) {
 				t.footway === 'crossing' && t.crossing !== 'unmarked' && t['crossing:markings'] !== 'no'
 		)
 	);
-	return { graph, scenery: sceneryFrom(elements, project, WORLD / 2, region.inRegion) };
+	return {
+		graph,
+		scenery: sceneryFrom(elements, project, WORLD / 2, region.inRegion, streetLines(graph))
+	};
 }
 
 if (import.meta.main) {
@@ -857,10 +880,13 @@ if (import.meta.main) {
 	writeFileSync(
 		`static/examples/${id}.scenery.json`,
 		`{"credit":"${CREDIT}",\n"water":${list(scenery.water)},\n` +
-			`"parks":${list(scenery.parks)},\n"buildings":${list(scenery.buildings)}}\n`
+			`"parks":${list(scenery.parks)},\n"buildings":${list(scenery.buildings)},\n` +
+			`"paving":{"asphalt":${list(scenery.paving.asphalt)},\n"concrete":${list(scenery.paving.concrete)}},\n` +
+			`"stalls":${list(scenery.stalls)},\n"pools":${list(scenery.pools)},\n"pitches":${list(scenery.pitches)}}\n`
 	);
 	console.log(`${graph.nodes.length} nodes, ${graph.segments.length} segments`);
 	console.log(
-		`${scenery.water.length} bodies of water, ${scenery.parks.length} parks, ${scenery.buildings.length} buildings`
+		`${scenery.water.length} bodies of water, ${scenery.parks.length} parks, ${scenery.buildings.length} buildings, ` +
+			`${scenery.stalls.length} rows of parking, ${scenery.pools.length} pools, ${scenery.pitches.length} pitches`
 	);
 }

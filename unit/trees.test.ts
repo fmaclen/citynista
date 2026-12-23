@@ -7,7 +7,13 @@ import { createLanesFrom } from '../src/lib/core/lane-template';
 import { TreeRenderer, type Land } from '../src/lib/rendering/trees';
 import { liveShape, neighbourhood } from './model';
 
-const dry: Land = { wet: () => false, wooded: () => false, built: () => false, houses: [] };
+const dry: Land = {
+	bare: () => false,
+	wooded: () => false,
+	woods: [],
+	built: () => false,
+	houses: []
+};
 
 const drawings = new Map<Graph, RoadRenderer>();
 const town = liveShape(neighbourhood());
@@ -65,8 +71,8 @@ test('a city always grows the same trees, and an edit replants only the ground a
 	expect(sorted(planted.spots())).toEqual(sorted(plant(graph).spots()));
 });
 
-test('nothing grows in the water', () => {
-	const land = { ...dry, wet: ({ x }: { x: number }) => x < 0 };
+test('nothing grows in the water or through paving', () => {
+	const land = { ...dry, bare: ({ x }: { x: number }) => x < 0 };
 	expect(
 		plant(town, land)
 			.spots()
@@ -124,6 +130,17 @@ test('woods fill where the map has them, and yards get trees that miss the house
 	expect(spots.filter((p) => built(p, 8)).length).toBeGreaterThan(houses.length);
 });
 
+test('woods far from any street are planted too', () => {
+	const box = { x0: 3000, y0: 3000, x1: 3300, y1: 3200 };
+	const wooded = ({ x, y }: { x: number; y: number }) =>
+		x > box.x0 && x < box.x1 && y > box.y0 && y < box.y1;
+	const far = plant(town, { ...dry, wooded, woods: [box] })
+		.spots()
+		.filter((p) => p.x > 2500);
+	expect(far.length).toBeGreaterThan(500);
+	expect(far.every(wooded)).toBe(true);
+});
+
 test('far woods are drawn simpler and thinner, and come back whole up close', () => {
 	const { trees, meshes } = plant(town);
 	const camera = new PerspectiveCamera(45, 16 / 9, 1, 50_000);
@@ -131,12 +148,14 @@ test('far woods are drawn simpler and thinner, and come back whole up close', ()
 		camera.position.set(0, height, 0);
 		trees.detail(camera, 720);
 		return meshes().reduce(
-			(sum, m) => sum + (m.count * m.geometry.getAttribute('position').count) / 3,
+			(sum, m) =>
+				sum + ((m.visible ? 1 : 0) * (m.count * m.geometry.getAttribute('position').count)) / 3,
 			0
 		);
 	};
 	const whole = meshes().reduce((sum, m) => sum + m.count, 0);
-	const [close, wide, map] = [cost(60), cost(600), cost(5000)];
+	const [close, wide, map] = [cost(60), cost(600), cost(3000)];
+	expect(cost(12_000)).toBe(0);
 	expect(wide).toBeLessThan(whole * 40);
 	expect(map).toBeLessThan(wide / 2);
 	expect(cost(60)).toBe(close);

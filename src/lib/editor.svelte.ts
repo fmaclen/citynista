@@ -47,6 +47,7 @@ import { landOf } from './rendering/land';
 import { housesAlong, streets } from './rendering/lots';
 import { SignRenderer } from './rendering/signs';
 import { Unfolding } from './rendering/unfolding';
+import { PavingRenderer } from './rendering/paving';
 import { TreeRenderer } from './rendering/trees';
 import { SelectionRenderer } from './rendering/selection-renderer';
 import { HandleRenderer } from './rendering/handle-renderer';
@@ -146,6 +147,7 @@ export class Editor {
 	private buildings!: BuildingRenderer;
 	private trees!: TreeRenderer;
 	private signs!: SignRenderer;
+	private paving!: PavingRenderer;
 	private shore: Pt[][] = [];
 	private settling: ReturnType<typeof setTimeout> | undefined;
 	// The streets of a large city that has just opened, while it is being drawn.
@@ -323,6 +325,10 @@ export class Editor {
 			this.trees.detail(this.sceneManager.camera, container.clientHeight);
 			this.signs.detail(worldPerPixel);
 		});
+		this.paving = new PavingRenderer(scene);
+		this.sceneManager.beforeFrame.add(() =>
+			this.trees.detail(this.sceneManager.camera, container.clientHeight)
+		);
 		this.selectionRenderer = new SelectionRenderer(
 			this.graph,
 			scene,
@@ -752,6 +758,7 @@ export class Editor {
 		if (id !== this.sceneryId) return;
 		this.scenery = scenery;
 		this.shore = this.sceneManager.ground.update(scenery?.water ?? []);
+		this.paving.update(scenery);
 		this.settle();
 	}
 
@@ -767,7 +774,8 @@ export class Editor {
 			this.buildings.update(houses, streets(drawing));
 			this.buildings.makeWay(drawing);
 			const built = (p: Pt, margin: number) => this.buildings.covers(p, margin);
-			this.trees.settle(landOf(houses, built, this.scenery?.parks, this.shore));
+			const { covers } = this.paving;
+			this.trees.settle(landOf(houses, built, this.scenery?.parks, this.shore, covers));
 		}
 		this.trees.update(drawing);
 		this.sceneManager.invalidate();
@@ -1449,6 +1457,7 @@ export class Editor {
 		this.buildings?.destroy();
 		this.trees?.destroy();
 		this.signs?.destroy();
+		this.paving?.destroy();
 		this.sceneManager?.dispose();
 	}
 }

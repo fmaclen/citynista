@@ -22,14 +22,17 @@ const ROW = { spacing: 13, back: 2.4, corner: 9, lanes: 4 };
 // Lamps stand at the back of the sidewalk, on alternate sides of a street.
 const LAMP = { spacing: 38, back: 0.35, corner: 6 };
 const GROVE = { cell: 62, share: 0.5, clear: 11, spacing: 5.4 };
-const WOOD = { cell: 7.5 };
+const WOOD = { cell: 8.6 };
 // Room for the bank beside a raised road.
 const BANK_ROOM = 9;
 
 // What besides the streets decides where a tree can stand.
 export interface Land {
-	wet(p: Pt): boolean;
+	// Water, or paved.
+	bare(p: Pt): boolean;
 	wooded(p: Pt): boolean;
+	// Boxes round the woods, which are planted however far from a street.
+	woods: Box[];
 	built(p: Pt, margin: number): boolean;
 	// Boxes round the houses, whose yards get trees of their own.
 	houses: Box[];
@@ -41,6 +44,12 @@ const grown = (b: Box, by: number) => ({
 	x1: b.x1 + by,
 	y1: b.y1 + by
 });
+function tilesOf(b: Box) {
+	const keys: string[] = [];
+	for (let i = Math.floor(b.x0 / TILE); i * TILE <= b.x1; i++)
+		for (let j = Math.floor(b.y0 / TILE); j * TILE <= b.y1; j++) keys.push(`${i},${j}`);
+	return keys;
+}
 const distanceTo = (b: Box, { x, y }: Pt) =>
 	Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.y0 - y, 0, y - b.y1));
 
@@ -48,6 +57,8 @@ const distanceTo = (b: Box, { x, y }: Pt) =>
 // be told apart from its neighbours.
 const DETAILED = 26;
 const DISTINCT = 7;
+// Smaller than this they only shimmer. The ground under a wood is tinted for it.
+const VISIBLE = 1.6;
 
 interface Planted {
 	road: Road;
@@ -78,6 +89,7 @@ export class TreeRenderer {
 	private tiles = new Map<string, Tile>();
 	private land: Land | null = null;
 	private yards = new Map<string, Box[]>();
+	private forest = new Set<string>();
 
 	readonly group = new THREE.Group();
 
@@ -89,6 +101,8 @@ export class TreeRenderer {
 		this.clear();
 		this.land = land;
 		this.yards.clear();
+		this.forest.clear();
+		for (const box of land?.woods ?? []) for (const key of tilesOf(box)) this.forest.add(key);
 		for (const house of land?.houses ?? []) {
 			const key = `${Math.floor((house.x0 + house.x1) / 2 / TILE)},${Math.floor((house.y0 + house.y1) / 2 / TILE)}`;
 			const list = this.yards.get(key);
@@ -99,6 +113,11 @@ export class TreeRenderer {
 
 	update(drawing: Drawing) {
 		const stale = new Set<string>();
+		for (const key of this.forest)
+			if (!this.tiles.has(key)) {
+				this.tiles.set(key, { roads: new Set(), stands: [] });
+				stale.add(key);
+			}
 		const forget = (id: string, { tiles }: Planted) => {
 			const known = this.planted.get(id)!;
 			for (const key of tiles) {
@@ -125,21 +144,20 @@ export class TreeRenderer {
 			const box = grown(bounds([a, b, c ?? a]), half);
 			const around = grown(box, REACH);
 			const next: Planted = { road, drawn, box, half, raised, tiles: [] };
-			for (let i = Math.floor(around.x0 / TILE); i <= Math.floor(around.x1 / TILE); i++)
-				for (let j = Math.floor(around.y0 / TILE); j <= Math.floor(around.y1 / TILE); j++) {
-					const key = `${i},${j}`;
-					let tile = this.tiles.get(key);
-					if (!tile) this.tiles.set(key, (tile = { roads: new Set(), stands: [] }));
-					tile.roads.add(next);
-					next.tiles.push(key);
-					stale.add(key);
-				}
+			for (const key of tilesOf(around)) {
+				let tile = this.tiles.get(key);
+				if (!tile) this.tiles.set(key, (tile = { roads: new Set(), stands: [] }));
+				tile.roads.add(next);
+				next.tiles.push(key);
+				stale.add(key);
+			}
 			this.planted.set(id, next);
 		}
 		for (const key of stale) {
 			const tile = this.tiles.get(key)!;
 			this.uproot(tile);
-			if (tile.roads.size) tile.stands = this.stand(this.plant(key, [...tile.roads]));
+			if (tile.roads.size || this.forest.has(key))
+				tile.stands = this.stand(this.plant(key, [...tile.roads]));
 			else this.tiles.delete(key);
 		}
 	}
@@ -153,6 +171,7 @@ export class TreeRenderer {
 				const { center, radius } = mesh.boundingSphere!;
 				const distance = Math.max(1, camera.position.distanceTo(center) - radius);
 				const pixels = (6 * screenHeight) / (across * distance);
+				mesh.visible = pixels > VISIBLE;
 				mesh.geometry = this.geometry[species][pixels > DETAILED ? 'near' : 'far'];
 				mesh.count = Math.ceil(trees * Math.min(1, Math.max(0.3, pixels / DISTINCT)));
 			}
@@ -174,7 +193,7 @@ export class TreeRenderer {
 			}
 			return least;
 		};
-		const open = (p: Pt, room: number) => !land?.wet(p) && !land?.built(p, room);
+		const open = (p: Pt, room: number) => !land?.bare(p) && !land?.built(p, room);
 		const put = (p: Pt, species: Species, size: number, room: number, own?: Planted) => {
 			if (here(p) && open(p, room) && gap(p, CLEAR, own) >= CLEAR)
 				spots.push({ ...p, species, size });

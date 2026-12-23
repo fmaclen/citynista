@@ -178,4 +178,9 @@ test('the drive can be seen from above, and starts at the wall that faces the st
 	expect(seen.length).toBe(5);
 	expect(renderer.covers({ x: seen[2] + 0.5, y: 29 }, 0)).toBe(true);
 	expect(renderer.covers({ x: seen[2] + 0.5, y: -5 }, 0)).toBe(false);
+
+	// One the map already gives a way in has no need of another.
+	renderer.update([building(BOX, 2)], ({ x }) => ({ x, y: 30 }));
+	expect(seen.some((x) => renderer.covers({ x: x + 0.5, y: 20 }, 0))).toBe(false);
+	expect(renderer.covers({ x: 10, y: 5 }, 0)).toBe(true);
 });

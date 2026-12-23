@@ -484,7 +484,14 @@ const cornersOf = ({ x0, y0, x1, y1 }: Box, along: Pt) =>
 		{ x: x0, y: y0 }
 	].map((p) => turned(p, along));
 
-function house(out: Mould, { along, rects, edges }: Plan, eaves: number, at: Pt, street?: Street) {
+function house(
+	out: Mould,
+	{ along, rects, edges }: Plan,
+	eaves: number,
+	at: Pt,
+	street?: Street,
+	served = false
+) {
 	const small = Math.max(...rects.map((r) => Math.min(r.x1 - r.x0, r.y1 - r.y0)));
 	const over = Math.min(EAVES, 0.12 * small);
 	const pitch = 0.37 + 0.09 * chance(at, 1);
@@ -495,7 +502,8 @@ function house(out: Mould, { along, rects, edges }: Plan, eaves: number, at: Pt,
 	const seed = wallSeed(front, at);
 	for (const [k, edge] of edges.entries())
 		out.upright(edge.a, edge.b, edge.n, 0, eaves, small > 5 ? seed(edge, k) : -1);
-	const drive = small > 5 ? driveOf(front, seed(front, edges.indexOf(front)), street) : null;
+	const drive =
+		small > 5 && !served ? driveOf(front, seed(front, edges.indexOf(front)), street) : null;
 	if (drive) {
 		out.paint(pick(DRIVES, chance(at, 6)), 1, Skin.Deck);
 		out.flat(drive[0], drive[1], drive[2], drive[3], 0.05);
@@ -758,7 +766,8 @@ export class BuildingRenderer {
 		scene.add(this.group);
 	}
 
-	// Built when a city opens. With `street`, houses face it and get a drive.
+	// Built when a city opens. With `street`, houses face it and get a drive,
+	// unless the map has one for them already.
 	update(buildings: Building[], street?: Street) {
 		if (buildings === this.buildings) return;
 		this.empty();
@@ -777,10 +786,10 @@ export class BuildingRenderer {
 			const from = [walls.index.length, ground.index.length];
 			const [kind, eaves] = building;
 			const plan = fitPlan(ring);
-			const home = kind === 0;
+			const home = kind !== 1;
 			const { edges, drive } =
 				home && plan
-					? house(walls, plan, eaves, at, street)
+					? house(walls, plan, eaves, at, street, kind === 2)
 					: block(walls, ring, plan, eaves, home, at);
 			contact(ground, edges);
 			const one: Standing = { ring, box, ranges: [], struck: 0 };

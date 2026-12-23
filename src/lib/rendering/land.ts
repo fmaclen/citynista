@@ -1,5 +1,5 @@
 import type { Building, Park } from '../core/types';
-import { extend } from '../geometry/bounds';
+import { bounds, extend } from '../geometry/bounds';
 import type { Pt } from '../road-model/model';
 import type { Land } from './trees';
 
@@ -41,15 +41,18 @@ export function landOf(
 	houses: Building[],
 	built: Land['built'],
 	parks: Park[] = [],
-	shore: Pt[][] = []
+	shore: Pt[][] = [],
+	paved: (p: Pt) => boolean = () => false
 ): Land {
+	const wet = new Region(shore);
 	const woods = parks.filter((park) => park.wooded).flatMap((park) => park.rings);
 	return {
-		wet: new Region(shore).has,
+		bare: (p) => wet.has(p) || paved(p),
 		wooded: new Region(woods).has,
+		woods: woods.map((ring) => bounds(ring)),
 		built,
 		houses: houses
-			.filter(([kind]) => kind === 0)
+			.filter(([kind]) => kind !== 1)
 			.map((house) => {
 				const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
 				for (let i = 2; i < house.length; i += 2)
