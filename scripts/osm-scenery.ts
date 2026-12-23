@@ -249,13 +249,14 @@ function parksOf(elements: OsmElement[], project: Project, half: number, water: 
 }
 
 const LARGER =
-	/^(apartments|church|college|commercial|hospital|hotel|industrial|library|office|public|retail|school|university|warehouse)$/;
+	/^(apartments|church|college|commercial|hospital|hotel|industrial|library|office|public|retail|roof|school|university|warehouse)$/;
 
 export function buildingFrom(t: Tags, ring: Pt[]): Building | null {
 	const path = simplifyPath(toPath(ring.slice(0, -1)), BUILDING_DETAIL * SCALE, true);
 	const size = Math.abs(area(path)) / (SCALE * SCALE);
 	if (path.length < 3 || size < SHED) return null;
-	const kind = LARGER.test(t.building) || size >= HOUSE ? 1 : 0;
+	const trade = t.shop ?? t.office ?? t.amenity;
+	const kind = LARGER.test(t.building) || trade || size >= HOUSE ? 1 : 0;
 	const height = wallHeight(kind, parseFloat(t.height), parseFloat(t['building:levels']));
 	return [
 		kind,
