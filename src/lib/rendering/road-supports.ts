@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Earcut } from 'three/src/extras/Earcut.js';
 import { CLEARANCE, nodeHeight } from '../core/elevation';
 import type { Graph, Segment } from '../core/graph';
-import { nearest } from '../geometry/alignment';
+import { nearest, station } from '../geometry/alignment';
 import { bounds, type Box } from '../geometry/bounds';
 import { nearby } from '../modes/draw-index';
 import { area, fromPath, inset, toPath, union } from '../road-model/clip';
@@ -20,6 +20,8 @@ const DEPTH = 0.85;
 const BANK = 1.5;
 const RAIL = 0.72;
 const SPAN = 28;
+// From the middle of a pier to the nearest traffic.
+const PIER_ROOM = 1.4;
 const threshold = CLEARANCE + PAVING;
 
 type Rim = { edge: Pt; inside: Pt };
@@ -337,8 +339,6 @@ function roadBed(
 		}
 		filled = fill;
 	};
-	const pitch = (to - from) / Math.ceil((to - from) / SPAN);
-	let nextPier = from + pitch / 2;
 	let prev = start;
 	for (let i = first; i < along.length && along[i - 1] < to; i++) {
 		const d = Math.min(to, along[i]);
@@ -356,33 +356,55 @@ function roadBed(
 			span(prev, cut);
 			span(cut, here);
 		} else span(prev, here);
-		while (nextPier <= d) {
-			const at = nextPier;
-			nextPier += pitch;
-			// Keep both ends of the pier cap clear of the abutment.
-			if (
-				elevation(Math.max(0, at - 1.5)) < CLEARANCE ||
-				elevation(Math.min(path.length, at + 1.5)) < CLEARANCE
-			)
-				continue;
-			const support = sample(at, i);
-			// Check the entire cap across the deck. A wide cap parallel to a
-			// crossing can stand much closer than a circle around it suggests.
-			const extent = support.width * 0.39;
-			const steps = Math.ceil(extent);
-			let clear = true;
-			for (let j = -steps; j <= steps; j++) {
-				const p = offsetPoint(support.centre, support.n, (extent * j) / steps);
-				if (clearance(p) < 1.5) {
-					clear = false;
-					break;
-				}
-			}
-			if (clear) pier(model, support);
-		}
 		prev = here;
 	}
 	if (filled !== undefined) finish(prev, atEnd, filled);
+
+	const supportAt = (d: number) => {
+		// Keep both ends of the pier cap clear of the abutment.
+		if (
+			elevation(Math.max(0, d - 1.5)) < CLEARANCE ||
+			elevation(Math.min(path.length, d + 1.5)) < CLEARANCE
+		)
+			return;
+		const support = sample(
+			d,
+			Math.max(
+				1,
+				along.findIndex((s) => s >= d)
+			)
+		);
+		// Check the entire cap across the deck. A wide cap parallel to a
+		// crossing can stand much closer than a circle around it suggests.
+		const extent = support.width * 0.39;
+		const steps = Math.ceil(extent);
+		for (let j = -steps; j <= steps; j++) {
+			const p = offsetPoint(support.centre, support.n, (extent * j) / steps);
+			if (clearance(p) < PIER_ROOM) return;
+		}
+		return support;
+	};
+	// Evenly spaced, each moved along to the nearest free spot if its own is taken.
+	const pitch = (to - from) / Math.ceil((to - from) / SPAN);
+	for (let spot = from + pitch / 2; spot < to; spot += pitch) {
+		let support = supportAt(spot);
+		for (let by = 1; !support && by < 0.4 * pitch; by++)
+			support = supportAt(spot + by) ?? supportAt(spot - by);
+		if (support) pier(model, support);
+	}
+}
+
+// The room round a spot in the median of a road, or nothing if it isn't in one.
+function medianRoom(road: Road, segment: Segment, p: Pt, t: number) {
+	const { point, normal } = station(segment, road.path.curve, t);
+	const across = dot(p, normal) - dot(point, normal);
+	let edge = -segment.totalWidth / 2;
+	for (const [i, { role, width }] of segment.lanes.entries()) {
+		const inside = role === 'buffer' && i > 0 && i < segment.lanes.length - 1;
+		if (inside && across > edge && across < edge + width)
+			return Math.min(across - edge, edge + width - across);
+		edge += width;
+	}
 }
 
 function footprint(road: Road, segment: Segment) {
@@ -414,7 +436,7 @@ function clearanceTo(graph: Graph, others: Road[], nodes: string[]): Clearance {
 				// A highway crossing the deck shouldn't pinch the banks alongside it.
 				const towards = (dot(hit, bank) - dot(p, bank)) / (hit.distance || 1);
 				if (towards > 0) room = Math.min(room, Math.max(0, gap - 0.1) / towards);
-			} else room = Math.min(room, gap);
+			} else room = Math.min(room, (gap < 0 && medianRoom(r, other, p, hit.t)) || gap);
 		}
 		return room;
 	};
