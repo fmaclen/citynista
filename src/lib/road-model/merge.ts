@@ -40,8 +40,7 @@ export interface Stretch {
 export function effectiveJunctions(
 	stretches: Iterable<Stretch>,
 	junctions: Map<string, Junction>,
-	roadsById: Map<string, Road>,
-	memo: (road: string, a: Junction, b: Junction, test: () => boolean) => boolean
+	roadsById: Map<string, Road>
 ) {
 	const hidden = new Set<string>();
 	const parent = new Map<string, string>();
@@ -75,12 +74,7 @@ export function effectiveJunctions(
 			left < SEARCH &&
 			!islandBetween(a, b, roads, roadsById) &&
 			(left < MERGE_GAP ||
-				memo(
-					roads[0],
-					a,
-					b,
-					() => near(a, b) && intersect(outline(a).expanded(), outline(b).expanded()).length > 0
-				));
+				(near(a, b) && intersect(outline(a).expanded(), outline(b).expanded()).length > 0));
 		roads.forEach((road, i) => {
 			const ends = [nodes[i], nodes[i + 1]].map((id) => junctions.get(id));
 			if (ends[0] === ends[1] || ends.includes(undefined)) return;

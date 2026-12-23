@@ -80,9 +80,10 @@ function section(lanes: Lane[]) {
 
 function detach(node: Node | undefined, id: string) {
 	if (!node) return;
-	const index = node.connectedSegments.indexOf(id);
-	if (index < 0) return;
-	node.connectedSegments.splice(index, 1);
+	const { connectedSegments } = node;
+	if (!connectedSegments.includes(id)) return;
+	// A new list, so that whoever kept the old one can tell its roads changed.
+	Object.assign(node, { connectedSegments: connectedSegments.filter((road) => road !== id) });
 	if (node.junction)
 		node.junction = mapJunction(node.junction, (road, end) => (road === id ? null : { road, end }));
 }

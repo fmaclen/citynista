@@ -13,6 +13,12 @@ Median full-detail road redraws per second on the same machine, comparing the cl
 
 The test browser ran at about 60 Hz, so the first two cases hit its ceiling. The larger selections still fell well short of the 100 redraws/s goal.
 
+## Moves in a large town
+
+An edit works out again only the junctions near it, and copies the rest of the last result. `ALTERED` and `VIEW` in `src/lib/core/place.ts` say how near. Adding, removing or reattaching a road and undo work out the whole town.
+
+In Palmetto Bay (3,335 roads) one step of the busiest junction, signs, houses and trees included, went from 53 to 23 ms, the median in Chromium at 1280 × 720. A town that has not changed takes 5 ms.
+
 ## Repeat the neighbourhood measurements
 
 Start a production preview with `bun run build && bun run preview`. In another terminal run `bun scripts/measure-drag.ts --sustained`. Omit the flag to profile the cost of individual moves in milliseconds.

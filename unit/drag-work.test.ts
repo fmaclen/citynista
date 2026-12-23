@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import * as THREE from 'three';
 import type { Graph } from '../src/lib/core/graph';
+import { Network } from '../src/lib/core/place';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { Unfolding } from '../src/lib/rendering/unfolding';
 import { takeWork } from '../src/lib/road-model/work';
-import { buildModel, neighbourhood, liveShape, pieces, readScene } from './model';
+import { buildModel, example, neighbourhood, liveShape, pieces, readScene } from './model';
 
 const nudge = (graph: Graph, id: string) => {
 	const node = graph.nodes.get(id)!;
@@ -37,6 +38,18 @@ test.each(Object.entries(CASES))('moving %s leaves distant meshes alone', (_, mo
 	expect(roads).toBeGreaterThan(0);
 	expect(roads).toBeLessThanOrEqual(7);
 	expect(junctions).toBeLessThanOrEqual(7);
+});
+
+test('a move in a large town looks only at the streets around it', () => {
+	const graph = liveShape(example('palmetto-bay'));
+	const network = new Network();
+	network.update(graph);
+	takeWork();
+	graph.nodes.get('node-11')!.x += 0.5;
+	network.update(graph);
+	const { nodes } = takeWork();
+	expect(nodes).toBeGreaterThan(0);
+	expect(nodes).toBeLessThan(graph.nodes.size / 10);
 });
 
 test('undoing one move redraws only that move, and leaves the city as a fresh load would', () => {

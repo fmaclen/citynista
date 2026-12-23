@@ -63,6 +63,10 @@ export class Anchors {
 		return [...(this.by.get(id) ?? [])];
 	}
 
+	has(id: string) {
+		return this.by.has(id);
+	}
+
 	hosts() {
 		return [...this.by.keys()];
 	}

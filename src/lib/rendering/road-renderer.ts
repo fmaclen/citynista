@@ -73,6 +73,8 @@ export class RoadRenderer {
 	private materials = new Map<string, THREE.MeshBasicMaterial | THREE.MeshLambertMaterial>();
 	private connections?: ReturnType<typeof connectionStyle>;
 	private tinted: number | null = null;
+	// What stood on level ground after the last update.
+	private standing = new Set<Description>();
 
 	constructor(
 		private three: THREE.Scene,
@@ -91,7 +93,7 @@ export class RoadRenderer {
 		scene.roadsById = derived.roadsById;
 		scene.build(only);
 
-		const live = new Set<string>();
+		const live = new Set<Description>();
 		const profiles = new Map<Description, SurfaceProfile>();
 		// Most towns lie flat. Only one with a raised node has grades to work out.
 		let level = true;
@@ -100,7 +102,8 @@ export class RoadRenderer {
 		for (const road of derived.place.roads) {
 			const description = scene.road(road.id);
 			if (!description) continue;
-			live.add(`road:${road.id}`);
+			live.add(description);
+			if (level && this.standing.has(description)) continue;
 			const segment = graph.segments.get(road.id)!;
 			const start = heightOf(segment.startNodeId);
 			const end = heightOf(segment.endNodeId);
@@ -111,19 +114,21 @@ export class RoadRenderer {
 		for (const j of derived.place.junctions) {
 			const description = scene.node(j.id);
 			if (!description || (only && !j.members.some((id) => only.nodes.has(id)))) continue;
-			live.add(`junction:${j.id}`);
+			live.add(description);
+			if (level && this.standing.has(description)) continue;
 			const height = heightOf(j.members[0]);
 			const profile = level ? undefined : junctionProfile(graph, description, height);
 			if (profile) profiles.set(description, profile);
 			this.place(`junction:${j.id}`, description, height, profile);
 		}
 		for (const [id, piece] of this.pieces) {
-			if (live.has(id)) continue;
+			if (live.has(piece.description)) continue;
 			this.raised.delete(piece.group);
 			this.flat.set(id, []);
 			this.dispose(piece.group);
 			this.pieces.delete(id);
 		}
+		this.standing = level ? live : new Set();
 		if (this.raised.size) this.supports.update(graph, scene, this.look.opacity, only, profiles);
 		else this.supports.clear();
 	}
@@ -378,6 +383,7 @@ export class RoadRenderer {
 		this.raised.clear();
 		this.supports.clear();
 		this.pieces.clear();
+		this.standing.clear();
 		this.scene = null;
 		this.builder = new Network();
 	}
