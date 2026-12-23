@@ -160,7 +160,7 @@ function applyEdits(ends: EndInfo[], defaults: Connection[], edits?: JunctionDat
 	return [...kept.values()];
 }
 
-const capacity = (e: EndInfo) => e.incoming.length + e.outgoing.length;
+export const capacity = (e: EndInfo) => e.incoming.length + e.outgoing.length;
 
 function defaultControl(
 	ends: EndInfo[],

@@ -4,6 +4,10 @@ import type { Pt } from './model';
 export const LINE = 0.15;
 const DASH = 3;
 const PERIOD = 9;
+// A line extended across other traffic is dotted instead: 2 ft in every 6.
+const DOT = 0.6;
+const DOT_PERIOD = 1.8;
+export type Dashes = boolean | 'dotted';
 
 // A piece of line shorter than this is a crumb and is not painted; crossings
 // that leave less than this of the road between them leave no line there.
@@ -12,14 +16,15 @@ export const MIN_PIECE = 1;
 export function paintLine(
 	pts: Pt[],
 	along: number[],
-	dashed: boolean,
+	dashed: Dashes,
 	out: Pt[][],
 	rhythm: [number, number] = [along[0], along[along.length - 1]]
 ) {
 	// Half a gap at each end keeps the rhythm across seams. Clipped pieces inherit the original phase.
 	const [a0, a1] = rhythm;
 	const [lo, hi] = [along[0], along[along.length - 1]];
-	const count = Math.round((a1 - a0) / PERIOD) || (a1 - a0 >= DASH + 1 ? 1 : 0);
+	const [dash, spacing] = dashed === 'dotted' ? [DOT, DOT_PERIOD] : [DASH, PERIOD];
+	const count = Math.round((a1 - a0) / spacing) || (a1 - a0 >= dash + 1 ? 1 : 0);
 	if (dashed && count <= 0) return;
 	const period = dashed ? (a1 - a0) / count : 0;
 	for (let i = 1; i < pts.length; i++) {
@@ -37,9 +42,9 @@ export function paintLine(
 		const last = Math.min(count - 1, Math.floor((s1 - a0) / period));
 		for (let k = first; k <= last; k++) {
 			const mid = a0 + (k + 0.5) * period;
-			const d0 = Math.max(lo, mid - DASH / 2),
-				d1 = Math.min(hi, mid + DASH / 2);
-			if (d1 - d0 < MIN_PIECE - 1e-6) continue;
+			const d0 = Math.max(lo, mid - dash / 2),
+				d1 = Math.min(hi, mid + dash / 2);
+			if (d1 - d0 < Math.min(MIN_PIECE, dash / 2) - 1e-6) continue;
 			const p0 = Math.max(s0, d0),
 				p1 = Math.min(s1, d1);
 			if (p1 > p0 + 1e-3)

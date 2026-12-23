@@ -26,7 +26,10 @@ These cases predate the network rewrite. Remove corresponding exceptions in
 
 | Scene or edit                                                             | Check                                                               |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `curved-y` at rest and with 45 m setbacks                                 | Floating center and edge lines (#94)                                |
+| `curved-y` with 45 m setbacks                                             | Floating center and edge lines (#94)                                |
+| Road leaving a merged junction back over it (Palmetto Bay 3012,-2566)     | Torn outline and overlap                                            |
+| Left turn onto a divided road of two nodes (US-1 at SW 152nd St)          | Default lanes lead into a U-turn, so the turn has no guides         |
+| Two carriageways laid over each other from their fork on                  | One bare slab up to where they part                                 |
 | `curved-y` with fixed controls and junction moved 6 m across and 8 m back | Open seam between branches                                          |
 | Shorten a Y branch below 30 m, then 12 m                                  | Overlap, holes and sudden changes in reach (#89)                    |
 | `tight-bend` and bends past 155°                                          | Inside sidewalk crossing other lanes                                |

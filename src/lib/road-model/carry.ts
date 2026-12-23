@@ -11,6 +11,8 @@ export interface Owned extends Mark {
 	own: EndInfo[];
 }
 
+// The parts of an edge line with the edge of the road beside them.
+export type Shoulder = (pts: Pt[], a: EndInfo, offset: number) => Pt[][];
 export type CurbLine = (a: EndInfo, b: EndInfo, p: Pt, q: Pt) => Pt[] | undefined;
 
 export interface Band {
@@ -128,7 +130,8 @@ export function carry(
 	far: EndInfo[],
 	routes: Route[],
 	curbLine: CurbLine,
-	out: { bands: Band[]; marks: Owned[] }
+	shoulder: Shoulder,
+	out: { bands: Band[]; marks: Owned[]; open: Owned[] }
 ) {
 	const others = routes
 		.filter(
@@ -300,11 +303,29 @@ export function carry(
 	const ma = laneLines(near).filter(
 		(m) => m.o >= ga[0].items[0].left - 0.01 && m.o <= ga[ga.length - 1].items.at(-1)!.right + 0.01
 	);
-	const mb = laneLines(other).filter(
-		(m) => m.o >= gb[0].items[0].left - 0.01 && m.o <= gb[gb.length - 1].items.at(-1)!.right + 0.01
-	);
+	const across = (list: typeof other) =>
+		laneLines(list).filter(
+			(m) =>
+				m.o >= gb[0].items[0].left - 0.01 && m.o <= gb[gb.length - 1].items.at(-1)!.right + 0.01
+		);
+	// The same lines in the same order on both sides, however far the lanes
+	// widen or the branches part. Failing that, the nearest line of a kind.
+	const matches = (list: ReturnType<typeof across>) =>
+		list.length === ma.length &&
+		ma.every((m, i) => m.colour === list[i].colour && m.dashed === list[i].dashed);
+	const inOrder = (list: ReturnType<typeof across>) => list.sort((x, y) => x.o - y.o);
+	inOrder(ma);
+	// Each branch brings its own lines: wide ones can overlap as they part.
+	const lanesOf = (e: EndInfo) => other.filter((s) => s.end === e);
+	const middle = (e: EndInfo) => lanesOf(e).reduce((sum, s) => sum + s.left + s.right, 0);
+	const branches = [...far]
+		.sort((x, y) => middle(x) / lanesOf(x).length - middle(y) / lanesOf(y).length)
+		.flatMap((e) => inOrder(across(lanesOf(e))));
+	const mb = matches(branches) ? branches : inOrder(across(other));
+	const alike = matches(mb);
 	const used = new Set<number>();
-	const pairs = ma.flatMap((m) => {
+	const pairs = ma.flatMap((m, i) => {
+		if (alike) return [{ m, to: mb[i] }];
 		const k = mb.findIndex(
 			(x, i) =>
 				!used.has(i) && x.colour === m.colour && x.dashed === m.dashed && Math.abs(x.o - m.o) < 0.75
@@ -313,12 +334,15 @@ export function carry(
 		used.add(k);
 		return [{ m, to: mb[k] }];
 	});
+	// The first and last lines run along the edges of the roadway.
+	const edges = [ma[0], ma[ma.length - 1]].filter((m) => m && !m.dashed);
 	const lines = pairs.map(({ m, to }) => {
+		const edge = edges.includes(m);
 		const { o } = to;
 		// Both branches can inherit the same lane offset. Follow the
 		// physical outside edge instead of painting across the other exit.
 		const [lane] = to.of;
-		const candidates = m.outer
+		const candidates = edge
 			? other
 					.filter((s) => o >= s.left - 0.3 && o <= s.right + 0.3)
 					.sort((x, y) => m.side * (lateral(a, y.own.point) - lateral(a, x.own.point)))
@@ -327,23 +351,28 @@ export function carry(
 		const { shift, sign } = frames.get(host)!;
 		return {
 			m,
+			edge,
 			host,
 			p: offsetPoint(a.frame.p, a.frame.n, m.o),
 			q: offsetPoint(host.frame.p, host.frame.n, sign * (o - shift))
 		};
 	});
-	const inner = lines.filter((l) => !l.m.outer);
+	const inner = lines.filter((l) => !l.edge);
 	const branching =
 		far.length > 1 && !ga.some((g) => g.kind.startsWith('buffer'))
 			? branchLines(a, inner)
 			: new Map<unknown, Pt[]>();
 	for (const line of lines) {
-		const { m, host, p, q } = line;
+		const { m, edge, host, p, q } = line;
 		const pts =
-			(m.outer ? curbLine(a, host, p, q) : branching.get(line)) ?? along(p, q, host.frame.run);
-		// A line only carries on where no turning traffic crosses it.
-		if (crossesAny(pts, others)) continue;
-		out.marks.push({ colour: m.colour, dashed: m.dashed, pts, own: [a, ...far] });
+			(edge ? curbLine(a, host, p, q) : branching.get(line)) ?? along(p, q, host.frame.run);
+		// Turning traffic drives over a lane line's dots, but not over a solid one.
+		const crossed = crossesAny(pts, others);
+		if (crossed && !m.dashed) continue;
+		const mark = { colour: m.colour, dashed: crossed ? 'dotted' : m.dashed } as const;
+		const own = [a, ...far];
+		if (!edge || curbLine(a, host, p, q)) out.marks.push({ ...mark, pts, own });
+		else out.open.push(...shoulder(pts, a, m.o).map((run) => ({ ...mark, pts: run, own })));
 	}
 	return true;
 }

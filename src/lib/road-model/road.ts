@@ -45,11 +45,11 @@ import {
 	type Road,
 	isHatched
 } from './model';
-import { LINE, MIN_PIECE } from './paint';
+import { type Dashes, LINE, MIN_PIECE } from './paint';
 
 export interface Mark {
 	colour: 'white' | 'yellow';
-	dashed: boolean;
+	dashed: Dashes;
 	pts: Pt[];
 }
 
