@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { Graph } from '../src/lib/core/graph';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { takeWork } from '../src/lib/road-model/work';
-import { buildModel, neighbourhood, liveShape, readScene } from './model';
+import { buildModel, neighbourhood, liveShape, pieces, readScene } from './model';
 
 const nudge = (graph: Graph, id: string) => {
 	const node = graph.nodes.get(id)!;
@@ -36,6 +36,32 @@ test.each(Object.entries(CASES))('moving %s leaves distant meshes alone', (_, mo
 	expect(roads).toBeGreaterThan(0);
 	expect(roads).toBeLessThanOrEqual(7);
 	expect(junctions).toBeLessThanOrEqual(7);
+});
+
+test('undoing one move redraws only that move, and leaves the city as a fresh load would', () => {
+	const graph = liveShape(neighbourhood());
+	const renderer = new RoadRenderer(new THREE.Scene());
+	renderer.update(graph);
+	const before = JSON.stringify(graph.toJSON());
+	graph.nodes.get('node-118')!.x += 5;
+	const gone = [...graph.segments.keys()].at(-1)!;
+	graph.deleteSegment(gone);
+	renderer.update(graph);
+	takeWork();
+	graph.fromJSON(JSON.parse(before));
+	renderer.update(graph);
+	const { roads, junctions } = takeWork();
+	expect(roads).toBeGreaterThan(0);
+	// Of 339 roads: those that meet the moved junction, and those beside the deleted one.
+	expect(roads).toBeLessThanOrEqual(20);
+	expect(junctions).toBeLessThanOrEqual(20);
+
+	expect(JSON.stringify(graph.toJSON())).toBe(before);
+	const fresh = liveShape(neighbourhood());
+	const links = (g: Graph) => [...g.nodes.values()].map((n) => [n.id, ...n.connectedSegments]);
+	expect(links(graph)).toEqual(links(fresh));
+	expect(graph.anchors.hosts().sort()).toEqual(fresh.anchors.hosts().sort());
+	expect(pieces(renderer.scene!)).toEqual(pieces(buildModel(fresh).scene));
 });
 
 test('a preview keeps both junction cuts on its road and skips unrelated geometry', () => {
