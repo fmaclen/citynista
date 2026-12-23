@@ -46,6 +46,7 @@ import { BuildingRenderer } from './rendering/buildings';
 import { landOf } from './rendering/land';
 import { housesAlong, streets } from './rendering/lots';
 import { SignRenderer } from './rendering/signs';
+import { Unfolding } from './rendering/unfolding';
 import { TreeRenderer } from './rendering/trees';
 import { SelectionRenderer } from './rendering/selection-renderer';
 import { HandleRenderer } from './rendering/handle-renderer';
@@ -85,6 +86,8 @@ const DRAW_STYLE_KEY = 'citynista:draw-style';
 const GRID_KEY = 'citynista:grid';
 const SURROUNDINGS_KEY = 'citynista:surroundings';
 const SETTLE_MS = 250;
+// A city with more streets than this opens a batch at a time.
+const LARGE = 800;
 
 function remember(key: string, value: string) {
 	try {
@@ -145,6 +148,8 @@ export class Editor {
 	private signs!: SignRenderer;
 	private shore: Pt[][] = [];
 	private settling: ReturnType<typeof setTimeout> | undefined;
+	// The streets of a large city that has just opened, while it is being drawn.
+	private unfolding: Unfolding | null = null;
 	private housed = '';
 	surroundings = $state(true);
 	showConnections = $state(false);
@@ -754,7 +759,7 @@ export class Editor {
 	// its own. Any other is lined with as many as its streets have room for.
 	private settle() {
 		const drawing = this.roadRenderer.scene;
-		if (!drawing || (this.sceneryId && !this.scenery)) return;
+		if (!drawing || this.unfolding || (this.sceneryId && !this.scenery)) return;
 		const houses = this.scenery?.buildings ?? housesAlong(drawing);
 		const housed = this.scenery ? this.sceneryId! : JSON.stringify(houses);
 		if (housed !== this.housed) {
@@ -881,7 +886,7 @@ export class Editor {
 	rebuildRoads() {
 		this.graphRevision++;
 		this.sceneManager.invalidate();
-		this.roadRenderer.update(this.graph);
+		this.roadRenderer.update(this.graph, this.unfolding ?? undefined);
 		this.signs.update(this.roadRenderer.scene!);
 		if (this.housed) {
 			this.buildings.makeWay(this.roadRenderer.scene!);
@@ -1400,8 +1405,21 @@ export class Editor {
 		if (!keepDrawing) this.roadRenderer.clear();
 		this.graph.fromJSON(data);
 		this.dropStaleConnector();
-		this.rebuildRoads();
+		this.unfolding = null;
+		if (!keepDrawing && this.graph.segments.size > LARGE) {
+			this.unfolding = new Unfolding(this.graph);
+			this.unfold();
+		} else this.rebuildRoads();
 	}
+
+	// Draw the streets nearest the view first, then the rest a frame at a time.
+	private unfold = () => {
+		if (!this.unfolding) return;
+		const { targetX: x, targetZ: y } = this.sceneManager.getCameraState();
+		if (this.unfolding.next({ x, y })) requestAnimationFrame(this.unfold);
+		else this.unfolding = null;
+		this.rebuildRoads();
+	};
 
 	dispose() {
 		if (this.modeHandlers?.cleanup) {
