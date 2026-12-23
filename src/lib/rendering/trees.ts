@@ -36,6 +36,8 @@ export interface Land {
 	built(p: Pt, margin: number): boolean;
 	// Boxes round the houses, whose yards get trees of their own.
 	houses: Box[];
+	// Where shrubs stand against their walls.
+	beds: Pt[];
 }
 
 const grown = (b: Box, by: number) => ({
@@ -59,6 +61,10 @@ const DETAILED = 26;
 const DISTINCT = 7;
 // Smaller than this they only shimmer. The ground under a wood is tinted for it.
 const VISIBLE = 1.6;
+
+// How tall each kind stands, roughly.
+const TALL: Record<Species, number> = { oak: 6, street: 6, palm: 6, lamp: 6, shrub: 1.5 };
+const BED = 1.4;
 
 interface Planted {
 	road: Road;
@@ -89,6 +95,7 @@ export class TreeRenderer {
 	private tiles = new Map<string, Tile>();
 	private land: Land | null = null;
 	private yards = new Map<string, Box[]>();
+	private beds = new Map<string, Pt[]>();
 	private forest = new Set<string>();
 
 	readonly group = new THREE.Group();
@@ -101,6 +108,7 @@ export class TreeRenderer {
 		this.clear();
 		this.land = land;
 		this.yards.clear();
+		this.beds.clear();
 		this.forest.clear();
 		for (const box of land?.woods ?? []) for (const key of tilesOf(box)) this.forest.add(key);
 		for (const house of land?.houses ?? []) {
@@ -108,6 +116,12 @@ export class TreeRenderer {
 			const list = this.yards.get(key);
 			if (list) list.push(house);
 			else this.yards.set(key, [house]);
+		}
+		for (const p of land?.beds ?? []) {
+			const key = `${Math.floor(p.x / TILE)},${Math.floor(p.y / TILE)}`;
+			const list = this.beds.get(key);
+			if (list) list.push(p);
+			else this.beds.set(key, [p]);
 		}
 	}
 
@@ -170,7 +184,7 @@ export class TreeRenderer {
 				if (!mesh.boundingSphere) mesh.computeBoundingSphere();
 				const { center, radius } = mesh.boundingSphere!;
 				const distance = Math.max(1, camera.position.distanceTo(center) - radius);
-				const pixels = (6 * screenHeight) / (across * distance);
+				const pixels = (TALL[species] * screenHeight) / (across * distance);
 				mesh.visible = pixels > VISIBLE;
 				mesh.geometry = this.geometry[species][pixels > DETAILED ? 'near' : 'far'];
 				mesh.count = Math.ceil(trees * Math.min(1, Math.max(0.3, pixels / DISTINCT)));
@@ -219,6 +233,11 @@ export class TreeRenderer {
 				put(p, species, 0.75 + 0.35 * seed(51 + i), species === 'oak' ? 2.6 : 1.4);
 			}
 		}
+
+		// Only against a wall that still stands, and off its neighbour's drive.
+		for (const p of this.beds.get(key) ?? [])
+			if (land?.built(p, BED) && open(p, 0.4))
+				spots.push({ ...p, species: 'shrub', size: 0.85 + 0.4 * chance(p.x * 100, p.y * 100, 5) });
 
 		if (land)
 			for (const { p, seed } of grid(x0, y0, WOOD.cell)) {

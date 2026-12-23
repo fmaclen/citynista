@@ -220,3 +220,27 @@ test('buildings that stand wall to wall share their colours, and others have the
 	expect(colours(BOX, turned(BOX, 0, 20))).toBe(colours(BOX));
 	expect(colours(BOX, turned(BOX, 0, 22))).toBeGreaterThan(colours(BOX));
 });
+
+test('shrubs stand under the front windows, clear of the garage and the door', () => {
+	const renderer = new BuildingRenderer(new Scene());
+	const beds = (long: number) =>
+		Array.from({ length: 12 }, (_, i) => {
+			const at = 100 * i;
+			renderer.update([building(ring(at, 0, at + long, 0, at + long, 10, at, 10))], ({ x }) => ({
+				x,
+				y: 30
+			}));
+			return renderer.beds.map(({ x, y }) => ({ x: x - at, y }));
+		});
+	const found = beds(20).filter((bed) => bed.length);
+	expect(found.length).toBeGreaterThan(5);
+	for (const bed of found) {
+		expect(bed.every(({ x, y }) => y > 10 && y < 11 && x > 0 && x < 20)).toBe(true);
+		// The garage and the door take one end of the wall or the other.
+		const [least, most] = [Math.min(...bed.map((p) => p.x)), Math.max(...bed.map((p) => p.x))];
+		expect(Math.max(least, 20 - most)).toBeGreaterThan(9);
+	}
+	// A short front is all garage.
+	expect(beds(10).flat()).toEqual([]);
+	renderer.destroy();
+});

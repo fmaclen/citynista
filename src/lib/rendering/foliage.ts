@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { SCENE } from './road-palette';
 
 // Lamps are set out along a street the way its trees are, so they share the works.
-export const SPECIES = ['oak', 'street', 'palm', 'lamp'] as const;
+export const SPECIES = ['oak', 'street', 'palm', 'shrub', 'lamp'] as const;
 export type Species = (typeof SPECIES)[number];
 export type Foliage = Record<Species, { near: THREE.BufferGeometry; far: THREE.BufferGeometry }>;
 
@@ -293,6 +293,20 @@ function palm() {
 	};
 }
 
+function shrub() {
+	const lobes: Lobe[] = [
+		{ at: [-0.25, 0.42, 0.1], radius: [0.62, 0.5, 0.58] },
+		{ at: [0.35, 0.36, -0.1], radius: [0.5, 0.42, 0.5] }
+	];
+	return {
+		near: mergeGeometries([
+			...lobes.map((lobe) => heart(lobe, SCENE.shrub)),
+			crown(lobes, 16, 0.62, 13, SCENE.shrub)
+		])!,
+		far: crown(lobes, 5, 1.05, 17, SCENE.shrub)
+	};
+}
+
 // Leans out over the roadway, towards -z.
 function lamp() {
 	const steel = tint('#9aa1a3');
@@ -341,6 +355,7 @@ export function foliage(): Foliage {
 			1.75
 		),
 		palm: palm(),
+		shrub: shrub(),
 		lamp: lamp()
 	};
 }

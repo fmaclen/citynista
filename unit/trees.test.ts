@@ -12,7 +12,8 @@ const dry: Land = {
 	wooded: () => false,
 	woods: [],
 	built: () => false,
-	houses: []
+	houses: [],
+	beds: []
 };
 
 const drawings = new Map<Graph, RoadRenderer>();
@@ -160,4 +161,15 @@ test('far woods are drawn simpler and thinner, and come back whole up close', ()
 	expect(map).toBeLessThan(wide / 2);
 	expect(cost(60)).toBe(close);
 	expect(close).toBeGreaterThan(wide);
+});
+
+test('a shrub grows against a wall, and goes when the house does', () => {
+	const bed = { x: 60, y: 90 };
+	const beds = (stands: boolean) => {
+		const built = (p: { x: number; y: number }, margin: number) =>
+			stands && Math.hypot(p.x - bed.x, p.y - bed.y) < 2 && margin > 1;
+		const { spots } = plant(town, { ...dry, beds: [bed], built });
+		return spots().filter((p) => Math.hypot(p.x - bed.x, p.y - bed.y) < 0.01).length;
+	};
+	expect([beds(true), beds(false)]).toEqual([1, 0]);
 });

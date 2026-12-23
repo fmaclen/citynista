@@ -776,7 +776,8 @@ export class Editor {
 			this.buildings.makeWay(drawing);
 			const built = (p: Pt, margin: number) => this.buildings.covers(p, margin);
 			const { covers } = this.paving;
-			this.trees.settle(landOf(houses, built, this.scenery?.parks, this.shore, covers));
+			const { beds } = this.buildings;
+			this.trees.settle(landOf(houses, built, beds, this.scenery?.parks, this.shore, covers));
 		}
 		this.trees.update(drawing);
 		this.sceneManager.invalidate();
