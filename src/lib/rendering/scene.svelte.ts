@@ -8,7 +8,7 @@ import { SCENE } from './road-palette';
 import { frameHooks } from './guide-renderer';
 import { fromPage } from '$lib/utils';
 
-const WORLD_SIZE = 5000;
+const WORLD_SIZE = 7200;
 export const GRID_SUB = 10;
 const GRID_MAIN = 50;
 const GRID_COLOR = 0xffffff;
