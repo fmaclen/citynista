@@ -34,7 +34,7 @@ import {
 	type PickedCrosswalk
 } from './core/crosswalks';
 import { RoadRenderer } from './rendering/road-renderer';
-import { COLOURS } from './rendering/road-palette';
+import { TreeRenderer } from './rendering/trees';
 import { SelectionRenderer } from './rendering/selection-renderer';
 import { HandleRenderer } from './rendering/handle-renderer';
 import { GuideRenderer } from './rendering/guide-renderer';
@@ -124,6 +124,7 @@ export class Editor {
 	nodeRenderer!: NodeRenderer;
 	crosswalkRenderer!: CrosswalkRenderer;
 	roadRenderer!: RoadRenderer;
+	private trees!: TreeRenderer;
 	showConnections = $state(false);
 	selectionRenderer!: SelectionRenderer;
 	taperRenderer!: HandleRenderer;
@@ -288,7 +289,10 @@ export class Editor {
 		);
 		this.crosswalkRenderer = new CrosswalkRenderer(scene, this.sceneManager.beforeFrame);
 		this.roadRenderer = new RoadRenderer(scene);
-		scene.background = new THREE.Color(COLOURS.ground);
+		this.trees = new TreeRenderer(scene);
+		this.sceneManager.beforeFrame.add(() =>
+			this.trees.detail(this.sceneManager.camera, container.clientHeight)
+		);
 		this.selectionRenderer = new SelectionRenderer(
 			this.graph,
 			scene,
@@ -754,18 +758,13 @@ export class Editor {
 	renderStats() {
 		const { scene, camera, renderer } = this.sceneManager;
 		let meshes = 0;
-		let triangles = 0;
 		scene.traverse((object) => {
-			if (!(object instanceof THREE.Mesh) || !object.visible) return;
-			meshes++;
-			const index = object.geometry.index;
-			triangles +=
-				(index ? index.count : (object.geometry.getAttribute('position')?.count ?? 0)) / 3;
+			if (object instanceof THREE.Mesh && object.visible) meshes++;
 		});
 		let t = performance.now();
 		for (let i = 0; i < 20; i++) renderer.render(scene, camera);
 		const renderMs = (performance.now() - t) / 20;
-		const calls = renderer.info.render.calls;
+		const { calls, triangles } = renderer.info.render;
 		t = performance.now();
 		this.rebuildRoads();
 		const unchangedUpdateMs = performance.now() - t;
@@ -787,7 +786,7 @@ export class Editor {
 		const fullRebuildMs = performance.now() - t;
 		return {
 			meshes,
-			triangles: Math.round(triangles),
+			triangles,
 			calls,
 			renderMs,
 			unchangedUpdateMs,
@@ -801,6 +800,7 @@ export class Editor {
 		this.graphRevision++;
 		this.sceneManager.invalidate();
 		this.roadRenderer.update(this.graph);
+		this.trees.update(this.roadRenderer.scene!);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.refreshCrosswalks();
@@ -1340,6 +1340,7 @@ export class Editor {
 		this.crossingRenderer?.dispose();
 		this.connectionRenderer?.dispose();
 		this.roadRenderer?.destroy();
+		this.trees?.destroy();
 		this.sceneManager?.dispose();
 	}
 }

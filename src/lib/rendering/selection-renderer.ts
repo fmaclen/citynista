@@ -32,13 +32,13 @@ const GUIDE_RENDER_ORDER = 2;
 const CONTROL_RENDER_ORDER = 8;
 const CURVE_SAMPLES = 50;
 const RIBBON_MARGIN = 1;
-const HOVER_Y = 0.16;
-const SELECT_Y = 0.17;
-const REFUSED_Y = 0.175;
+const HOVER_Y = 0.31;
+const SELECT_Y = 0.32;
+const REFUSED_Y = 0.325;
 const REFUSED_OPACITY = 0.6;
-const GUIDE_Y = 0.21;
-const CONTROL_Y = 0.22;
-const LANE_Y = 0.18;
+const GUIDE_Y = 0.36;
+const CONTROL_Y = 0.37;
+const LANE_Y = 0.33;
 const LANE_OPACITY = 0.55;
 
 interface Highlight {
