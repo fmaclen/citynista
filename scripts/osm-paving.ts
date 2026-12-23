@@ -17,6 +17,7 @@ import {
 	union,
 	type Paths
 } from '../src/lib/road-model/clip';
+import { densify } from '../src/lib/road-model/corners';
 import { offsetPoint, segmentsCross } from '../src/lib/road-model/geometry';
 import type { Pt } from '../src/lib/road-model/model';
 import { dist, fitStreet, onSegment, toSegment } from './fit-curves';
@@ -46,6 +47,8 @@ const ISLAND = 1;
 const LEAST_ROW = 3;
 const LEAST = 1;
 const STEP = 0.45;
+// A service road this close to a shop or an office has people parking along it.
+const SHOPFRONT = 30;
 // How near a drive ends to the house it is for, and how deep a front yard gets.
 const SERVES = 9;
 const FRONT = 45;
@@ -297,11 +300,22 @@ export function pavingFrom(
 		...offset(union(buildings.map((b) => toPath(ringOf(b.slice(2))))), 0.6),
 		...offset(union(pitches.map(({ ring }) => toPath(ring))), 1)
 	]);
-	const aisles = strips.filter(({ t }) => t.service === 'parking_aisle');
+	const shops = regionOf(
+		offset(
+			union(buildings.flatMap((b) => (b[0] === 1 ? [toPath(ringOf(b.slice(2)))] : []))),
+			SHOPFRONT
+		)
+	);
+	const isAisle = ({ t, line }: (typeof strips)[number]) => {
+		if (t.service) return t.service === 'parking_aisle';
+		const along = densify(line, 3);
+		return along.filter(shops).length > along.length / 2;
+	};
+	const aisles = strips.filter(isAisle);
 	const stalls = stallsAlong(
 		strips
 			.filter(({ t }) => t.service !== 'driveway' && t.service !== 'drive-through')
-			.map(({ t, line, width }) => ({ line, width, anywhere: t.service === 'parking_aisle' })),
+			.map((strip) => ({ ...strip, anywhere: isAisle(strip) })),
 		solid,
 		lots
 	);

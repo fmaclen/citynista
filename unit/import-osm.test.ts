@@ -311,6 +311,8 @@ test('a building keeps its outline, and walls lower than the top the map records
 	// The ridge of one storey, then of two.
 	expect(start({ building: 'yes', height: '4.5' }, 10, 10)).toEqual([0, 3.1]);
 	expect(start({ building: 'yes', height: '8' }, 10, 10)).toEqual([0, 6]);
+	// A shop is one whatever its size.
+	expect(start({ building: 'yes', shop: 'bakery' }, 10, 10)![0]).toBe(1);
 	expect(start({ building: 'yes' }, 30, 30)).toEqual([1, 5]);
 	expect(start({ building: 'retail', height: '10' }, 10, 10)).toEqual([1, 5.5]);
 	expect(start({ building: 'school', 'building:levels': '2' }, 10, 10)).toEqual([1, 8.4]);

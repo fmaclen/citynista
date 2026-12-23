@@ -200,3 +200,12 @@ test('a house the map already gives a way in is marked, and its neighbour is not
 	// One along the back of both is somebody else's.
 	expect(kinds(way({ highway: 'service' }, [-60, 45, 120, 45]))).toEqual([0, 0]);
 });
+
+test('people park along a service road beside a shop, and not beside a house or far from either', () => {
+	const lane = way({ highway: 'service' }, [-10, 60, 70, 60]);
+	const rows = (kind: string, y: number) =>
+		read(lane, way({ building: kind }, closed(box(20, y, 40, y + 14)))).stalls.length;
+	expect(rows('retail', 80)).toBeGreaterThan(0);
+	expect(rows('house', 80)).toBe(0);
+	expect(rows('retail', 160)).toBe(0);
+});
