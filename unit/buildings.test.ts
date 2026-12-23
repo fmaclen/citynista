@@ -1,5 +1,13 @@
-import { expect, test } from 'bun:test';
-import { Mesh, MeshBasicMaterial, Raycaster, Scene, Vector3 } from 'three';
+import { expect, spyOn, test } from 'bun:test';
+import {
+	Box3,
+	type BufferGeometry,
+	Mesh,
+	MeshBasicMaterial,
+	Raycaster,
+	Scene,
+	Vector3
+} from 'three';
 import { Graph } from '../src/lib/core/graph';
 import { bounds } from '../src/lib/geometry/bounds';
 import type { Building } from '../src/lib/core/types';
@@ -242,5 +250,36 @@ test('shrubs stand under the front windows, clear of the garage and the door', (
 	}
 	// A short front is all garage.
 	expect(beds(10).flat()).toEqual([]);
+	renderer.destroy();
+});
+
+test('a town goes up nearest the view first, without the houses its roads already run through', () => {
+	// Every look at the clock finds the frame used up.
+	let now = 0;
+	const clock = spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+	const renderer = new BuildingRenderer(new Scene());
+	const meshes = () => renderer.group.children as Mesh<BufferGeometry>[];
+	const drawn = () =>
+		meshes().map(({ geometry }) => geometry.index!.array.some((corner) => corner > 0));
+	const view = { x: 1000, y: 0 };
+	renderer.update(
+		[0, 500, 1000].map((x) => building(turned(BOX, 0, x, -5))),
+		undefined,
+		view
+	);
+	const middle = () => new Box3().setFromObject(meshes().at(-1)!).getCenter(new Vector3()).x;
+	expect(meshes()).toHaveLength(2);
+	expect(middle()).toBeCloseTo(1010, 0);
+
+	const graph = new Graph();
+	const { lanes } = neighbourhood().segments[0];
+	graph.createSegment(graph.createNode(400, 0).id, graph.createNode(600, 0).id, lanes);
+	renderer.makeWay(editorDrawing()(graph));
+	expect(renderer.raise(view)).toBe(true);
+	expect(middle()).toBeCloseTo(510, 0);
+	expect(drawn()).toEqual([true, true, false, false]);
+	expect(renderer.raise(view)).toBe(false);
+	expect(drawn()).toEqual([true, true, false, false, true, true]);
+	clock.mockRestore();
 	renderer.destroy();
 });

@@ -48,7 +48,7 @@ import { housesAlong, streets } from './rendering/lots';
 import { SignRenderer } from './rendering/signs';
 import { Unfolding } from './rendering/unfolding';
 import { PavingRenderer } from './rendering/paving';
-import { TreeRenderer } from './rendering/trees';
+import { TreeRenderer, type Land } from './rendering/trees';
 import { SelectionRenderer } from './rendering/selection-renderer';
 import { HandleRenderer } from './rendering/handle-renderer';
 import { GuideRenderer } from './rendering/guide-renderer';
@@ -153,6 +153,9 @@ export class Editor {
 	// The streets of a large city that has just opened, while it is being drawn.
 	private unfolding: Unfolding | null = null;
 	private housed = '';
+	// The land to plant, until the houses on it are up.
+	private plot: (() => Land) | null = null;
+	private growing = 0;
 	surroundings = $state(true);
 	showConnections = $state(false);
 	selectionRenderer!: SelectionRenderer;
@@ -766,22 +769,45 @@ export class Editor {
 	// its own. Any other is lined with as many as its streets have room for.
 	private settle() {
 		const drawing = this.roadRenderer.scene;
-		if (!drawing || !this.surroundings || this.unfolding) return;
-		if (this.sceneryId && !this.scenery) return;
+		if (!drawing || !this.surroundings) return;
+		if (this.sceneryId ? !this.scenery : this.unfolding) return;
 		const houses = this.scenery?.buildings ?? housesAlong(drawing);
 		const housed = this.scenery ? this.sceneryId! : JSON.stringify(houses);
 		if (housed !== this.housed) {
 			this.housed = housed;
-			this.buildings.update(houses, streets(drawing));
+			this.buildings.update(houses, streets(drawing), this.view());
 			this.buildings.makeWay(drawing);
-			const built = (p: Pt, margin: number) => this.buildings.covers(p, margin);
-			const { covers } = this.paving;
-			const { beds } = this.buildings;
-			this.trees.settle(landOf(houses, built, beds, this.scenery?.parks, this.shore, covers));
+			this.plot = () => {
+				const built = (p: Pt, margin: number) => this.buildings.covers(p, margin);
+				const { covers } = this.paving;
+				const { beds } = this.buildings;
+				return landOf(houses, built, beds, this.scenery?.parks, this.shore, covers);
+			};
 		}
-		this.trees.update(drawing);
-		this.sceneManager.invalidate();
+		this.grow();
 	}
+
+	// A mapped town goes up from the view outwards, a little each frame. Houses
+	// that follow the streets are replaced all at once.
+	private view() {
+		const { targetX: x, targetZ: y } = this.sceneManager.getCameraState();
+		return this.scenery ? { x, y } : undefined;
+	}
+
+	// The trees come last, when they can tell what they have to grow round.
+	private grow = () => {
+		cancelAnimationFrame(this.growing);
+		const drawing = this.roadRenderer.scene;
+		if (!drawing || !this.surroundings || !this.housed) return;
+		let more = this.buildings.raise(this.view());
+		if (!more && !this.unfolding) {
+			if (this.plot) this.trees.settle(this.plot());
+			this.plot = null;
+			more = this.trees.update(drawing, this.view());
+		}
+		this.sceneManager.invalidate();
+		if (more) this.growing = requestAnimationFrame(this.grow);
+	};
 
 	// Fit the signs, houses and trees to the streets. While they are hidden there
 	// is nothing to do.
@@ -791,7 +817,7 @@ export class Editor {
 		this.signs.update(drawing);
 		if (this.housed) {
 			this.buildings.makeWay(drawing);
-			this.trees.update(drawing);
+			this.grow();
 		}
 		this.settleSoon();
 	}
@@ -1423,7 +1449,12 @@ export class Editor {
 		this.clearSelection();
 		this.setHoveredNode(null);
 		this.setHoveredSegment(null);
-		if (!keepDrawing) this.roadRenderer.clear();
+		if (!keepDrawing) {
+			this.roadRenderer.clear();
+			this.buildings.update([]);
+			this.trees.clear();
+			this.housed = '';
+		}
 		this.graph.fromJSON(data);
 		this.dropStaleConnector();
 		this.unfolding = null;
@@ -1467,6 +1498,7 @@ export class Editor {
 		this.connectionRenderer?.dispose();
 		this.roadRenderer?.destroy();
 		clearTimeout(this.settling);
+		cancelAnimationFrame(this.growing);
 		this.buildings?.destroy();
 		this.trees?.destroy();
 		this.signs?.destroy();

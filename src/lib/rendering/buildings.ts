@@ -6,6 +6,7 @@ import type { Drawing } from '../road-model/drawing';
 import type { Pt } from '../road-model/model';
 import { chance as chanceAt } from './chance';
 import { grain } from './materials';
+import { takeTiles } from './unfolding';
 
 // The nearest spot on the edge of a street, if there is one.
 export type Street = (p: Pt) => Pt | null;
@@ -796,6 +797,11 @@ interface Standing {
 	struck: number;
 }
 
+interface Plot {
+	building: Building;
+	one: Standing;
+}
+
 export class BuildingRenderer {
 	private walls = material();
 	private contact = new THREE.MeshBasicMaterial({
@@ -816,14 +822,19 @@ export class BuildingRenderer {
 		scene.add(this.group);
 	}
 
+	// The buildings still to raise, by tile.
+	private waiting = new Map<string, Plot[]>();
+	private kinOf = (one: Standing) => one;
+	private street: Street | undefined;
+
 	// Built when a city opens. With `street`, houses face it and get a drive,
-	// unless the map has one for them already.
-	update(buildings: Building[], street?: Street) {
+	// unless the map has one for them already. With a `view`, only those near it
+	// are raised at once.
+	update(buildings: Building[], street?: Street, view?: Pt) {
 		if (buildings === this.buildings) return;
 		this.empty();
 		this.buildings = buildings;
-		type Tile = { moulds: [Mould, Mould]; standing: { one: Standing; from: number[] }[] };
-		const tiles = new Map<string, Tile>();
+		this.street = street;
 		const plots = buildings.flatMap((building) => {
 			const ring = cleaned(building);
 			if (ring.length < 3) return [];
@@ -831,19 +842,34 @@ export class BuildingRenderer {
 			this.file(one, this.cells);
 			return [{ building, one }];
 		});
-		const first = this.families(plots.map(({ one }) => one));
+		this.kinOf = this.families(plots.map(({ one }) => one));
+		for (const plot of plots) {
+			const at = middleOf(plot.one.box);
+			const key = `${Math.floor(at.x / TILE)},${Math.floor(at.y / TILE)}`;
+			const tile = this.waiting.get(key);
+			if (tile) tile.push(plot);
+			else this.waiting.set(key, [plot]);
+		}
+		this.raise(view);
+	}
+
+	// Raises more of them. True while some are left.
+	raise(view?: Pt) {
+		return takeTiles(this.waiting, TILE, view, (key) => this.build(this.waiting.get(key)!));
+	}
+
+	private build(plots: Plot[]) {
+		const moulds = [new Mould(), new Mould()];
+		const [walls, ground] = moulds;
+		const standing: { one: Standing; from: number[] }[] = [];
 		for (const { building, one } of plots) {
 			const { ring, box } = one;
 			const at = middleOf(box);
-			const key = `${Math.floor(at.x / TILE)},${Math.floor(at.y / TILE)}`;
-			let tile = tiles.get(key);
-			if (!tile) tiles.set(key, (tile = { moulds: [new Mould(), new Mould()], standing: [] }));
-			const [walls, ground] = tile.moulds;
 			const from = [walls.index.length, ground.index.length];
 			const [kind, eaves] = building;
 			const plan = fitPlan(ring);
 			const home = kind !== 1;
-			const kin = middleOf(first(one).box);
+			const kin = middleOf(this.kinOf(one).box);
 			const { edges, drive, beds } =
 				home && plan
 					? house(
@@ -852,28 +878,28 @@ export class BuildingRenderer {
 							eaves,
 							at,
 							kin,
-							street,
+							this.street,
 							(drive) => kind !== 2 && this.clear(drive, one)
 						)
 					: block(walls, ring, plan, eaves, home, at);
 			contact(ground, edges);
 			this.beds.push(...beds);
 			if (drive) this.file({ ring: drive, box: bounds(drive) }, this.drives);
-			tile.standing.push({ one, from });
+			standing.push({ one, from });
 		}
-		for (const { moulds, standing } of tiles.values())
-			for (const [k, mould] of moulds.entries()) {
-				const mesh = new THREE.Mesh(mould.geometry(), k ? this.contact : this.walls);
-				mesh.castShadow = mesh.receiveShadow = !k;
-				// Scenery. The pointer reaches the road behind it.
-				mesh.raycast = () => {};
-				this.group.add(mesh);
-				const index = mesh.geometry.index!;
-				for (const [i, { one, from }] of standing.entries()) {
-					const end = standing[i + 1]?.from[k] ?? index.count;
-					one.ranges.push({ index, start: from[k], count: end - from[k] });
-				}
+		for (const [k, mould] of moulds.entries()) {
+			const mesh = new THREE.Mesh(mould.geometry(), k ? this.contact : this.walls);
+			mesh.castShadow = mesh.receiveShadow = !k;
+			// Scenery. The pointer reaches the road behind it.
+			mesh.raycast = () => {};
+			this.group.add(mesh);
+			const index = mesh.geometry.index!;
+			for (const [i, { one, from }] of standing.entries()) {
+				const end = standing[i + 1]?.from[k] ?? index.count;
+				one.ranges.push({ index, start: from[k], count: end - from[k] });
 			}
+		}
+		for (const { one } of standing) if (one.struck) this.show(one, false);
 	}
 
 	// Finds the first of the buildings that one stands wall to wall with.
@@ -1001,6 +1027,7 @@ export class BuildingRenderer {
 		this.drives.clear();
 		this.beds.length = 0;
 		this.roads.clear();
+		this.waiting.clear();
 		this.buildings = undefined;
 	}
 

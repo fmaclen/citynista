@@ -8,6 +8,7 @@ import { isDrive, isWalk, type Pt, type Road } from '../road-model/model';
 import { chance, nameChance } from './chance';
 import { foliage, foliageMaterial, SPECIES, type Species } from './foliage';
 import { alongEdge } from './frontage';
+import { takeTiles } from './unfolding';
 
 // The map is planted one tile at a time, so an edit replants only what it touches.
 const TILE = 200;
@@ -97,6 +98,7 @@ export class TreeRenderer {
 	private yards = new Map<string, Box[]>();
 	private beds = new Map<string, Pt[]>();
 	private forest = new Set<string>();
+	private stale = new Set<string>();
 
 	readonly group = new THREE.Group();
 
@@ -125,8 +127,10 @@ export class TreeRenderer {
 		}
 	}
 
-	update(drawing: Drawing) {
-		const stale = new Set<string>();
+	// Replants the ground round the streets that changed. With a `view`, a town
+	// of it is spread over several calls: true while there is more to do.
+	update(drawing: Drawing, view?: Pt) {
+		const { stale } = this;
 		for (const key of this.forest)
 			if (!this.tiles.has(key)) {
 				this.tiles.set(key, { roads: new Set(), stands: [] });
@@ -167,13 +171,13 @@ export class TreeRenderer {
 			}
 			this.planted.set(id, next);
 		}
-		for (const key of stale) {
+		return takeTiles(stale, TILE, view, (key) => {
 			const tile = this.tiles.get(key)!;
 			this.uproot(tile);
 			if (tile.roads.size || this.forest.has(key))
 				tile.stands = this.stand(this.plant(key, [...tile.roads]));
 			else this.tiles.delete(key);
-		}
+		});
 	}
 
 	// Spend triangles only on trees near enough to show them.
@@ -372,6 +376,7 @@ export class TreeRenderer {
 	clear() {
 		for (const tile of this.tiles.values()) this.uproot(tile);
 		this.tiles.clear();
+		this.stale.clear();
 		this.planted.clear();
 	}
 
