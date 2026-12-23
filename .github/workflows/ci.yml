@@ -38,6 +38,11 @@ jobs:
     # ubuntu-latest now is. Move this on when Playwright is upgraded.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # The same tests on three machines at once: drawing without a graphics card is slow.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,12 +53,12 @@ jobs:
           bun-version-file: .tool-versions
       - run: bun install --frozen-lockfile
       - run: bunx playwright install --with-deps chromium
-      - run: bun run test
+      - run: bun run test --shard=${{ matrix.part }}/3
       # Each test writes a screenshot; on a failure they say what was drawn.
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: test-results
+          name: test-results-${{ matrix.part }}
           path: test-results
           retention-days: 7
 
