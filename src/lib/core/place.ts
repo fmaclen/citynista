@@ -39,15 +39,25 @@ import { crosswalkDepth, gapBetween, leastDepth, metWidths, sameCrossing } from 
 import { type Arm, linkSetbacks, reaches, taperFor } from './setbacks';
 import type { Control, JunctionCrossing, JunctionData } from './types';
 
+type Crossings = NonNullable<Road['crossings']>;
+
+const trimmed = new WeakMap<Road, { from: number; back: number; road: Road }>();
+
 // Trimming changes the interval, never the alignment or the lane identities.
-function trim(road: Road, from: number, back: number): Road {
-	const { curve } = road.path;
-	return {
-		...road,
+// A road trimmed as it was last time is the same object, so whatever was
+// worked out from it still holds.
+function trim(source: Road, from: number, back: number): Road {
+	const last = trimmed.get(source);
+	if (last?.from === from && last.back === back) return last.road;
+	const { curve } = source.path;
+	const road = {
+		...source,
 		path: { curve, from, length: curve.length - from - back },
-		offset: road.offset + (road.lean ?? 0) * from,
-		key: road.key + '@' + from + ':' + back
+		offset: source.offset + (source.lean ?? 0) * from,
+		key: source.key + '@' + from + ':' + back
 	};
+	trimmed.set(source, { from, back, road });
+	return road;
 }
 
 // A taper never eats the last of its road: at least this much is left beyond
@@ -426,6 +436,19 @@ export class Network {
 		};
 		this.linkCache.set(nodeId, link);
 		return link;
+	}
+
+	private crossedRoads = new WeakMap<Road, { bands: Crossings; road: Road }>();
+
+	// The same road and crossings as last time give back the same object.
+	private withCrossings(road: Road, bands: Crossings) {
+		let last = this.crossedRoads.get(road);
+		if (!last || !unchanged(last.bands, bands)) {
+			const key = [road.key, ...bands.map((band) => this.json(band))].join('|');
+			last = { bands, road: { ...road, crossings: [...bands], key } };
+			this.crossedRoads.set(road, last);
+		}
+		return last.road;
 	}
 
 	private crossingsAt(
@@ -830,16 +853,19 @@ export class Network {
 			)
 				holders.push(node.id);
 		}
+		const crossedBy = new Map<string, Crossings>();
 		for (const nodeId of holders) {
 			const entry = this.crossingsAt(graph, nodeId, spans, shortLink, junctionKeys.get(nodeId));
 			crossingCache.set(nodeId, entry);
 			crossings.set(nodeId, entry.list);
-			for (const { road: id, band } of entry.applied) {
-				const road = roadsById.get(id)!;
-				(road.crossings ??= []).push(band);
-				road.key += '|' + this.json(band);
+			for (const { road, band } of entry.applied) {
+				const list = crossedBy.get(road);
+				if (list) list.push(band);
+				else crossedBy.set(road, [band]);
 			}
 		}
+		for (const [id, bands] of crossedBy)
+			roadsById.set(id, this.withCrossings(roadsById.get(id)!, bands));
 		this.crossingCache = crossingCache;
 		const built = {
 			roadsById,
