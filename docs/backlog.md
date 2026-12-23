@@ -27,8 +27,6 @@ These cases predate the network rewrite. Remove corresponding exceptions in
 | Scene or edit                                                             | Check                                                               |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `curved-y` with 45 m setbacks                                             | Floating center and edge lines (#94)                                |
-| Road leaving a merged junction back over it (Palmetto Bay 3012,-2566)     | Torn outline and overlap                                            |
-| Left turn onto a divided road of two nodes (US-1 at SW 152nd St)          | Default lanes lead into a U-turn, so the turn has no guides         |
 | Two carriageways laid over each other from their fork on                  | One bare slab up to where they part                                 |
 | `curved-y` with fixed controls and junction moved 6 m across and 8 m back | Open seam between branches                                          |
 | Shorten a Y branch below 30 m, then 12 m                                  | Overlap, holes and sudden changes in reach (#89)                    |
@@ -41,6 +39,7 @@ These cases predate the network rewrite. Remove corresponding exceptions in
 | Shift one end by 8 m over 40 m with 25 m setback, or 3–6 m over 60 m      | Excess corner paving and paint outside the road                     |
 | Unequal sidewalk widths, especially across a one-way mouth                | Blend verge and concrete widths without notches                     |
 | Split an arm with a crosswalk 6 m from its junction                       | Changed corner and approach length (#59)                            |
+| A ring under 8 m across its middle (Palmetto Bay 1108,-1507)              | Every node merges into one and the island is paved over             |
 | `compact-roundabout`, a ring node dragged 5 m sideways                    | Ring lying over the leg beside it                                   |
 | Neighbourhood, move node 16 or 112 east 0.5 m                             | Uneven zebra bars at node 122                                       |
 

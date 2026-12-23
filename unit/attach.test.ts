@@ -334,3 +334,53 @@ test('where the road it joins ends, a two-way street takes over the edge it was 
 	const data = sideRoad(preset('street'), { through: false });
 	expect(attachedEnd(data, 'side', 'm').x).toBeCloseTo(4.5, 6);
 });
+
+test('a side road at the fork of a Y joins it, rather than carrying on the stem', () => {
+	const lane = createLanesFrom('lane')[0];
+	const lanes = (...directions: Lane['direction'][]) =>
+		directions.map((direction, i) => ({ ...lane, direction, id: `l${i}` }));
+	for (const [x, y] of [
+		[-80, 0],
+		[-70, 50],
+		[-60, -60],
+		[80, 5]
+	]) {
+		const { derived, scene } = buildModel({
+			nodes: [
+				{ id: 's', x: 0, y: 120 },
+				{
+					id: 'm',
+					x: 0,
+					y: 0,
+					junction: {
+						sides: { left: { road: 'stem', side: 'right' }, right: { road: 'stem', side: 'left' } }
+					}
+				},
+				{ id: 'a', x: -45, y: -110 },
+				{ id: 'b', x: 45, y: -110 },
+				{ id: 'w', x, y }
+			],
+			segments: [
+				{
+					id: 'stem',
+					startNodeId: 's',
+					endNodeId: 'm',
+					lanes: lanes('backward', 'backward', 'forward', 'forward')
+				},
+				{ id: 'left', startNodeId: 'a', endNodeId: 'm', lanes: lanes('forward', 'forward') },
+				{ id: 'right', startNodeId: 'm', endNodeId: 'b', lanes: lanes('forward', 'forward') },
+				{ id: 'side', startNodeId: 'w', endNodeId: 'm', lanes: lanes('backward', 'forward') }
+			]
+		});
+		const to = (from: string) =>
+			derived.junctions
+				.get('m')!
+				.connections.filter((c) => c.from.road === from)
+				.map((c) => c.to.road);
+		const at = `side road to ${x}, ${y}`;
+		expect(to('stem'), at).toContain('right');
+		expect(to('left'), at).toContain('stem');
+		expect(to('side').length, at).toBeGreaterThan(0);
+		expect(check(scene), at).toEqual([]);
+	}
+});

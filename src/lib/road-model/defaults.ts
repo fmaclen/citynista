@@ -2,10 +2,11 @@ import type { JunctionData } from '../core/types';
 import {
 	defaultConnections,
 	kindOf,
+	type Onward,
 	sameAlignment,
 	sideConnections,
 	TURN_TIE,
-	turnFrom
+	courseFrom
 } from './connect';
 import { perimeter, type EndInfo, linkSides } from './ends';
 import { crosses, dot, offsetPoint } from './geometry';
@@ -52,7 +53,7 @@ export function priorityPairs(ends: EndInfo[], connections: Connection[]): Junct
 				(linked.has(a.key + '|' + b.key) || linked.has(b.key + '|' + a.key))
 			) {
 				const rank = sameAlignment(a, b) ? 0 : sameLanes(a, b) ? 1 : 2;
-				candidates.push({ pair: [a, b], score: rank * Math.PI + Math.abs(turnFrom(a, b)) });
+				candidates.push({ pair: [a, b], score: rank * Math.PI + Math.abs(courseFrom(a, b)) });
 			}
 		}
 	}
@@ -71,7 +72,9 @@ export function priorityPairs(ends: EndInfo[], connections: Connection[]): Junct
 				const exits = tied.flatMap(({ pair: [a, b] }) =>
 					a === fork ? [b] : b === fork ? [a] : []
 				);
-				exits.sort((a, b) => turnFrom(fork, a) - turnFrom(fork, b) || a.key.localeCompare(b.key));
+				exits.sort(
+					(a, b) => courseFrom(fork, a) - courseFrom(fork, b) || a.key.localeCompare(b.key)
+				);
 				pair = [fork, exits[0]];
 			}
 		}
@@ -202,10 +205,17 @@ function defaultControl(
 	return control;
 }
 
-export function solveJunction(junction: Junction, ends: EndInfo[], edits?: JunctionData): Junction {
+export function solveJunction(
+	junction: Junction,
+	ends: EndInfo[],
+	edits?: JunctionData,
+	onward?: Onward
+): Junction {
 	const sides = linkSides(junction, ends);
 	const automatic =
-		sides && ends.length > 2 ? sideConnections(sides, junction.anchors) : defaultConnections(ends);
+		sides && ends.length > 2
+			? sideConnections(sides, junction.anchors)
+			: defaultConnections(ends, onward);
 	if (!sides) {
 		automatic.push(...cornerConnections(ends));
 		// A branch without curbs joins its nearest sidewalk, or each of the
@@ -236,9 +246,16 @@ export function solveJunction(junction: Junction, ends: EndInfo[], edits?: Junct
 	}
 	const connections = applyEdits(ends, automatic, edits);
 	const priority = sides ? [] : priorityPairs(ends, connections);
-	const control = sides
+	const attached = (key: string) => !!junction.sides?.includes(key);
+	// A road joining at an edge just before another leaves it gives way: its
+	// traffic crosses the traffic that leaves.
+	const yields = (key: string) => {
+		const into = connections.filter((c) => endKey(c.from) === key).map((c) => endKey(c.to));
+		return attached(key) && into.some(attached) && !into.every(attached);
+	};
+	const control: Record<string, Control> = sides
 		? Object.fromEntries(
-				ends.filter((e) => e.incoming.length).map((e) => [e.key, 'none' as Control])
+				ends.filter((e) => e.incoming.length).map((e) => [e.key, yields(e.key) ? 'yield' : 'none'])
 			)
 		: defaultControl(ends, new Set(priority.flat()), connections);
 	for (const [key, value] of Object.entries(edits?.control ?? {}))

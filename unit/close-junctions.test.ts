@@ -11,7 +11,7 @@ import { inside, offset, subtract, toPath, union } from '../src/lib/road-model/c
 import type { Drawing } from '../src/lib/road-model/drawing';
 import { dist, offsetPoint } from '../src/lib/road-model/geometry';
 import type { Pt } from '../src/lib/road-model/model';
-import { buildModel, liveShape, nodeOf, readScene } from './model';
+import { buildModel, liveShape, nodeOf, readScene, segmentOf } from './model';
 
 const LANE = 5;
 const ring = (graph: GraphData) => graph.segments.filter((s) => s.id.startsWith('ring-'));
@@ -336,5 +336,184 @@ test('no road is left with both ends in one junction where a divided road is cro
 			for (const { ends } of scene.place.junctions)
 				expect(new Set(ends.map((e) => e.road)).size, at).toBe(ends.length);
 			expect(check(scene), at).toEqual([]);
+		}
+});
+
+// Rings a few metres across, anticlockwise, each arm split into its two halves.
+type Arm = [id: string, x: number, y: number, node: number, way: 'in' | 'out', control?: Pt];
+function smallRing(nodes: [number, number, control: [number, number]][], arms: Arm[]): GraphData {
+	const lane = { ...createLanesFrom('lane')[0], width: 3.5 };
+	const walk = { ...createLanesFrom('street')[0], width: 1.5 };
+	const numbered = (lanes: Lane[]) => lanes.map((l, i) => ({ ...l, id: `l${i}` }));
+	return {
+		nodes: [
+			...nodes.map(([x, y], i) => ({ id: `r${i}`, x, y })),
+			...arms.map(([id, x, y]) => ({ id: `${id}-far`, x, y }))
+		],
+		segments: [
+			...nodes.map(([, , [controlX, controlY]], i) => ({
+				id: `ring-${i}`,
+				startNodeId: `r${i}`,
+				endNodeId: `r${(i + 1) % nodes.length}`,
+				controlX,
+				controlY,
+				lanes: numbered([{ ...lane, width: 5 }])
+			})),
+			...arms.map(([id, , , node, way, control]) => ({
+				id,
+				startNodeId: way === 'in' ? `${id}-far` : `r${node}`,
+				endNodeId: way === 'in' ? `r${node}` : `${id}-far`,
+				...(control && { controlX: control.x, controlY: control.y }),
+				offsetStart: 0.75,
+				offsetEnd: 0.75,
+				lanes: numbered([lane, walk])
+			}))
+		]
+	};
+}
+
+test('a ring merged into two halves keeps its island round, and the way round it', () => {
+	const graph = smallRing(
+		[
+			[9.4, 1.4, [10.1, -1.8]],
+			[8.7, -4.7, [6.4, -9.3]],
+			[1.4, -10.1, [-1.8, -10.5]],
+			[-4.7, -9, [-7.6, -7.4]],
+			[-8.9, -4.5, [-10.6, -0.9]],
+			[-9.2, 2.8, [-8.1, 5.9]],
+			[-5.3, 7.6, [-0.2, 10.9]],
+			[6.4, 6.7, [8.6, 5.3]]
+		],
+		[
+			['e-out', 45, 1, 0, 'out'],
+			['e-in', 45, -7, 1, 'in'],
+			['n-out', 0.3, -47.6, 2, 'out'],
+			['n-in', -4.6, -47.1, 3, 'in', { x: -6.8, y: -25.5 }],
+			['w-out', -47.9, -4.6, 4, 'out'],
+			['w-in', -47.9, 3.4, 5, 'in'],
+			['s-out', 0.5, 49.6, 6, 'out'],
+			['s-in', 8, 49.6, 7, 'in']
+		]
+	);
+	const { scene } = buildModel(graph);
+	const { asphalt } = layers(scene);
+	for (let a = 0; a < 2 * Math.PI; a += Math.PI / 12) {
+		const at = (r: number) => ({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+		expect(inside(asphalt, at(6)), `island at ${a}`).toBe(false);
+		expect(inside(asphalt, at(9)), `ring at ${a}`).toBe(true);
+	}
+	const round = scene.place.junctions.filter((j) => j.members.some((m) => m.startsWith('r')));
+	expect(Math.max(...round.map((j) => j.members.length))).toBeGreaterThan(2);
+	for (const { id, connections } of round)
+		expect(
+			connections.some((c) => [c.from, c.to].every((l) => l.road.startsWith('ring'))),
+			id
+		).toBe(true);
+});
+
+test('a slip road that leaves back over its junction has a whole mouth', () => {
+	const lanes = (direction: 'forward' | 'backward') => ({
+		...createLanesFrom('lane')[0],
+		direction
+	});
+	const two = [lanes('backward'), lanes('forward')];
+	const at = {
+		e: [80, 0],
+		a: [0, 0],
+		b: [-20, 0],
+		w: [-90, 0],
+		nw: [-60, -60],
+		s: [-45, -70],
+		on: [-80, 8]
+	};
+	const roads: [string, string, string, Lane[]][] = [
+		['east', 'e', 'a', two],
+		['link', 'a', 'b', two],
+		['west', 'b', 'w', two],
+		['north', 'b', 'nw', [lanes('forward'), lanes('forward')]],
+		['slip', 'a', 's', [lanes('forward')]],
+		['entry', 'on', 'a', [lanes('forward')]]
+	];
+	const { scene } = buildModel({
+		nodes: Object.entries(at).map(([id, [x, y]]) => ({ id, x, y })),
+		segments: roads.map(([id, startNodeId, endNodeId, section]) => ({
+			id,
+			startNodeId,
+			endNodeId,
+			lanes: section.map((l, i) => ({ ...l, id: `l${i}` })),
+			...(id === 'slip' && { controlX: -30, controlY: -30 })
+		}))
+	});
+	expect(scene.place.junctions.some((j) => j.members.length > 1)).toBe(true);
+	expect(check(scene).filter((f) => f.startsWith('hole'))).toEqual([]);
+});
+
+test('a sidewalk lies outside the curb where two mouths stand proud of it', () => {
+	const street = createLanesFrom('street');
+	const carriageway = [0, 1].map(() => createLanesFrom('lane')[0]);
+	const roads: [string, string, string, Lane[]][] = [
+		['west', 'w', 'a', street],
+		['middle', 'a', 'b', street],
+		['east', 'b', 'e', street],
+		['in', 's', 'a', carriageway],
+		['out', 'b', 't', carriageway]
+	];
+	const at = { w: [-60, 0], a: [0, 0], b: [3, 0], e: [60, 0], s: [0, 28], t: [3, 28] };
+	const { scene } = buildModel({
+		nodes: Object.entries(at).map(([id, [x, y]]) => ({ id, x, y })),
+		segments: roads.map(([id, startNodeId, endNodeId, section]) => ({
+			id,
+			startNodeId,
+			endNodeId,
+			lanes: section.map((l, i) => ({ ...l, id: `l${i}` }))
+		}))
+	});
+	expect(check(scene).filter((f) => f.includes('seam'))).toEqual([]);
+});
+
+test('an entry that bends as it meets a small ring keeps its width all the way in', () => {
+	const graph = smallRing(
+		[
+			[8.8, -4.3, [8, -6.3]],
+			[5.2, -8, [-0.2, -11.2]],
+			[-5.3, -7.5, [-7.1, -6.3]],
+			[-8.1, -4.4, [-11, 0.8]],
+			[-6.6, 6.8, [-5.8, 7.9]],
+			[-4.5, 8.4, [3.1, 11.4]],
+			[6.7, 7.3, [7.5, 6.4]],
+			[8.3, 5.4, [11.1, 2.2]]
+		],
+		[
+			['s-in', 4.6, 40, 6, 'in', { x: 3.6, y: 14 }],
+			['s-out', -2.1, 40, 5, 'out', { x: -2.5, y: 14.5 }],
+			['e-in', 33, 1.3, 0, 'in'],
+			['e-out', 32.9, 3.5, 7, 'out']
+		]
+	);
+	const { scene } = buildModel(graph);
+	const { asphalt } = layers(scene);
+	const { curve } = scene.roadsById.get('s-in')!.path;
+	for (let d = 1; d < curve.length; d += 0.5) {
+		const { p, n } = frameAt({ curve, from: 0, length: curve.length }, d);
+		for (const side of [-1, 1])
+			expect(inside(asphalt, offsetPoint(p, n, side * 1.4)), `${d} m in, ${side}`).toBe(true);
+	}
+});
+
+test('a zebra and its stop line keep clear of each other however near the road is split', () => {
+	for (const x of [0, 50, 90])
+		for (const cut of [6, 8, 10, 12, 14, 16]) {
+			const data = sideStreets([0]);
+			nodeOf(data, 'off0').x = x;
+			// A side road without sidewalks takes its zebra from the street's.
+			segmentOf(data, 'side0').lanes = ['forward', 'backward'].map((direction, i) => ({
+				...createLanesFrom('lane')[0],
+				direction: direction as Lane['direction'],
+				id: `l${i}`
+			}));
+			const graph = liveShape(data);
+			split(graph, 'side0', 1 - cut / Math.hypot(x, 80));
+			const faults = check(buildModel(graph).scene);
+			expect(faults, `${cut} m from the junction, ${x} m aslant`).toEqual([]);
 		}
 });

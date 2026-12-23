@@ -67,9 +67,7 @@ export function reaches(runs: Arm[][]) {
 	return trims.map(({ least, clear }, i) => ({
 		least,
 		stop: reach[i] > least && !arms[i].walks && !arms[i].sloped ? reach[i] + NOSE_ROOM : reach[i],
-		clear: reach[i] > least ? reach[i] : clear,
-		// Another road leans toward this one, with ground between the two.
-		beside: arms.some((b) => b !== arms[i] && dot(b.out, arms[i].out) > 0.2)
+		clear: reach[i] > least ? reach[i] : clear
 	}));
 }
 
@@ -109,8 +107,7 @@ function setbacks(arms: Arm[], parted: (i: number, k: number, estimate: number) 
 			};
 			const rounded = past(span, room);
 			const beyond = cos > 0 ? parted(i, k, rounded) : Infinity;
-			if (cornered(arm, other)) least = Math.max(least, rounded);
-			else least = Math.max(least, Math.min(rounded, beyond + NOSE_ROOM));
+			least = Math.max(least, Math.min(rounded, beyond + Math.max(room, NOSE_ROOM)));
 			clear = Math.max(clear, Math.min(past(other.roadway, CURB_GAP), beyond));
 		}
 		return { least, clear: Math.min(least, clear) };
@@ -133,6 +130,16 @@ function parting(bodies: Body[], trims: number[]) {
 		}
 	return reach;
 }
+
+// How far roads leaving side by side go before there is ground between them.
+export const partedAt = (arms: Arm[]) =>
+	Math.max(
+		0,
+		...parting(
+			arms.map((arm) => bodyOf([arm], 1)),
+			arms.map(() => TAPER.THROUGH_GAP)
+		)
+	);
 
 function pieceOf({ curve, segment, full, roadway, end }: Arm, from: number) {
 	const line: RoadPath = { curve, from: 0, length: curve.length };
