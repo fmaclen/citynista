@@ -4,6 +4,7 @@
 	import CityBar from '$lib/components/CityBar.svelte';
 	import FpsCounter from '$lib/components/FpsCounter.svelte';
 	import LaneEditor from '$lib/components/LaneEditor.svelte';
+	import MapCredit from '$lib/components/MapCredit.svelte';
 	import ControlBadges from '$lib/components/ControlBadges.svelte';
 	import Readout from '$lib/components/Readout.svelte';
 	import { untrack } from 'svelte';
@@ -118,5 +119,6 @@
 	<LaneEditor />
 	<ControlBadges />
 	<Readout />
+	<MapCredit />
 	<div bind:this={containerElement} class="h-full w-full"></div>
 </div>

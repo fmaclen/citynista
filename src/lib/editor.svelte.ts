@@ -6,8 +6,16 @@ import { Graph } from './core/graph';
 import { watchGrades } from './core/crossings';
 import { drawIndex } from './modes/draw-index';
 import { CLEARANCE, heightAlong, nodeHeight } from './core/elevation';
-import { CityStore, loadExample } from './core/city-store';
-import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } from './core/types';
+import { CityStore, loadExample, loadScenery } from './core/city-store';
+import type {
+	Brush,
+	CameraState,
+	CityRecord,
+	CitySummary,
+	GraphData,
+	Lane,
+	Scenery
+} from './core/types';
 import {
 	cloneLanes,
 	defaultHotbar,
@@ -34,6 +42,7 @@ import {
 	type PickedCrosswalk
 } from './core/crosswalks';
 import { RoadRenderer } from './rendering/road-renderer';
+import { landOf } from './rendering/land';
 import { TreeRenderer } from './rendering/trees';
 import { SelectionRenderer } from './rendering/selection-renderer';
 import { HandleRenderer } from './rendering/handle-renderer';
@@ -108,6 +117,8 @@ export class Editor {
 	currentCityId = $state('');
 	currentCityName = $state('');
 	currentExampleId = $state<string | null>(null);
+	scenery = $state.raw<Scenery | null>(null);
+	private sceneryId?: string;
 	saveAsOpen = $state(false);
 	dirty = $state(false);
 	saveError = $state<string | null>(null);
@@ -592,6 +603,7 @@ export class Editor {
 		this.wrote(stored);
 		this.currentCityId = city.id;
 		this.currentCityName = city.name;
+		void this.showScenery(city.scenery);
 		this.cityCamera = this.readCameraCache(city.id) ?? city.camera;
 		this.cities = this.cityStore.list();
 		this.graph.fromJSON(city.graph);
@@ -612,7 +624,8 @@ export class Editor {
 			id: this.currentCityId,
 			name: this.currentCityName,
 			graph: this.graph.toJSON(),
-			camera: this.cameraForSave()
+			camera: this.cameraForSave(),
+			scenery: this.sceneryId
 		});
 		if (!this.wrote(saved)) return;
 		// Recording the current city can fail on its own (storage full on boot),
@@ -624,7 +637,12 @@ export class Editor {
 	}
 
 	saveAs(name: string) {
-		const city = this.cityStore.create(name, this.graph.toJSON(), this.cameraForSave());
+		const city = this.cityStore.create(
+			name,
+			this.graph.toJSON(),
+			this.cameraForSave(),
+			this.sceneryId
+		);
 		if (!this.wrote(city)) return false;
 		this.saveAsOpen = false;
 		this.cityStore.setCurrentId(city.id);
@@ -692,6 +710,7 @@ export class Editor {
 
 	private showCity(city: CityRecord, camera: CameraState | null) {
 		this.cityCamera = camera;
+		void this.showScenery(city.scenery);
 		// In ?topdown / screenshot mode the camera is fixed deterministically — don't
 		// clobber it with the city's saved view (or the e2e screen coords drift).
 		if (!this.sceneManager.isDeterministicCamera()) {
@@ -702,6 +721,19 @@ export class Editor {
 		this.clearHistory();
 		this.saveError = null;
 		this.cities = this.cityStore.list();
+	}
+
+	private async showScenery(id?: string) {
+		if (id === this.sceneryId) return;
+		this.sceneryId = id;
+		this.scenery = null;
+		const scenery = id ? await loadScenery(id) : null;
+		// Another city may have opened while this one's scenery loaded.
+		if (id !== this.sceneryId) return;
+		this.scenery = scenery;
+		const shore = this.sceneManager.ground.update(scenery?.water ?? []);
+		this.trees.settle(scenery && landOf(scenery, shore));
+		this.rebuildRoads();
 	}
 
 	async openExample(id: string) {
@@ -800,7 +832,8 @@ export class Editor {
 		this.graphRevision++;
 		this.sceneManager.invalidate();
 		this.roadRenderer.update(this.graph);
-		this.trees.update(this.roadRenderer.scene!);
+		// Where the houses, woods and water are decides what grows.
+		if (!this.sceneryId || this.scenery) this.trees.update(this.roadRenderer.scene!);
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.refreshCrosswalks();

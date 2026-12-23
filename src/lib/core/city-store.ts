@@ -1,4 +1,4 @@
-import type { CameraState, CityRecord, CitySummary, GraphData } from './types';
+import type { CameraState, CityRecord, CitySummary, GraphData, Scenery } from './types';
 
 // A schema bump discards older cities on the next boot.
 export const SCHEMA_VERSION = 5;
@@ -15,6 +15,7 @@ const EMPTY_GRAPH: GraphData = { nodes: [], segments: [] };
 
 export const EXAMPLES: CitySummary[] = [
 	{ id: 'neighbourhood', name: 'Neighbourhood' },
+	{ id: 'palmetto-bay', name: 'Palmetto Bay' },
 	{ id: 'lane-workshop', name: 'Lane workshop' },
 	{ id: 'overpass', name: 'Overpass' }
 ];
@@ -57,7 +58,8 @@ export class CityStore {
 			city = null;
 		}
 		if (city?.version !== SCHEMA_VERSION) return null;
-		return { id: city.id, name: city.name, graph: city.graph, camera: city.camera ?? null };
+		const { name, graph, camera, scenery } = city;
+		return { id: city.id, name, graph, camera: camera ?? null, scenery };
 	}
 
 	// Roll back the record if the index write runs out of storage.
@@ -139,9 +141,14 @@ export class CityStore {
 		return id;
 	}
 
-	create(name: string, graph: GraphData = EMPTY_GRAPH, camera: CameraState | null = null) {
+	create(
+		name: string,
+		graph: GraphData = EMPTY_GRAPH,
+		camera: CameraState | null = null,
+		scenery?: string
+	) {
 		const id = this.freeId(name);
-		const city: CityRecord = { id, name: id, graph, camera };
+		const city: CityRecord = { id, name: id, graph, camera, scenery };
 		return this.save(city) ? city : null;
 	}
 
@@ -153,7 +160,7 @@ export class CityStore {
 			if (current) return { city: current, stored: true };
 		}
 		const name = this.freeId('untitled');
-		const city = { id: name, name, graph: EMPTY_GRAPH, camera: null };
+		const city: CityRecord = { id: name, name, graph: EMPTY_GRAPH, camera: null };
 		const stored = this.save(city);
 		this.setCurrentId(city.id);
 		return { city, stored };
@@ -175,7 +182,17 @@ export async function loadExample(id: string): Promise<CityRecord | null> {
 		const graph: GraphData = data?.graph;
 		const camera: CameraState | null = data?.camera ?? null;
 		if (!Array.isArray(graph?.nodes) || !Array.isArray(graph?.segments)) return null;
-		return { id, name: example.name, graph, camera };
+		return { id, name: example.name, graph, camera, scenery: data.scenery };
+	} catch {
+		return null;
+	}
+}
+
+export async function loadScenery(id: string): Promise<Scenery | null> {
+	if (!EXAMPLES.some((e) => e.id === id)) return null;
+	try {
+		const response = await fetch(`/examples/${id}.scenery.json`);
+		return response.ok ? await response.json() : null;
 	} catch {
 		return null;
 	}

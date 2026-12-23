@@ -1,3 +1,5 @@
+import type { Pt } from '../road-model/model';
+
 export type LaneRole = 'vehicle' | 'pedestrian' | 'buffer';
 export type LaneMaterial = 'asphalt' | 'concrete' | 'grass' | 'dirt';
 export type LanePaint = 'none' | 'dashed' | 'solid' | 'double';
@@ -130,11 +132,31 @@ export interface CameraState {
 	polar: number;
 }
 
+// A footprint: [kind, height, x0, y0, x1, y1, ...], in metres. Kind 0 is a
+// house, 1 a larger building. The ring closes itself.
+export type Building = number[];
+
+export interface Park {
+	wooded: boolean;
+	rings: Pt[][];
+}
+
+// What stands around the roads and is not edited. Water and parks list their
+// outside ring first, then any holes.
+export interface Scenery {
+	credit: string;
+	water: Pt[][][];
+	parks: Park[];
+	buildings: Building[];
+}
+
 export interface CityRecord {
 	id: string;
 	name: string;
 	graph: GraphData;
 	camera: CameraState | null;
+	// The example whose scenery it stands in.
+	scenery?: string;
 }
 
 export interface CitySummary {

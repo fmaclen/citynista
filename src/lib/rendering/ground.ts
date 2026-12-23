@@ -33,8 +33,6 @@ const square = (size: number): Pt[] => {
 // The slab of land the city stands on, with the water let into it.
 export class Ground {
 	private group = new THREE.Group();
-	private water: Pt[][][] | undefined;
-	private shore: Paths = [];
 	private materials = {
 		grass: finish(
 			new THREE.MeshLambertMaterial({
@@ -61,20 +59,15 @@ export class Ground {
 		this.build([]);
 	}
 
-	update(water: Pt[][][] | undefined) {
-		if (water === this.water) return;
-		this.water = water;
+	update(water: Pt[][][]) {
 		// Islands come back out of the water they stand in.
 		const bodies = union(
-			(water ?? []).flatMap(([outside, ...islands]) =>
-				subtract([toPath(outside)], islands.map(toPath))
-			)
+			water.flatMap(([outside, ...islands]) => subtract([toPath(outside)], islands.map(toPath)))
 		);
-		this.shore = offset(bodies, SHORE);
 		this.build(bodies);
+		// The water's edge and a little beyond, where nothing should be planted.
+		return offset(bodies, SHORE).map(fromPath);
 	}
-
-	wet = (p: Pt) => this.shore.length > 0 && inside(this.shore, p);
 
 	private build(bodies: Paths) {
 		this.empty();
