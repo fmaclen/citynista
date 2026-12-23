@@ -41,12 +41,14 @@ const cross = (a: Pt, b: Pt) => a.x * b.y - a.y * b.x;
 const degrees = (a: Pt, b: Pt) =>
 	(Math.abs(Math.atan2(cross(a, b), a.x * b.x + a.y * b.y)) * 180) / Math.PI;
 
-export function toSegment(p: Pt, a: Pt, b: Pt) {
+// The nearest point of a straight line between two others, and how far it is.
+export function onSegment(p: Pt, a: Pt, b: Pt) {
 	const dx = b.x - a.x,
 		dy = b.y - a.y;
 	const f = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1);
-	return dist(p, between(a, b, Math.max(0, Math.min(1, f))));
+	return between(a, b, Math.max(0, Math.min(1, f)));
 }
+export const toSegment = (p: Pt, a: Pt, b: Pt) => dist(p, onSegment(p, a, b));
 
 // A kink under a degree can't be seen. From there on it soon costs more than
 // another curve, up to a real corner, where no curve is an alternative.

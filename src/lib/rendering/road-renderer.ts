@@ -15,7 +15,7 @@ import { COLOURS } from './road-palette';
 
 const TINT = 0.7;
 const ROAD_Y = 0.07;
-// Negative, so the flat map paints before the ground it lies on.
+// Negative, so the flat map is down before anything that stands on it.
 const orderOf = (level: number) => level - 2 * SLAB_LEVEL;
 
 const FINISH: Record<string, Finish> = {

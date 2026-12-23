@@ -1,5 +1,5 @@
-// What stands around the roads in an OpenStreetMap extract: water, parks and
-// buildings.
+// What stands around the roads in an OpenStreetMap extract: water, parks,
+// buildings, and the paving between them.
 import {
 	area,
 	booleanOpWithPolyTree,
@@ -19,6 +19,7 @@ import type { Building, Park, Scenery } from '../src/lib/core/types';
 import type { Pt } from '../src/lib/road-model/model';
 import type { OsmElement, Project, Tags } from './import-osm';
 import { dist } from './fit-curves';
+import { pavingFrom, type StreetLine } from './osm-paving';
 
 const CANAL_WIDTH = 12;
 const DETAIL = 0.5;
@@ -171,7 +172,7 @@ function bodies(tree: PolyPath64): Pt[][][] {
 }
 
 // The outlines of a closed way or a multipolygon, holes included.
-function outlines(e: OsmElement, project: Project): Pt[][] {
+export function outlines(e: OsmElement, project: Project): Pt[][] {
 	if (e.type === 'node') return [];
 	if (e.type === 'way') return [e.geometry.map(project)].filter(closed);
 	const lines = e.members.flatMap(({ geometry }) => (geometry ? [geometry.map(project)] : []));
@@ -223,7 +224,6 @@ const isGreen = (t: Tags) =>
 	/^(wetland|grassland)$/.test(t.natural ?? '') ||
 	/^(grass|meadow|recreation_ground)$/.test(t.landuse ?? '');
 
-// Woods lie on top of the park around them, and neither covers water.
 // Mapped heights are surveyed from the air and reach the top of everything:
 // the ridge of a house, or the sign and the plant on a shop. Walls stop short.
 function wallHeight(kind: number, top: number, levels: number) {
@@ -232,6 +232,7 @@ function wallHeight(kind: number, top: number, levels: number) {
 	return !top || top < 6.2 ? 3.1 : Math.min(9, top - 2);
 }
 
+// Woods lie on top of the park around them, and neither covers water.
 function parksOf(elements: OsmElement[], project: Project, half: number, water: Paths): Park[] {
 	const all = (keep: (t: Tags) => boolean) =>
 		elements.flatMap((e) => (e.tags && keep(e.tags) ? fill(outlines(e, project)) : []));
@@ -267,10 +268,11 @@ export function sceneryFrom(
 	elements: OsmElement[],
 	project: Project,
 	half: number,
-	inRegion: (p: Pt) => boolean
+	inRegion: (p: Pt) => boolean,
+	streets: StreetLine[] = []
 ): Omit<Scenery, 'credit'> {
 	const water = waterOf(elements, project, half);
-	return {
+	const standing = {
 		water: bodies(water),
 		parks: parksOf(elements, project, half, flat(water)),
 		buildings: elements.flatMap((e) => {
@@ -284,4 +286,5 @@ export function sceneryFrom(
 			});
 		})
 	};
+	return { ...standing, ...pavingFrom(elements, project, inRegion, streets, standing) };
 }

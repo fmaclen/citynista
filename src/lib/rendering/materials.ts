@@ -1,7 +1,17 @@
 import * as THREE from 'three';
 import { COLOURS } from './road-palette';
 
-export type Finish = 'grass' | 'asphalt' | 'concrete' | 'dirt' | 'water' | 'paint';
+export type Finish = 'grass' | 'asphalt' | 'concrete' | 'dirt' | 'water' | 'paint' | 'mixed';
+
+// What a mesh with the mixed finish can say each of its corners is made of.
+export const enum Surface {
+	Grass,
+	Asphalt,
+	Concrete,
+	Dirt,
+	Water,
+	Line
+}
 
 // Towards the sun, from the side so curbs, banks and trees all show a lit
 // and a shaded face at the opening view.
@@ -61,7 +71,7 @@ export const grain = () => (texture ??= grainTexture());
 
 // Everything is textured from its place in the world, so a verge, a bank and
 // the open ground carry the same grass without sharing a mesh.
-const SHADE: Record<Finish, string> = {
+const SHADE: Record<Exclude<Finish, 'mixed'>, string> = {
 	grass: `
 		float broad = grainAt(640.0).r - 0.5;
 		vec4 near = grainAt(47.0);
@@ -84,15 +94,30 @@ const SHADE: Record<Finish, string> = {
 		diffuseColor.rgb = mix(diffuseColor.rgb, road, 0.8 * smoothstep(0.3, 1.5, max(footprint.x, footprint.y)));`
 };
 
+// Lines on a mixed mesh have more than roads under them, so they turn clear.
+const MIXED = `
+	${(['grass', 'asphalt', 'concrete', 'dirt', 'water'] as const)
+		.map((look, i) => `if (skin < ${i}.5) {${SHADE[look]}} else`)
+		.join(' ')} {
+		vec2 footprint = fwidth(worldAt);
+		diffuseColor.a *= 1.0 - smoothstep(0.2, 1.0, max(footprint.x, footprint.y));
+	}`;
+
 const road = new THREE.Color(COLOURS.asphalt);
 
 export function finish<M extends THREE.Material>(material: M, look: Finish): M {
+	const mixed = look === 'mixed';
 	material.customProgramCacheKey = () => look;
 	material.onBeforeCompile = (shader) => {
 		shader.uniforms.grain = { value: grain() };
 		shader.uniforms.road = { value: road };
 		shader.vertexShader = shader.vertexShader
-			.replace('#include <common>', '#include <common>\nvarying vec2 worldAt;')
+			.replace(
+				'#include <common>',
+				`#include <common>
+				varying vec2 worldAt;
+				${mixed ? 'attribute float surface;\nvarying float skin;' : ''}`
+			)
 			// Flat pieces carry no normals. Shadows still need to know which way is up.
 			.replace(
 				'#include <beginnormal_vertex>',
@@ -101,18 +126,24 @@ export function finish<M extends THREE.Material>(material: M, look: Finish): M {
 			)
 			.replace(
 				'#include <project_vertex>',
-				'#include <project_vertex>\nworldAt = (modelMatrix * vec4(transformed, 1.0)).xz;'
+				`#include <project_vertex>
+				worldAt = (modelMatrix * vec4(transformed, 1.0)).xz;
+				${mixed ? 'skin = surface;' : ''}`
 			);
 		shader.fragmentShader = shader.fragmentShader
 			.replace(
 				'#include <common>',
 				`#include <common>
 				varying vec2 worldAt;
+				${mixed ? 'varying float skin;' : ''}
 				uniform sampler2D grain;
 				uniform vec3 road;
 				vec4 grainAt(float metres) { return texture2D(grain, worldAt / metres); }`
 			)
-			.replace('#include <color_fragment>', `#include <color_fragment>${SHADE[look]}`);
+			.replace(
+				'#include <color_fragment>',
+				`#include <color_fragment>${mixed ? MIXED : SHADE[look]}`
+			);
 	};
 	return material;
 }
