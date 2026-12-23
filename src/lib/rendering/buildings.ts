@@ -22,6 +22,8 @@ const COPING = 0.3;
 const JOG = 1.4;
 // The share of a plan its rectangles may get wrong before it gets a flat roof.
 const MISFIT = 0.12;
+// Walls this close belong to one building, as far as the eye can tell.
+const PARTY = 0.4;
 // How far the soft shadow at the foot of a wall spreads.
 const CONTACT = 1.7;
 const CONTACT_SHADE = 0.42;
@@ -70,6 +72,8 @@ const enum Skin {
 	Tiles,
 	Deck
 }
+
+const middleOf = ({ x0, y0, x1, y1 }: Box): Pt => ({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
 
 const chance = ({ x, y }: Pt, salt: number) =>
 	chanceAt(Math.round(x * 10), Math.round(y * 10), salt);
@@ -126,6 +130,19 @@ const meet = (a: Pt[], b: Pt[]) =>
 	within(a, b[0]) ||
 	within(b, a[0]) ||
 	a.some((p, i) => b.some((q, j) => crosses(p, a[(i + 1) % a.length], q, b[(j + 1) % b.length])));
+
+const gapTo = (ring: Pt[], p: Pt) =>
+	ring.reduce((least, a, i) => {
+		const b = ring[(i + 1) % ring.length];
+		const [dx, dy] = [b.x - a.x, b.y - a.y];
+		const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
+		const f = Math.max(0, Math.min(1, t));
+		return Math.min(least, Math.hypot(a.x + dx * f - p.x, a.y + dy * f - p.y));
+	}, Infinity);
+
+// Whether two buildings stand wall to wall.
+const adjoin = (a: Pt[], b: Pt[]) =>
+	[...a.filter((p) => gapTo(b, p) < PARTY), ...b.filter((p) => gapTo(a, p) < PARTY)].length > 1;
 
 // One stretch of outside wall. `outA` and `outB` run along the mitres at its
 // ends, a metre out from the wall.
@@ -489,21 +506,22 @@ function house(
 	{ along, rects, edges }: Plan,
 	eaves: number,
 	at: Pt,
+	kin: Pt,
 	street?: Street,
-	served = false
+	clear: (drive: Pt[]) => boolean = () => true
 ) {
 	const small = Math.max(...rects.map((r) => Math.min(r.x1 - r.x0, r.y1 - r.y0)));
 	const over = Math.min(EAVES, 0.12 * small);
-	const pitch = 0.37 + 0.09 * chance(at, 1);
-	const tone = 0.92 + 0.16 * chance(at, 2);
+	const pitch = 0.37 + 0.09 * chance(kin, 1);
+	const tone = 0.92 + 0.16 * chance(kin, 2);
 
-	out.paint(pick(WALLS, chance(at, 3)), 0.96 + 0.06 * chance(at, 4), Skin.House);
+	out.paint(pick(WALLS, chance(kin, 3)), 0.96 + 0.06 * chance(kin, 4), Skin.House);
 	const front = frontOf(edges, at, street);
 	const seed = wallSeed(front, at);
 	for (const [k, edge] of edges.entries())
 		out.upright(edge.a, edge.b, edge.n, 0, eaves, small > 5 ? seed(edge, k) : -1);
-	const drive =
-		small > 5 && !served ? driveOf(front, seed(front, edges.indexOf(front)), street) : null;
+	const way = small > 5 ? driveOf(front, seed(front, edges.indexOf(front)), street) : null;
+	const drive = way && clear(way) ? way : null;
 	if (drive) {
 		out.paint(pick(DRIVES, chance(at, 6)), 1, Skin.Deck);
 		out.flat(drive[0], drive[1], drive[2], drive[3], 0.05);
@@ -512,7 +530,7 @@ function house(
 	for (const { a, b, n, outA, outB } of edges)
 		out.upright(moved(a, outA, over), moved(b, outB, over), n, eaves - FASCIA, eaves + 0.02);
 
-	out.paint(pick(ROOFS, chance(at, 5)), tone, Skin.Tiles);
+	out.paint(pick(ROOFS, chance(kin, 5)), tone, Skin.Tiles);
 	const up = 1 / Math.hypot(1, pitch);
 	for (const r of rects) {
 		const ring = cornersOf(
@@ -774,11 +792,17 @@ export class BuildingRenderer {
 		this.buildings = buildings;
 		type Tile = { moulds: [Mould, Mould]; standing: { one: Standing; from: number[] }[] };
 		const tiles = new Map<string, Tile>();
-		for (const building of buildings) {
+		const plots = buildings.flatMap((building) => {
 			const ring = cleaned(building);
-			if (ring.length < 3) continue;
-			const box = bounds(ring);
-			const at = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
+			if (ring.length < 3) return [];
+			const one: Standing = { ring, box: bounds(ring), ranges: [], struck: 0 };
+			this.file(one, this.cells);
+			return [{ building, one }];
+		});
+		const first = this.families(plots.map(({ one }) => one));
+		for (const { building, one } of plots) {
+			const { ring, box } = one;
+			const at = middleOf(box);
 			const key = `${Math.floor(at.x / TILE)},${Math.floor(at.y / TILE)}`;
 			let tile = tiles.get(key);
 			if (!tile) tiles.set(key, (tile = { moulds: [new Mould(), new Mould()], standing: [] }));
@@ -787,15 +811,22 @@ export class BuildingRenderer {
 			const [kind, eaves] = building;
 			const plan = fitPlan(ring);
 			const home = kind !== 1;
+			const kin = middleOf(first(one).box);
 			const { edges, drive } =
 				home && plan
-					? house(walls, plan, eaves, at, street, kind === 2)
+					? house(
+							walls,
+							plan,
+							eaves,
+							at,
+							kin,
+							street,
+							(drive) => kind !== 2 && this.clear(drive, one)
+						)
 					: block(walls, ring, plan, eaves, home, at);
 			contact(ground, edges);
-			const one: Standing = { ring, box, ranges: [], struck: 0 };
 			if (drive) this.file({ ring: drive, box: bounds(drive) }, this.drives);
 			tile.standing.push({ one, from });
-			this.file(one, this.cells);
 		}
 		for (const { moulds, standing } of tiles.values())
 			for (const [k, mould] of moulds.entries()) {
@@ -810,6 +841,35 @@ export class BuildingRenderer {
 					one.ranges.push({ index, start: from[k], count: end - from[k] });
 				}
 			}
+	}
+
+	// Finds the first of the buildings that one stands wall to wall with.
+	private families(all: Standing[]) {
+		const lead = new Map<Standing, Standing>();
+		const first = (one: Standing) => {
+			while (lead.has(one)) one = lead.get(one)!;
+			return one;
+		};
+		for (const one of all)
+			this.eachCell(one.box, (cell) => {
+				for (const other of this.cells.get(cell)!) {
+					if (other === one || !overlaps(one.box, other.box, PARTY)) continue;
+					const [a, b] = [first(one), first(other)];
+					if (a !== b && adjoin(one.ring, other.ring)) lead.set(b, a);
+				}
+			});
+		return first;
+	}
+
+	// Whether a drive keeps off the others, and off every building but its own.
+	private clear(drive: Pt[], own: Standing) {
+		const box = bounds(drive);
+		let is = true;
+		this.eachCell(box, (cell) => {
+			const others = [...(this.cells.get(cell) ?? []), ...(this.drives.get(cell) ?? [])];
+			is &&= !others.some((o) => o !== own && overlaps(box, o.box) && meet(drive, o.ring));
+		});
+		return is;
 	}
 
 	// Takes away the buildings the roads now run through, and puts back the ones
@@ -890,15 +950,7 @@ export class BuildingRenderer {
 			for (const { ring, box: around } of [...standing, ...(this.drives.get(cell) ?? [])]) {
 				if (is) return;
 				if (!overlaps(around, box)) continue;
-				is =
-					within(ring, p) ||
-					ring.some((a, i) => {
-						const b = ring[(i + 1) % ring.length];
-						const [dx, dy] = [b.x - a.x, b.y - a.y];
-						const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
-						const f = Math.max(0, Math.min(1, t));
-						return Math.hypot(a.x + dx * f - p.x, a.y + dy * f - p.y) < margin;
-					});
+				is = within(ring, p) || gapTo(ring, p) < margin;
 			}
 		});
 		return is;
