@@ -804,7 +804,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		}
 		const ring = (id: string) => editor.graph.nodes.get(id)?.crosswalk;
 		if (editor.selectedSegments.size || [...editor.selectedNodes].some((id) => !ring(id)))
-			return [{ keys: ['Shift-click'], label: 'Add to the selection' }];
+			return [{ keys: ['Shift-click'], label: 'Add to the selection' }, ...editor.heightHint];
 		return editor.cameraMoved || editor.pressedOnCanvas
 			? []
 			: [{ keys: ['Alt-drag', 'Space-drag'], label: 'Move the camera' }];

@@ -83,6 +83,7 @@ const EDITOR_CONTEXT_KEY = Symbol('editor');
 
 const HOTBAR_KEY = 'citynista:hotbar';
 const CAMERA_MOVED_KEY = 'citynista:camera-moved';
+const HEIGHT_CHANGED_KEY = 'citynista:height-changed';
 const DRAW_STYLE_KEY = 'citynista:draw-style';
 const GRID_KEY = 'citynista:grid';
 const SURROUNDINGS_KEY = 'citynista:surroundings';
@@ -263,6 +264,11 @@ export class Editor {
 	});
 	drawPointer: { x: number; y: number } | null = null;
 	cameraMoved = $state(false);
+	private heightChanged = $state(false);
+	// Until the keys have been used once.
+	heightHint = $derived(
+		this.heightChanged ? [] : [{ keys: ['PgUp', 'PgDn'], label: 'Raise or lower' }]
+	);
 	pressedOnCanvas = false;
 	private readonly handleKeyUp = (e: KeyboardEvent) => {
 		if (!this.modeHandlers?.onKeyUp || !fromPage(e)) return;
@@ -358,6 +364,7 @@ export class Editor {
 		this.sceneManager.onCameraPersist = () => this.saveCameraToCache();
 		this.gridEnabled = localStorage.getItem(GRID_KEY) === '1';
 		this.cameraMoved = localStorage.getItem(CAMERA_MOVED_KEY) === '1';
+		this.heightChanged = localStorage.getItem(HEIGHT_CHANGED_KEY) === '1';
 		this.sceneManager.setGridVisible(this.gridEnabled);
 		if (localStorage.getItem(SURROUNDINGS_KEY) === '0') this.toggleSurroundings();
 		this.setupCanvasEvents();
@@ -1107,6 +1114,8 @@ export class Editor {
 					(this.building || this.elevationNodes.length)
 				) {
 					e.preventDefault();
+					this.heightChanged = true;
+					remember(HEIGHT_CHANGED_KEY, '1');
 					this.modeHandlers.adjustElevation(e.key === 'PageUp' ? 1 : -1);
 					this.handledInput();
 					return;

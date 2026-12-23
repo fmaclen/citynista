@@ -822,7 +822,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		return [
 			...(pending?.warning ? [{ keys: [], warning: true, label: pending.warning }] : []),
 			...reshape,
-			...(pending?.snapped ? [{ keys: ['Mod'], label: 'No snapping' }] : []),
+			...(pending?.snapped ? [{ keys: ['Mod'], label: 'No snapping' }] : editor.heightHint),
 			chained
 				? { keys: ['Esc'], label: 'End the road' }
 				: { keys: ['Tab'], label: 'Change draw style' }
