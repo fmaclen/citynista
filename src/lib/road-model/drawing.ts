@@ -23,6 +23,8 @@ function pavingOf(junction: Junction, roads: Map<string, Road>) {
 	return best;
 }
 
+const FREE: EndCut = { paint: 0, nose: null };
+
 export interface Preview {
 	roads: ReadonlySet<string>;
 	nodes: ReadonlySet<string>;
@@ -31,17 +33,29 @@ export interface Preview {
 export class Drawing {
 	place: Place;
 	roadsById: Map<string, Road>;
-	private roads = new Map<string, { key: string; description: RoadDescription }>();
+	private roads = new Map<string, { road: Road; key: string; description: RoadDescription }>();
 	private nodes = new Map<string, { key: string; description: NodeDescription }>();
 	constructor(place: Place, roadsById?: Map<string, Road>) {
 		this.place = place;
 		this.roadsById = roadsById ?? new Map(place.roads.map((r) => [r.id, r]));
 	}
 
-	// Nodes first: each says where the paint of the roads ending at it stops.
+	// Where each junction stops the paint of the roads that end at it.
+	private cuts = new Map<string, EndCut>();
+
+	// Junctions first, for their cuts. A road is looked at again only if it or a
+	// junction at one of its ends changed.
 	build(only?: Preview) {
 		const live = new Set<string>();
-		const cuts = new Map<string, EndCut>();
+		const fresh: NodeDescription[] = [];
+		const touched = new Set<string>();
+		const roadOf = (end: string) => end.slice(0, end.lastIndexOf(':'));
+		const forget = ({ cuts }: NodeDescription) => {
+			for (const end of cuts.keys()) {
+				this.cuts.delete(end);
+				touched.add(roadOf(end));
+			}
+		};
 		for (const j of this.place.junctions) {
 			// A hidden junction can still determine the paint cut on a preview road.
 			if (
@@ -51,33 +65,43 @@ export class Drawing {
 			)
 				continue;
 			live.add(j.id);
-			let node = this.nodes.get(j.id);
-			if (node?.key !== j.key) {
-				const description = describeJunction(
-					j,
-					endsOf(j, this.roadsById),
-					pavingOf(j, this.roadsById)
-				);
-				node = { key: j.key, description };
-				this.nodes.set(j.id, node);
-			}
-			for (const [end, cut] of node.description.cuts) cuts.set(end, cut);
+			const known = this.nodes.get(j.id);
+			if (known?.key === j.key) continue;
+			if (known) forget(known.description);
+			const ends = endsOf(j, this.roadsById);
+			const description = describeJunction(j, ends, pavingOf(j, this.roadsById));
+			this.nodes.set(j.id, { key: j.key, description });
+			fresh.push(description);
 		}
-		for (const id of [...this.nodes.keys()]) if (!live.has(id)) this.nodes.delete(id);
-		const free: EndCut = { paint: 0, nose: null };
+		for (const [id, { description }] of [...this.nodes]) {
+			if (live.has(id)) continue;
+			forget(description);
+			this.nodes.delete(id);
+		}
+		for (const { cuts } of fresh)
+			for (const [end, cut] of cuts) {
+				this.cuts.set(end, cut);
+				touched.add(roadOf(end));
+			}
 		const roads: typeof this.roads = new Map();
 		for (const road of this.place.roads) {
 			if (only && !only.roads.has(road.id)) continue;
-			const c = {
-				start: cuts.get(endKey({ road: road.id, end: 'start' })) ?? free,
-				end: cuts.get(endKey({ road: road.id, end: 'end' })) ?? free
-			};
-			const key = `${road.key}|${c.start.paint}:${c.start.nose}:${c.start.landing}|${c.end.paint}:${c.end.nose}:${c.end.landing}`;
-			const known = this.roads.get(road.id);
-			if (known?.key === key) roads.set(road.id, known);
-			else {
-				roads.set(road.id, { key, description: describeRoad(road, c, this.roadsById) });
+			let known = this.roads.get(road.id);
+			if (known?.road !== road || touched.has(road.id)) {
+				const [start, end] = (['start', 'end'] as const).map(
+					(end) => this.cuts.get(endKey({ road: road.id, end })) ?? FREE
+				);
+				const key = [
+					road.key,
+					...[start, end].map((c) => `${c.paint}:${c.nose}:${c.landing}`)
+				].join('|');
+				const description =
+					known?.key === key
+						? known.description
+						: describeRoad(road, { start, end }, this.roadsById);
+				known = { road, key, description };
 			}
+			roads.set(road.id, known);
 		}
 		this.roads = roads;
 	}
