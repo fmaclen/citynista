@@ -479,8 +479,10 @@ export function describeRoad(
 
 	const from = cut.start.paint;
 	const to = length - cut.end.paint;
+	// Lines carrying on past an end run through however short a piece.
+	const least = from === 0 || to === length ? 1e-6 : MIN_PAINTED;
 	const painted =
-		to - from < MIN_PAINTED ? [] : from === 0 && to === length ? rows : roadRows(road, from, to);
+		to - from < least ? [] : from === 0 && to === length ? rows : roadRows(road, from, to);
 	const lines: Draft[] = painted.length
 		? laneLines(painted[0].spans).map((m) => {
 				const o = m.o - lean * painted[0].d;

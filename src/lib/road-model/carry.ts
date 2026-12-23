@@ -1,7 +1,7 @@
 import { area as areaOf, intersect, offset, type Paths, toPath } from './clip';
 import type { Material, Role } from './description';
 import { crossesAny, type Route, type EndInfo, lateral } from './ends';
-import { curveBetween, dist, dot, neg, offsetPoint, quad } from './geometry';
+import { curveBetween, dedupe, dist, dot, neg, offsetPoint, quad } from './geometry';
 import { NARROW } from './defaults';
 import { laneLines } from './lines';
 import { type Lane, type LaneRef, type Pt, isRoadway, isTravel } from './model';
@@ -10,6 +10,8 @@ import { type Mark } from './road';
 export interface Owned extends Mark {
 	own: EndInfo[];
 }
+
+export type CurbLine = (a: EndInfo, b: EndInfo, p: Pt, q: Pt) => Pt[] | undefined;
 
 export interface Band {
 	lane: LaneRef;
@@ -86,12 +88,46 @@ function hatchBars(a: EndInfo, lo: number, hi: number, length: number): Paths {
 }
 
 const STRAIGHT_ON = Math.cos((10 * Math.PI) / 180);
+// The least length over which lines shift from a road onto its branches.
+const SHIFTING = 4;
+
+// Lines from one road onto its branches hold their course, then shift across
+// together, each by the same share of its own shift: two that start and end
+// side by side never cross.
+function branchLines<T extends { host: EndInfo; p: Pt; q: Pt }>(a: EndInfo, lines: T[]) {
+	const { p: origin, run } = a.frame;
+	const into = neg(run);
+	const side = { x: -into.y, y: into.x };
+	const at = (v: Pt) => ({ s: dot(v, into), x: dot(v, side) });
+	const local = (p: Pt) => at({ x: p.x - origin.x, y: p.y - origin.y });
+	const reach = Math.min(...lines.map((l) => local(l.q).s));
+	const shifts = lines.map((line) => {
+		const [from, to, heading] = [local(line.p).x, local(line.q), at(line.host.frame.run)];
+		const slope = heading.x / heading.s;
+		return { line, from, by: to.x - slope * (to.s - reach) - from, slope };
+	});
+	// Long enough that each line meets its branch along it.
+	const wanted = shifts.map(({ by, slope }) => (2 * Math.abs(by)) / Math.max(0.1, Math.abs(slope)));
+	const length = Math.min(reach, Math.max(SHIFTING, ...wanted));
+	const steps = Math.max(4, Math.ceil(length));
+	return new Map<unknown, Pt[]>(
+		shifts.map(({ line, from, by }) => {
+			const pts = Array.from({ length: steps + 1 }, (_, i) => {
+				const u = i / steps;
+				const along = offsetPoint(origin, into, reach - length * (1 - u));
+				return offsetPoint(along, side, from + by * u * u);
+			});
+			return [line, dedupe([line.p, ...pts, line.q])];
+		})
+	);
+}
 
 export function carry(
 	a: EndInfo,
 	ends: EndInfo[],
 	far: EndInfo[],
 	routes: Route[],
+	curbLine: CurbLine,
 	out: { bands: Band[]; marks: Owned[] }
 ) {
 	const others = routes
@@ -102,9 +138,21 @@ export function carry(
 				dot(neg(x.frame.out), y.frame.out) < Math.cos(Math.PI / 6)
 		)
 		.map((r) => r.curve);
+	// Where the lanes to two branches cross each other, so would their lines.
+	const own = routes.filter(
+		({ fromEnd: x, toEnd: y }) => (x === a && far.includes(y)) || (y === a && far.includes(x))
+	);
+	if (
+		own.some((r, i) =>
+			crossesAny(
+				r.curve.points,
+				own.slice(i + 1).map((q) => q.curve)
+			)
+		)
+	)
+		return false;
 	const into = neg(a.frame.out);
 	const turn = dot({ x: -into.y, y: into.x }, a.frame.n) > 0 ? 1 : -1;
-	const fork = singleLaneFork(ends, far);
 	const frameOf = (end: EndInfo) => {
 		if (end === a) return { shift: 0, sign: 1 };
 		// Across the heading halfway between A's and the far road's.
@@ -113,7 +161,8 @@ export function carry(
 		const n = { x: (-h.y / l) * turn, y: (h.x / l) * turn };
 		const sign = dot(end.frame.n, n) > 0 ? 1 : -1;
 		const measured = dot({ x: end.frame.p.x - a.frame.p.x, y: end.frame.p.y - a.frame.p.y }, n);
-		if (!fork && dot(into, end.frame.out) > STRAIGHT_ON) return { shift: measured, sign };
+		if (far.length === 1 && dot(into, end.frame.out) > STRAIGHT_ON)
+			return { shift: measured, sign };
 		const gaps: number[] = [];
 		for (const { fromEnd, toEnd, curve, travel } of routes) {
 			if (!travel) continue;
@@ -262,19 +311,36 @@ export function carry(
 		);
 		if (k < 0) return [];
 		used.add(k);
-		return [{ m, o: mb[k].o }];
+		return [{ m, to: mb[k] }];
 	});
-	for (const { m, o } of pairs) {
-		const p = offsetPoint(a.frame.p, a.frame.n, m.o);
+	const lines = pairs.map(({ m, to }) => {
+		const { o } = to;
 		// Both branches can inherit the same lane offset. Follow the
 		// physical outside edge instead of painting across the other exit.
-		const candidates = other.filter((s) => o >= s.left - 0.3 && o <= s.right + 0.3);
-		if (m.outer && candidates.length > 1)
-			candidates.sort((x, y) => m.side * (lateral(a, y.own.point) - lateral(a, x.own.point)));
+		const [lane] = to.of;
+		const candidates = m.outer
+			? other
+					.filter((s) => o >= s.left - 0.3 && o <= s.right + 0.3)
+					.sort((x, y) => m.side * (lateral(a, y.own.point) - lateral(a, x.own.point)))
+			: other.filter((s) => s.left === lane.lo && s.right === lane.hi);
 		const host = candidates[0]?.end ?? far[0];
 		const { shift, sign } = frames.get(host)!;
-		const q = offsetPoint(host.frame.p, host.frame.n, sign * (o - shift));
-		const pts = along(p, q, host.frame.run);
+		return {
+			m,
+			host,
+			p: offsetPoint(a.frame.p, a.frame.n, m.o),
+			q: offsetPoint(host.frame.p, host.frame.n, sign * (o - shift))
+		};
+	});
+	const inner = lines.filter((l) => !l.m.outer);
+	const branching =
+		far.length > 1 && !ga.some((g) => g.kind.startsWith('buffer'))
+			? branchLines(a, inner)
+			: new Map<unknown, Pt[]>();
+	for (const line of lines) {
+		const { m, host, p, q } = line;
+		const pts =
+			(m.outer ? curbLine(a, host, p, q) : branching.get(line)) ?? along(p, q, host.frame.run);
 		// A line only carries on where no turning traffic crosses it.
 		if (crossesAny(pts, others)) continue;
 		out.marks.push({ colour: m.colour, dashed: m.dashed, pts, own: [a, ...far] });

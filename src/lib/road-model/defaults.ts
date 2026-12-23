@@ -169,9 +169,22 @@ function defaultControl(
 ): Record<string, Control> {
 	const busy = ends.filter((e) => capacity(e) >= 4).length >= 3;
 	const main = ends.filter((e) => through.has(e.key));
+	const side = ends.filter((e) => !through.has(e.key));
+	const [a, b] = main;
+	// A road carrying on unchanged goes first, however wide one that ends at it.
+	const unchanged = main.length === 2 && (sameAlignment(a, b) || sameLanes(a, b));
 	const leads =
 		main.length === 2 &&
-		ends.every((o) => through.has(o.key) || main.every((m) => capacity(m) >= capacity(o)));
+		side.every(
+			(o) =>
+				main.every((m) => capacity(m) >= capacity(o)) ||
+				(unchanged && !side.some((p) => dot(o.frame.out, p.frame.out) < -0.7))
+		);
+	// Joining a one-way road crosses nobody.
+	const oneWay = main.some((m) => !m.incoming.length);
+	const merges = (end: EndInfo) =>
+		!end.outgoing.length ||
+		(oneWay && connections.every((c) => endKey(c.from) !== end.key || through.has(endKey(c.to))));
 	const shares = (end: EndInfo) => {
 		const mine = new Set(
 			connections.filter((c) => endKey(c.from) === end.key).map((c) => laneKey(c.to))
@@ -183,7 +196,7 @@ function defaultControl(
 		if (!e.incoming.length) continue;
 		if (busy) control[e.key] = 'signal';
 		else if (leads && through.has(e.key)) control[e.key] = 'none';
-		else if (leads && !e.outgoing.length) control[e.key] = shares(e) ? 'yield' : 'none';
+		else if (leads && merges(e)) control[e.key] = shares(e) ? 'yield' : 'none';
 		else control[e.key] = 'stop';
 	}
 	return control;

@@ -715,6 +715,18 @@ test('a ring drawn in the editor keeps its lane line and inner edge through ever
 	expect(check(scene)).toEqual([]);
 });
 
+test('a ring goes first past a road twice as wide that ends at it', () => {
+	const graph = ring();
+	for (const node of graph.nodes) delete node.junction;
+	const { derived, scene } = buildModel(graph);
+	for (let i = 0; i < 4; i++)
+		expect(derived.junctions.get(`r${i}`)!.control).toEqual({
+			[`ring${(i + 3) % 4}:end`]: 'none',
+			[`arm${i}:start`]: 'yield'
+		});
+	expect(check(scene)).toEqual([]);
+});
+
 const groundOf = (s: Surface) =>
 	Array.isArray(s.shape)
 		? s.shape.map(toPath)

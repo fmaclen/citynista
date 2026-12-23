@@ -37,9 +37,9 @@ These cases predate the network rewrite. Remove corresponding exceptions in
 | Curved avenue with control 15 m off axis and 59.5–60 m east taper         | Abrupt width change and grass under the sidewalk                    |
 | Shift one end by 8 m over 40 m with 25 m setback, or 3–6 m over 60 m      | Excess corner paving and paint outside the road                     |
 | Unequal sidewalk widths, especially across a one-way mouth                | Blend verge and concrete widths without notches                     |
-| Split a T arm 6 m from its junction                                       | Changed corner and approach length (#59)                            |
+| Split an arm with a crosswalk 6 m from its junction                       | Changed corner and approach length (#59)                            |
+| `compact-roundabout`, a ring node dragged 5 m sideways                    | Ring lying over the leg beside it                                   |
 | Neighbourhood, move node 16 or 112 east 0.5 m                             | Uneven zebra bars at node 122                                       |
-| Compact roundabout in `_archive/2026-12-03-close-nodes/roundabout.json`   | Entry and exit overlap and island spike                             |
 
 Archived corner cases in `_archive/2026-12-02-corners-72/graphs/`
 
