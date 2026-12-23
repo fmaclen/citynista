@@ -35,7 +35,7 @@
 //
 // The extract stays out of the repository. The same extract always gives the
 // same file. The data is © OpenStreetMap contributors, ODbL.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { SCHEMA_VERSION } from '../src/lib/core/city-store';
 import { Graph } from '../src/lib/core/graph';
 import { getTotalWidth, reverseLanes, serializeLanes } from '../src/lib/core/lane-template';
@@ -943,23 +943,16 @@ export function importCity(elements: OsmElement[]) {
 if (import.meta.main) {
 	const [file, id] = process.argv.slice(2);
 	const { graph, scenery } = importCity(JSON.parse(readFileSync(file, 'utf8')).elements);
-	const xs = graph.nodes.map((n) => n.x),
-		ys = graph.nodes.map((n) => n.y);
-	const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-	const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
-	const camera = {
-		targetX: Math.round((x0 + x1) / 2),
-		targetZ: Math.round((y0 + y1) / 2),
-		// The editor shows 500 m from top to bottom at zoom 1. Leave room for
-		// its bars.
-		zoom: Math.floor(500000 / (1.35 * (y1 - y0))) / 1000,
-		azimuth: 0,
-		polar: 0.001
-	};
+	const path = `static/examples/${id}.json`;
+	// The view is framed by hand, so keep the one the city has. The editor
+	// shows 500 m from top to bottom at zoom 1.
+	const camera = existsSync(path)
+		? JSON.parse(readFileSync(path, 'utf8')).camera
+		: { targetX: 0, targetZ: 0, zoom: 0.25, azimuth: 0, polar: 1 };
 	// One item to a line: small, and still readable as a diff.
 	const list = (items: unknown[]) => `[\n${items.map((i) => JSON.stringify(i)).join(',\n')}\n]`;
 	writeFileSync(
-		`static/examples/${id}.json`,
+		path,
 		`{"version":${SCHEMA_VERSION},"scenery":"${id}","camera":${JSON.stringify(camera)},"graph":{\n` +
 			`"nodes":${list(graph.nodes)},\n"segments":${list(graph.segments)}}}\n`
 	);
