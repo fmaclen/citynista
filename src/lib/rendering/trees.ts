@@ -19,6 +19,8 @@ const CLEAR = 2.6;
 const MEDIAN = { spacing: 12, width: 1.4 };
 // Street trees stand just behind the sidewalk, clear of the corners.
 const ROW = { spacing: 13, back: 2.4, corner: 9, lanes: 4 };
+// Lamps stand at the back of the sidewalk, on alternate sides of a street.
+const LAMP = { spacing: 38, back: 0.35, corner: 6 };
 const GROVE = { cell: 62, share: 0.5, clear: 11, spacing: 5.4 };
 const WOOD = { cell: 7.5 };
 // Room for the bank beside a raised road.
@@ -67,7 +69,7 @@ interface Tile {
 	stands: Stand[];
 }
 
-type Spot = Pt & { size: number; species: Species };
+type Spot = Pt & { size: number; species: Species; turn?: number };
 
 export class TreeRenderer {
 	private geometry = foliage();
@@ -168,7 +170,7 @@ export class TreeRenderer {
 				if (other === own || distanceTo(other.box, p) > least) continue;
 				const { distance } = nearest(other.road.path.curve, p.x, p.y);
 				least = Math.min(least, distance - other.half);
-				if (least < CLEAR) return least;
+				if (least < 0) return least;
 			}
 			return least;
 		};
@@ -178,7 +180,11 @@ export class TreeRenderer {
 				spots.push({ ...p, species, size });
 		};
 
-		for (const own of roads) this.plantStreet(own, here, put);
+		const light = (p: Pt, turn: number, own: Planted) => {
+			if (open(p, 0.3) && gap(p, CLEAR, own) > 0.2)
+				spots.push({ ...p, turn, species: 'lamp', size: 1 });
+		};
+		for (const own of roads) this.plantStreet(own, here, put, light);
 
 		for (const [k, box] of (this.yards.get(key) ?? []).entries()) {
 			const middle = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
@@ -225,7 +231,8 @@ export class TreeRenderer {
 	private plantStreet(
 		own: Planted,
 		here: (p: Pt) => boolean,
-		put: (p: Pt, species: Species, size: number, room: number, own: Planted) => void
+		put: (p: Pt, species: Species, size: number, room: number, own: Planted) => void,
+		light: (p: Pt, turn: number, own: Planted) => void
 	) {
 		const { road, drawn } = own;
 		if (!drawn?.edges.length || own.raised) return;
@@ -263,6 +270,13 @@ export class TreeRenderer {
 				}
 		}
 		const drives = road.lanes.filter(isDrive).length;
+		if (drives && road.lanes.some(isWalk))
+			for (const [k, side] of (['left', 'right'] as const).entries())
+				for (const [i, { p, out }] of alongEdge(drawn, side, LAMP.corner, LAMP.spacing).entries()) {
+					const q = offsetPoint(p, out, LAMP.back);
+					// Its arm points back across the street.
+					if (i % 2 === k && here(q)) light(q, Math.atan2(out.x, out.y), own);
+				}
 		if (shaded || !drives || drives > ROW.lanes) return;
 		const species = nameChance(name, 1) < 0.75 ? 'street' : 'palm';
 		for (const [side, outer] of [
@@ -287,7 +301,12 @@ export class TreeRenderer {
 			if (!list.length) return [];
 			const mesh = new THREE.InstancedMesh(this.geometry[species].near, this.material, list.length);
 			const [matrix, turn, tint] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Color()];
-			for (const [k, { x, y, size }] of list.entries()) {
+			for (const [k, { x, y, size, turn: way }] of list.entries()) {
+				if (way !== undefined) {
+					mesh.setMatrixAt(k, turn.makeRotationY(way).setPosition(x, 0, y));
+					mesh.setColorAt(k, tint.setRGB(1, 1, 1));
+					continue;
+				}
 				const seed = (salt: number) => chance(x * 100, y * 100, salt);
 				matrix.makeScale(size, size * (0.92 + 0.2 * seed(6)), size);
 				matrix.premultiply(turn.makeRotationY(seed(7) * Math.PI * 2)).setPosition(x, 0, y);

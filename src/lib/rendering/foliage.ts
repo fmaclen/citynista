@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SCENE } from './road-palette';
 
-export const SPECIES = ['oak', 'street', 'palm'] as const;
+// Lamps are set out along a street the way its trees are, so they share the works.
+export const SPECIES = ['oak', 'street', 'palm', 'lamp'] as const;
 export type Species = (typeof SPECIES)[number];
 export type Foliage = Record<Species, { near: THREE.BufferGeometry; far: THREE.BufferGeometry }>;
 
@@ -292,6 +293,28 @@ function palm() {
 	};
 }
 
+// Leans out over the roadway, towards -z.
+function lamp() {
+	const steel = tint('#9aa1a3');
+	const pole = (sides: number) => [
+		solid(new THREE.CylinderGeometry(0.06, 0.1, 7.6, sides, 1, true).translate(0, 3.8, 0), steel),
+		solid(
+			new THREE.CylinderGeometry(0.045, 0.055, 1.9, sides, 1, true)
+				.rotateX(Math.PI / 2 - 0.12)
+				.translate(0, 7.65, -0.9),
+			steel
+		)
+	];
+	const head = solid(
+		new THREE.BoxGeometry(0.26, 0.1, 0.62).translate(0, 7.72, -1.95),
+		tint('#e9e7dc')
+	);
+	return {
+		near: mergeGeometries([...pole(8), head])!,
+		far: mergeGeometries([...pole(3), head])!
+	};
+}
+
 export function foliage(): Foliage {
 	return {
 		oak: broadleaf(
@@ -317,6 +340,7 @@ export function foliage(): Foliage {
 			48,
 			1.75
 		),
-		palm: palm()
+		palm: palm(),
+		lamp: lamp()
 	};
 }

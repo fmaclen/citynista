@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { InstancedMesh, Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three';
 import type { Graph } from '../src/lib/core/graph';
-import { nearest } from '../src/lib/geometry/alignment';
+import { Region } from '../src/lib/rendering/land';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { TreeRenderer, type Land } from '../src/lib/rendering/trees';
@@ -21,32 +21,29 @@ function plant(graph: Graph, land?: Land) {
 		trees.update(roads.scene!);
 	};
 	const meshes = () => trees.group.children.filter((o) => o instanceof InstancedMesh);
-	const spots = () =>
-		meshes().flatMap((mesh) =>
-			Array.from({ length: mesh.count }, (_, i) => {
-				const matrix = new Matrix4();
-				mesh.getMatrixAt(i, matrix);
-				const { x, z } = new Vector3().setFromMatrixPosition(matrix);
-				return { x, y: z };
-			})
-		);
+	const spotsOf = (mesh: InstancedMesh) =>
+		Array.from({ length: mesh.count }, (_, i) => {
+			const matrix = new Matrix4();
+			mesh.getMatrixAt(i, matrix);
+			const { x, z } = new Vector3().setFromMatrixPosition(matrix);
+			return { x, y: z };
+		});
+	const spots = () => meshes().flatMap(spotsOf);
 	if (land) trees.settle(land);
 	update();
-	return { roads, trees, meshes, spots, update };
+	return { roads, trees, meshes, spots, spotsOf, update };
 }
 
 test('trees keep off every street but the grass they were planted in', () => {
 	const { roads, spots } = plant(town);
-	const all = [...roads.scene!.roadsById.values()];
+	const streets = [...roads.scene!.roadsById.values()]
+		.filter((road) => !road.lanes.some((l) => l.role === 'buffer' && l.material === 'grass'))
+		.flatMap(({ id }) => {
+			const edges = roads.scene!.road(id)?.edges;
+			return edges?.length ? [new Region([[...edges[0], ...edges.at(-1)!.toReversed()]])] : [];
+		});
 	expect(spots().length).toBeGreaterThan(500);
-	const paved = spots().filter((p) =>
-		all.some((road) => {
-			const hit = nearest(road.path.curve, p.x, p.y);
-			const wide = road.lanes.reduce((sum, lane) => sum + lane.width, 0) / 2;
-			if (hit.distance >= wide) return false;
-			return !road.lanes.some((lane) => lane.role === 'buffer' && lane.material === 'grass');
-		})
-	);
+	const paved = spots().filter((p) => streets.some((street) => street.has(p)));
 	expect(paved).toEqual([]);
 });
 
@@ -87,10 +84,14 @@ test('a street with sidewalks gets one kind of tree, evenly spaced down both sid
 	});
 	// Houses all round keep the groves away.
 	const land = { ...dry, houses: [{ x0: 900, y0: 900, x1: 910, y1: 910 }] };
-	const { meshes, spots } = plant(graph, land);
-	expect(meshes()).toHaveLength(1);
+	const { meshes, spotsOf } = plant(graph, land);
+	// The trees, then the lamps between them.
+	expect(meshes()).toHaveLength(2);
+	const [trees, lamps] = meshes().map(spotsOf);
+	expect(lamps.length).toBeGreaterThan(2);
+	expect(new Set(lamps.map((p) => Math.sign(p.y - 60))).size).toBe(2);
 	const sides = [-1, 1].map((side) =>
-		spots()
+		trees
 			.filter((p) => Math.sign(p.y - 60) === side)
 			.map((p) => p.x)
 			.sort((a, b) => a - b)
@@ -102,7 +103,7 @@ test('a street with sidewalks gets one kind of tree, evenly spaced down both sid
 			expect(steps).toBeCloseTo(Math.round(steps), 3);
 		}
 	}
-	expect(new Set(spots().map((p) => Math.abs(p.y - 60).toFixed(3))).size).toBe(1);
+	expect(new Set(trees.map((p) => Math.abs(p.y - 60).toFixed(3))).size).toBe(1);
 });
 
 test('woods fill where the map has them, and yards get trees that miss the houses', () => {
