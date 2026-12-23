@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import * as THREE from 'three';
 import type { Graph } from '../src/lib/core/graph';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
+import { Unfolding } from '../src/lib/rendering/unfolding';
 import { takeWork } from '../src/lib/road-model/work';
 import { buildModel, neighbourhood, liveShape, pieces, readScene } from './model';
 
@@ -71,4 +72,29 @@ test('a preview keeps both junction cuts on its road and skips unrelated geometr
 	const preview = renderer.scene!.road('mid')!;
 	expect(renderer.scene!.road('free')).toBeUndefined();
 	expect(preview).toEqual(buildModel(graph).scene.road('mid')!);
+});
+
+test('a city drawn from the view outwards starts there and ends up as one drawn at once', () => {
+	const graph = liveShape(neighbourhood());
+	const renderer = new RoadRenderer(new THREE.Scene());
+	const unfolding = new Unfolding(graph);
+	const view = { x: 200, y: -300 };
+	expect(unfolding.next(view)).toBe(true);
+	const far = (id: string) => {
+		const road = graph.segments.get(id)!;
+		const [a, b] = [graph.nodes.get(road.startNodeId)!, graph.nodes.get(road.endNodeId)!];
+		return Math.hypot((a.x + b.x) / 2 - view.x, (a.y + b.y) / 2 - view.y);
+	};
+	const later = [...graph.segments.keys()].filter((id) => !unfolding.roads.has(id));
+	expect(Math.max(...[...unfolding.roads].map(far))).toBeLessThanOrEqual(
+		Math.min(...later.map(far))
+	);
+	renderer.update(graph, unfolding);
+	takeWork();
+	expect(unfolding.next(view)).toBe(false);
+	expect(unfolding.roads.size).toBe(graph.segments.size);
+	renderer.update(graph);
+	// The last step draws only what the first had not.
+	expect(takeWork().roads).toBeLessThan(later.length + 10);
+	expect(pieces(renderer.scene!)).toEqual(pieces(buildModel(graph).scene));
 });

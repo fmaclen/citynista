@@ -26,6 +26,13 @@
 				// Skip loading the default city when an example is deep-linked.
 				await editor.init(containerElement, !example);
 				if (topdown) editor.sceneManager.setTopDown();
+				// ?cam=x,z,zoom[,heading,tilt] opens on a fixed view that is never saved.
+				if (cam) {
+					const [x, z, zoom, ...turn] = cam.split(',').map(Number);
+					if ([x, z, zoom, ...turn].every((n) => Number.isFinite(n))) {
+						editor.sceneManager.setScreenshotCamera(x, z, zoom, ...turn.slice(0, 2));
+					}
+				}
 
 				if (example) {
 					// ?example=<id> opens a read-only example, untouched.
@@ -90,14 +97,6 @@
 						readout: editor.readout,
 						joined: editor.selectionRenderer.joinedShown
 					});
-				}
-
-				// ?cam=x,z,zoom[,heading,tilt] opens on a fixed view that is never saved.
-				if (cam) {
-					const [x, z, zoom, ...turn] = cam.split(',').map(Number);
-					if ([x, z, zoom, ...turn].every((n) => Number.isFinite(n))) {
-						editor.sceneManager.setScreenshotCamera(x, z, zoom, ...turn.slice(0, 2));
-					}
 				}
 			})();
 		});
