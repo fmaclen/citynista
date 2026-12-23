@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import type { GraphData, JunctionData, Lane } from '../src/lib/core/types';
-import { endPlaces, placeAt, sidePlaces } from '../src/lib/modes/lane-places';
+import { endPlaces, placeAt, placeToward, sidePlaces } from '../src/lib/modes/lane-places';
 import { check } from '../src/lib/road-model/checks';
 import { attachedEnd, buildModel, drawnCentre } from './model';
 
@@ -30,6 +30,23 @@ test('the place picked is the one whose lanes the cursor is over, however wide i
 	expect(placeAt(pairs, -1)!.lanes.map((l) => l.id)).toEqual(['h0', 'h1']);
 	expect(placeAt(pairs, 1)!.lanes.map((l) => l.id)).toEqual(['h1', 'h2']);
 	expect(placeAt([], 0)).toBeNull();
+});
+
+test('pressed about on the line between two lanes, a road takes the one on the side it heads to', () => {
+	const places = endPlaces(preset('street'), oneWay(1, 'b'), true);
+	const picked = (across: number, lean: number) =>
+		placeToward(places, across, lean)!.lanes.map((l) => l.id);
+	const [left, right] = places.map((p) => p.lanes.map((l) => l.id));
+	for (const across of [-0.8, 0, 0.8]) {
+		expect(picked(across, -0.2)).toEqual(left);
+		expect(picked(across, 0.2)).toEqual(right);
+	}
+	// Pressed well inside a lane, it is that lane wherever the road goes.
+	expect(picked(-1.75, 0.2)).toEqual(left);
+	expect(picked(1.75, -0.2)).toEqual(right);
+	// Straight ahead tells nothing, so the press decides.
+	expect(picked(0.4, 0)).toEqual(right);
+	expect(placeToward([], 0, 1)).toBeNull();
 });
 
 test('how many places a road end offers follows from the lanes in hand', () => {

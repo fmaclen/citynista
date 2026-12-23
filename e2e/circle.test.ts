@@ -314,3 +314,67 @@ for (const preset of ['Street', 'Path']) {
 		await page.screenshot({ path: info.outputPath('circle-result.png') });
 	});
 }
+
+test('an entry and an exit drawn onto a tight ring land where they are aimed, not at its nearest joint', async ({
+	page
+}, testInfo) => {
+	const zoom = 3.6;
+	await openEditor(page, `topdown&model&cam=0,0,${zoom}`);
+	const at = screenAt(zoom);
+	const press = async (x: number, y: number) => {
+		const p = at(x, y);
+		await page.mouse.move(p.x, p.y, { steps: 4 });
+		await page.mouse.click(p.x, p.y);
+	};
+	const style = (name: string) => page.getByRole('button', { name, exact: true }).click();
+	await page.getByRole('button', { name: 'One-way lane' }).click();
+	await style('Circle');
+	await press(0, 0);
+	await press(12.5, 0);
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Street' }).click();
+	await style('Straight');
+	await press(80, 0);
+	await press(34, 0);
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'One-way lane' }).click();
+	await style('Curve');
+	for (const y of [-6, 6]) {
+		await press(34, 0);
+		await press(11, y);
+		await page.keyboard.press('Escape');
+	}
+	await page.screenshot({ path: testInfo.outputPath('entry-and-exit.png') });
+
+	// Eight joints of the ring, the street's two ends, and a junction each.
+	const data = await liveGraph(page);
+	expect(data.nodes).toHaveLength(12);
+	const met = data.nodes.filter(
+		(n) =>
+			data.segments.filter((s) => s.startNodeId === n.id || s.endNodeId === n.id).length === 3 &&
+			Math.hypot(n.x, n.y) < 15
+	);
+	expect(met).toHaveLength(2);
+	for (const n of met) expect(Math.hypot(n.x - 11, Math.abs(n.y) - 6)).toBeLessThan(0.6);
+});
+
+test('aimed right at a joint of the ring, a road ends at it', async ({ page }) => {
+	const zoom = 6;
+	await openEditor(page, `topdown&model&cam=0,0,${zoom}`);
+	const at = screenAt(zoom);
+	const press = async (x: number, y: number) => {
+		const p = at(x, y);
+		await page.mouse.move(p.x, p.y, { steps: 4 });
+		await page.mouse.click(p.x, p.y);
+	};
+	await page.getByRole('button', { name: 'One-way lane' }).click();
+	await page.getByRole('button', { name: 'Circle', exact: true }).click();
+	await press(0, 0);
+	await press(12.5, 0);
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'One-way lane' }).click();
+	await page.getByRole('button', { name: 'Straight', exact: true }).click();
+	await press(45, 0.4);
+	await press(12.9, 0.4);
+	expect((await liveGraph(page)).nodes).toHaveLength(9);
+});
