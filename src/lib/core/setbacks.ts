@@ -68,12 +68,10 @@ export function reaches(runs: Arm[][]) {
 		least,
 		stop: reach[i] > least && !arms[i].walks && !arms[i].sloped ? reach[i] + NOSE_ROOM : reach[i],
 		clear: reach[i] > least ? reach[i] : clear,
-		// Another bare road leans toward this one, with ground between the two.
-		beside: arms.some((b) => !arms[i].walks && !b.walks && b !== arms[i] && leans(b, arms[i]))
+		// Another road leans toward this one, with ground between the two.
+		beside: arms.some((b) => b !== arms[i] && dot(b.out, arms[i].out) > 0.2)
 	}));
 }
-
-const leans = (a: Arm, b: Arm) => dot(a.out, b.out) > 0.2;
 
 function setbacks(arms: Arm[], parted: (i: number, k: number, estimate: number) => number) {
 	const partner = new Map<Arm, Arm>();
@@ -110,8 +108,9 @@ function setbacks(arms: Arm[], parted: (i: number, k: number, estimate: number) 
 				return cos > 0 ? (edge + arm.half * cos) / sin : edge;
 			};
 			const rounded = past(span, room);
-			const beyond = cos > 0 && !cornered(arm, other) ? parted(i, k, rounded) : Infinity;
-			least = Math.max(least, Math.min(rounded, beyond + NOSE_ROOM));
+			const beyond = cos > 0 ? parted(i, k, rounded) : Infinity;
+			if (cornered(arm, other)) least = Math.max(least, rounded);
+			else least = Math.max(least, Math.min(rounded, beyond + NOSE_ROOM));
 			clear = Math.max(clear, Math.min(past(other.roadway, CURB_GAP), beyond));
 		}
 		return { least, clear: Math.min(least, clear) };

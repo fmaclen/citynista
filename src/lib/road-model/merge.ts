@@ -20,6 +20,8 @@ const MERGE_GAP = 2.5;
 const SEARCH = 30;
 // Nodes where a road only carries on draw as one when this close.
 const SPECK = 1;
+// The longest road that can be left inside a merged junction.
+const INSIDE = 10;
 
 // The road between two junctions, through every node where it only carries on.
 // Their reach covers all of it outside `drawn`, and leaves `left` metres.
@@ -87,6 +89,14 @@ export function effectiveJunctions(
 			const [from, to] = ends.map((j) => find(j!.id));
 			if (from !== to) parent.set(from, to);
 		});
+	}
+	// A road left between two parts of one junction lies inside it.
+	for (const { roads, nodes, drawn, left } of stretches) {
+		if (left >= INSIDE || nodes.some((id) => !junctions.has(id))) continue;
+		if (nodes[0] === nodes[nodes.length - 1] || find(nodes[0]) !== find(nodes[nodes.length - 1]))
+			continue;
+		for (let i = drawn[0]; i < drawn[1]; i++) hidden.add(roads[i]);
+		for (const id of nodes) if (find(id) !== find(nodes[0])) parent.set(find(id), find(nodes[0]));
 	}
 	if (!hidden.size)
 		return {

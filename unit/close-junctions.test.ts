@@ -3,7 +3,7 @@ import { splitSegment } from '../src/lib/core/crossings';
 import type { Graph } from '../src/lib/core/graph';
 import { createLanesFrom } from '../src/lib/core/lane-template';
 import { roadAt } from '../src/lib/core/road-line';
-import type { GraphData } from '../src/lib/core/types';
+import type { GraphData, Lane } from '../src/lib/core/types';
 import { curveOf, frameAt } from '../src/lib/geometry/alignment';
 import { paintOf } from '../src/lib/rendering/road-meshes';
 import { check } from '../src/lib/road-model/checks';
@@ -167,14 +167,17 @@ test('a node where the ring only carries on changes nothing about the roundabout
 	}
 });
 
+function resized(k: number) {
+	const graph = readScene('compact-roundabout');
+	for (const n of graph.nodes) [n.x, n.y] = [n.x * k, n.y * k];
+	for (const s of graph.segments)
+		if (s.controlX !== undefined) [s.controlX, s.controlY] = [s.controlX * k, s.controlY! * k];
+	return graph;
+}
+
 test('the same roundabout drawn smaller or larger is as clean', () => {
-	for (const k of [0.8, 0.9, 1.25, 1.6]) {
-		const graph = readScene('compact-roundabout');
-		for (const n of graph.nodes) [n.x, n.y] = [n.x * k, n.y * k];
-		for (const s of graph.segments)
-			if (s.controlX !== undefined) [s.controlX, s.controlY] = [s.controlX * k, s.controlY! * k];
-		expect(check(buildModel(graph).scene), `scale ${k}`).toEqual([]);
-	}
+	for (const k of [0.8, 0.9, 1.25, 1.6])
+		expect(check(buildModel(resized(k)).scene), `scale ${k}`).toEqual([]);
 });
 
 // Side streets at `sides` along a street, on alternate sides, and nodes at
@@ -275,4 +278,63 @@ test('a road that loops back to its own junction is drawn all the way round', ()
 		expect(check(scene), `${count} pieces`).toEqual([]);
 		expect(scene.place.roads, `${count} pieces`).toHaveLength(count + 1);
 	}
+});
+
+test('a small roundabout with a sidewalk round the outside keeps its island', () => {
+	for (const k of [0.7, 0.8, 1]) {
+		const graph = resized(k);
+		// The right of a road going anticlockwise round the ring is its outside.
+		for (const s of graph.segments)
+			if (!s.id.endsWith('-arm')) {
+				s.lanes.push({ ...createLanesFrom('street')[0], id: 'walk' });
+				s.offsetStart = s.offsetEnd = 1;
+			}
+		const { scene } = buildModel(graph);
+		expect(check(scene), `scale ${k}`).toEqual([]);
+		expect(inside(layers(scene).asphalt, { x: 0, y: 0 }), `scale ${k}`).toBe(false);
+	}
+});
+
+test('no road is left with both ends in one junction where a divided road is crossed', () => {
+	const lanes = (count: number) =>
+		Array.from({ length: count }, (_, i) => ({ ...createLanesFrom('lane')[0], id: `l${i}` }));
+	const street = () => createLanesFrom('street').map((l, i) => ({ ...l, id: `l${i}` }));
+	for (const gap of [12, 14, 16])
+		for (const skew of [0, 4, 8]) {
+			const places: Record<string, [number, number]> = {
+				southFrom: [0, -90],
+				south: [0, 0],
+				cut: [0, 6],
+				southTo: [0, 90],
+				northFrom: [gap, 90],
+				north: [gap, skew],
+				northTo: [gap, -90],
+				west: [-70, -10],
+				east: [gap + 70, skew + 10]
+			};
+			const roads: [string, string, Lane[]][] = [
+				['southFrom', 'south', lanes(3)],
+				['south', 'cut', lanes(3)],
+				['cut', 'southTo', lanes(2)],
+				['northFrom', 'north', lanes(3)],
+				['north', 'northTo', lanes(3)],
+				['west', 'south', street()],
+				['north', 'east', street()],
+				['south', 'north', lanes(1)],
+				['cut', 'north', lanes(1)]
+			];
+			const { scene } = buildModel({
+				nodes: Object.entries(places).map(([id, [x, y]]) => ({ id, x, y })),
+				segments: roads.map(([startNodeId, endNodeId, lanes]) => ({
+					id: `${startNodeId}-${endNodeId}`,
+					startNodeId,
+					endNodeId,
+					lanes
+				}))
+			});
+			const at = `${gap} m apart, ${skew} m askew`;
+			for (const { ends } of scene.place.junctions)
+				expect(new Set(ends.map((e) => e.road)).size, at).toBe(ends.length);
+			expect(check(scene), at).toEqual([]);
+		}
 });
