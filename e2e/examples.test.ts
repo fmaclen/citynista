@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { SCHEMA_VERSION } from '../src/lib/core/city-store';
-import { liveGraph, openEditor, openScene, toScreen } from './app';
+import { bare, liveGraph, openEditor, openScene, toScreen } from './app';
 import { readScene } from '../unit/model';
 
 const EXAMPLE = JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8'));
@@ -144,13 +144,16 @@ test.describe('Cities', () => {
 		const drawn = { timeout: 30_000 };
 		const credit = page.getByRole('link', { name: '© OpenStreetMap contributors' });
 		const cities = cityBar(page);
-		await page.goto('/?example=palmetto-bay');
+		// Close in, where drawing a whole town costs least.
+		const close = 'cam=-1186,843,8';
+		await bare(page);
+		await page.goto(`/?example=palmetto-bay&${close}`);
 		await expect(credit).toBeVisible(drawn);
 		await page.screenshot({ path: 'test-results/palmetto-bay.png' });
 		await menuItem(page, 'Duplicate…');
 		await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
 		await expect(cities.getByTestId('city-name')).toHaveText('palmetto-bay', drawn);
-		await page.goto('/');
+		await page.goto(`/?${close}`);
 		await expect(cities.getByTestId('city-name')).toHaveText('palmetto-bay', drawn);
 		await expect(credit).toBeVisible(drawn);
 		expect((await storedCity(page, 'palmetto-bay')).scenery).toBe('palmetto-bay');
