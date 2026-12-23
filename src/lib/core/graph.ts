@@ -97,7 +97,11 @@ export class Graph {
 	private nextSegment = 0;
 
 	private insertNode(data: NodeData) {
-		const node: Node = { ...data, height: data.height ?? 0, connectedSegments: [] };
+		return this.placeNode({ ...data, height: data.height ?? 0, connectedSegments: [] });
+	}
+
+	private placeNode(node: Node) {
+		Object.assign(node, { connectedSegments: [] });
 		this.nodeIndex.set(node.id, node);
 		this.anchors.adopt(node);
 		return node;
@@ -114,10 +118,14 @@ export class Graph {
 				return this.controlX !== undefined && this.controlY !== undefined;
 			}
 		};
-		this.segmentIndex.set(data.id, segment);
-		this.nodes.get(data.startNodeId)?.connectedSegments.push(data.id);
-		if (data.endNodeId !== data.startNodeId)
-			this.nodes.get(data.endNodeId)?.connectedSegments.push(data.id);
+		return this.placeSegment(segment);
+	}
+
+	private placeSegment(segment: Segment) {
+		const { id, startNodeId, endNodeId } = segment;
+		this.segmentIndex.set(id, segment);
+		this.nodes.get(startNodeId)?.connectedSegments.push(id);
+		if (endNodeId !== startNodeId) this.nodes.get(endNodeId)?.connectedSegments.push(id);
 		return segment;
 	}
 
@@ -250,15 +258,24 @@ export class Graph {
 		this.nextSegment = source.nextSegment;
 	}
 
+	// Keeps every node and road that comes back as it stands, so undoing one edit
+	// redraws only what it changed.
 	fromJSON(data: GraphData) {
+		const nodes = new Map(this.nodes),
+			segments = new Map(this.segments);
+		const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
 		this.clear();
 		for (const node of data.nodes) {
-			this.insertNode(nodeData(node));
+			const known = nodes.get(node.id);
+			if (known && same(nodeData(known), node)) this.placeNode(known);
+			else this.insertNode(nodeData(node));
 			const n = Number(node.id.replace(/^node-/, ''));
 			if (Number.isSafeInteger(n) && n >= this.nextNode) this.nextNode = n + 1;
 		}
 		for (const road of data.segments) {
-			this.insertSegment(segmentData(road));
+			const known = segments.get(road.id);
+			if (known && same(segmentData(known), road)) this.placeSegment(known);
+			else this.insertSegment(segmentData(road));
 			const n = Number(road.id.replace(/^segment-/, ''));
 			if (Number.isSafeInteger(n) && n >= this.nextSegment) this.nextSegment = n + 1;
 		}
