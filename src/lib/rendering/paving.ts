@@ -15,7 +15,7 @@ import {
 import { offsetPoint } from '../road-model/geometry';
 import type { Pt } from '../road-model/model';
 import { Region } from './land';
-import { finish, Surface } from './materials';
+import { finish, strokeOf, Surface } from './materials';
 import { paintPitch } from './pitches';
 import { PAVED, SCENE } from './road-palette';
 
@@ -80,6 +80,8 @@ class Sheet {
 	private color: number[] = [];
 	private surface: number[] = [];
 	private index: number[] = [];
+	// The first corner of each line, with what all four carry.
+	private strokes: [number, number[]][] = [];
 
 	private corner({ x, y }: Pt, colour: number[], alpha: number, surface: Surface) {
 		this.position.push(x, 0, y);
@@ -136,12 +138,14 @@ class Sheet {
 		if (!long) return;
 		const n = { x: (-(b.y - a.y) * width) / (2 * long), y: ((b.x - a.x) * width) / (2 * long) };
 		const paint = rgb(PAVED.line);
-		const [i] = [
+		const ring = [
 			offsetPoint(a, n, 1),
 			offsetPoint(b, n, 1),
 			offsetPoint(b, n, -1),
 			offsetPoint(a, n, -1)
-		].map((p) => this.corner(p, paint, 0.85, Surface.Line));
+		];
+		const [i] = ring.map((p) => this.corner(p, paint, 0.85, Surface.Line));
+		this.strokes.push([i, strokeOf(ring)]);
 		this.index.push(i, i + 1, i + 2, i, i + 2, i + 3);
 	}
 
@@ -150,6 +154,12 @@ class Sheet {
 		geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
 		geometry.setAttribute('color', new THREE.Uint8BufferAttribute(this.color, 4, true));
 		geometry.setAttribute('surface', new THREE.Uint8BufferAttribute(this.surface, 1));
+		if (this.strokes.length) {
+			const strokes = new Float32Array(this.position.length);
+			for (const [i, stroke] of this.strokes)
+				for (let k = 0; k < 4; k++) strokes.set(stroke, 3 * (i + k));
+			geometry.setAttribute('stroke', new THREE.BufferAttribute(strokes, 3));
+		}
 		return geometry.setIndex(this.index);
 	}
 }

@@ -78,7 +78,8 @@ export function junctionProfile(
 
 // Clipped paving and long paint lines may span a whole vertical curve in
 // one triangle. Split only the edges that miss the surface by more than 4 mm.
-export function followGrade(tris: number[], surface: SurfaceProfile) {
+// `from` collects which triangle each one laid came from.
+export function followGrade(tris: number[], surface: SurfaceProfile, from?: number[]) {
 	type Point = { x: number; y: number; h: number };
 	const out: number[] = [];
 	// Neighbouring triangles share vertices and midpoints. Project each one
@@ -111,13 +112,17 @@ export function followGrade(tris: number[], surface: SurfaceProfile) {
 			}
 		}
 		out.push(a.x, a.h, a.y, b.x, b.h, b.y, c.x, c.h, c.y);
+		from?.push(source);
 	}
-	for (let i = 0; i < tris.length; i += 6)
+	let source = 0;
+	for (let i = 0; i < tris.length; i += 6) {
+		source = i / 6;
 		lay(
 			point(tris[i], tris[i + 1]),
 			point(tris[i + 2], tris[i + 3]),
 			point(tris[i + 4], tris[i + 5]),
 			0
 		);
+	}
 	return out;
 }

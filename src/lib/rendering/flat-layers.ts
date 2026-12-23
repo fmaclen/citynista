@@ -5,6 +5,8 @@ export interface Part {
 	order: number;
 	y: number;
 	positions: Float32Array;
+	// Three for each corner: the painted line it belongs to (materials.ts).
+	strokes?: Float32Array;
 }
 
 interface Slot {
@@ -28,9 +30,10 @@ class Layer {
 		this.mesh.position.y = y;
 	}
 
-	set(piece: string, positions: Float32Array) {
+	set(piece: string, { positions, strokes }: Part) {
 		const count = positions.length / 3;
 		this.scratch.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+		if (strokes) this.scratch.setAttribute('stroke', new THREE.BufferAttribute(strokes, 3));
 		const slot = this.slots.get(piece);
 		if (slot && count <= slot.reserved) {
 			this.mesh.setGeometryAt(slot.geometry, this.scratch);
@@ -80,7 +83,7 @@ export class FlatLayers {
 				this.layers.set(key, (layer = new Layer(part)));
 				this.parent.add(layer.mesh);
 			}
-			layer.set(piece, part.positions);
+			layer.set(piece, part);
 			used.add(layer);
 		}
 		for (const layer of this.pieces.get(piece) ?? []) if (!used.has(layer)) layer.remove(piece);

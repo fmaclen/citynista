@@ -379,6 +379,31 @@ test('the signal bars at both crossovers follow the asphalt on each sloping appr
 	renderer.destroy();
 });
 
+test('every corner of a painted line knows it lies on the edge of that line, on the flat and on a slope', () => {
+	const three = new Scene();
+	const renderer = new RoadRenderer(three);
+	renderer.update(liveShape(neighbourhood()));
+	// How far corners lie from the middle of their line, in halves of its width.
+	const off = { flat: [] as number[], sloping: [] as number[] };
+	three.traverse((o) => {
+		if (!(o instanceof Mesh)) return;
+		const [position, stroke] = ['position', 'stroke'].map((name) => o.geometry.getAttribute(name));
+		if (!stroke) return;
+		for (let i = 0; i < stroke.count; i++) {
+			const [x, y, z] = [stroke.getX(i), stroke.getY(i), stroke.getZ(i)];
+			if (x || y)
+				off[o instanceof BatchedMesh ? 'flat' : 'sloping'].push(
+					Math.abs(x * position.getX(i) + y * position.getZ(i) + z)
+				);
+		}
+	});
+	const most = (list: number[]) => list.reduce((a, b) => Math.max(a, b));
+	expect(most(off.flat.map((d) => Math.abs(d - 1)))).toBeLessThan(0.01);
+	// Cutting a line up to follow a slope adds corners inside it, never outside.
+	expect(most(off.sloping)).toBeCloseTo(1, 2);
+	renderer.destroy();
+});
+
 test('a flat preview respects an existing bridge without its pavement masking its own paint', () => {
 	const three = new Scene();
 	new RoadRenderer(three, { opacity: 0.45, lift: 0.06 }).update(liveShape(readScene('setbacks')));
