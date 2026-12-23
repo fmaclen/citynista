@@ -148,12 +148,14 @@ test('far woods are drawn simpler and thinner, and come back whole up close', ()
 		camera.position.set(0, height, 0);
 		trees.detail(camera, 720);
 		return meshes().reduce(
-			(sum, m) => sum + (m.count * m.geometry.getAttribute('position').count) / 3,
+			(sum, m) =>
+				sum + ((m.visible ? 1 : 0) * (m.count * m.geometry.getAttribute('position').count)) / 3,
 			0
 		);
 	};
 	const whole = meshes().reduce((sum, m) => sum + m.count, 0);
-	const [close, wide, map] = [cost(60), cost(600), cost(5000)];
+	const [close, wide, map] = [cost(60), cost(600), cost(3000)];
+	expect(cost(12_000)).toBe(0);
 	expect(wide).toBeLessThan(whole * 40);
 	expect(map).toBeLessThan(wide / 2);
 	expect(cost(60)).toBe(close);

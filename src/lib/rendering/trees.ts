@@ -57,6 +57,8 @@ const distanceTo = (b: Box, { x, y }: Pt) =>
 // be told apart from its neighbours.
 const DETAILED = 26;
 const DISTINCT = 7;
+// Smaller than this they only shimmer. The ground under a wood is tinted for it.
+const VISIBLE = 1.6;
 
 interface Planted {
 	road: Road;
@@ -169,6 +171,7 @@ export class TreeRenderer {
 				const { center, radius } = mesh.boundingSphere!;
 				const distance = Math.max(1, camera.position.distanceTo(center) - radius);
 				const pixels = (6 * screenHeight) / (across * distance);
+				mesh.visible = pixels > VISIBLE;
 				mesh.geometry = this.geometry[species][pixels > DETAILED ? 'near' : 'far'];
 				mesh.count = Math.ceil(trees * Math.min(1, Math.max(0.3, pixels / DISTINCT)));
 			}
