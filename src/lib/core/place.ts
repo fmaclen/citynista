@@ -72,6 +72,12 @@ const MEDIAN = 40;
 // A shorter piece of road goes into the junction beside it. One with a sign at
 // its end needs room for the crossing and the line it stops at.
 const PIECE = 0.5;
+// How many junctions away an edit can alter anything. A setback there takes room
+// from the next junction, whose taper takes some from the one after. The turn
+// lanes of one more can lead there, and its crossings lie on roads to a fifth.
+const ALTERED = 5;
+// Working those out reads up to three junctions further.
+const VIEW = ALTERED + 3;
 
 // Read a continuation in the same direction on both sides of its node.
 export function carriesOn(a: Segment, aEnd: End, b: Segment, bEnd: End) {
@@ -375,13 +381,26 @@ interface Approaches {
 	junctions: Map<string, Junction>;
 	junctionKeys: Map<string, string>;
 	crossings: Map<string, NodeCrossing[]>;
-	stretches: Set<Stretch>;
+	// The stretch each road is part of.
+	stretches: Map<string, Stretch>;
 }
 
+type Held = { node: string; setbacks: Map<string, number> };
 type Band = { node: string; road: string; at: number; depth: number; control?: Control };
 
 const unchanged = (a: unknown[], b: unknown[]) =>
 	a.length === b.length && a.every((x, i) => x === b[i]);
+
+// The last result, with what was just worked out in place of these entries.
+function patch<V>(last: Map<string, V>, now: Map<string, V>, ids: string[]) {
+	const out = new Map(last);
+	for (const id of ids) {
+		const value = now.get(id);
+		if (value === undefined) out.delete(id);
+		else out.set(id, value);
+	}
+	return out;
+}
 
 export class Network {
 	private junctionCache = new Map<
@@ -400,7 +419,6 @@ export class Network {
 		}
 	>();
 	private approachesByRoad = new WeakMap<Road, Partial<Record<End, string>>>();
-	private touching = new Map<string, { key: string; touching: boolean }>();
 	private measured = new Map<
 		string,
 		{
@@ -418,15 +436,23 @@ export class Network {
 		string,
 		{ key: string; junction: Junction; need: number; least: number; clear: number[] }
 	>();
-	private lastApproaches: { inputs: unknown[]; built: Approaches } | null = null;
+	private lastApproaches: {
+		inputs: unknown[];
+		held: Held | null;
+		built: Approaches;
+	} | null = null;
 	private lastCrossed: {
 		inputs: unknown[];
+		network: Approaches;
 		roads: Road[];
 		roadsById: Map<string, Road>;
 		junctions: DrawnJunction[];
+		// The junction each node is drawn in, and the roads that lie inside one.
+		drawnIn: Map<string, DrawnJunction>;
+		hidden: Set<string>;
 	} | null = null;
 	limits = new Map<string, Map<string, { min: number; max: number }>>();
-	private held: { node: string; setbacks: Map<string, number> } | null = null;
+	private held: Held | null = null;
 
 	hold(nodeId: string | null) {
 		this.held = nodeId ? { node: nodeId, setbacks: new Map(this.used.get(nodeId)) } : null;
@@ -532,7 +558,6 @@ export class Network {
 
 	private lay(graph: Graph, segments: Segment[]) {
 		const whole = new Map<string, Road>();
-		const inputs: unknown[] = [];
 		for (const segment of segments) {
 			if (segment.startNodeId === segment.endNodeId) continue;
 			const ends = segmentEnds(graph, segment);
@@ -577,9 +602,42 @@ export class Network {
 				this.sources.set(segment, road);
 			}
 			whole.set(id, road);
-			inputs.push(road, startNodeId, endNodeId, segment.startOrigin, segment.endOrigin);
 		}
-		return { whole, inputs };
+		return whole;
+	}
+
+	// How many junctions from the nearest edit each node around it lies. Nothing if
+	// roads were added, removed or attached elsewhere.
+	private around(graph: Graph, inputs: unknown[]) {
+		const last = this.lastApproaches;
+		if (last?.inputs.length !== inputs.length) return null;
+		const changed = new Set<string>();
+		const each = inputs.length / graph.segments.size;
+		for (let i = 0; i < inputs.length; i++) {
+			if (inputs[i] === last.inputs[i]) continue;
+			// Each road's inputs start with its id and the nodes at its ends.
+			const at = i - (i % each);
+			if (i < at + 3) return null;
+			changed.add(inputs[at + 1] as string).add(inputs[at + 2] as string);
+		}
+		if (this.held !== last.held)
+			for (const held of [this.held, last.held]) if (held) changed.add(held.node);
+		const depths = new Map<string, number>();
+		let ring = [...changed];
+		for (let depth = 0; depth <= VIEW; depth++) {
+			const next: string[] = [];
+			for (const id of ring) {
+				if (depths.has(id)) continue;
+				depths.set(id, depth);
+				for (const road of graph.nodes.get(id)?.connectedSegments ?? []) {
+					const { startNodeId, endNodeId } = graph.segments.get(road)!;
+					const far = startNodeId === id ? endNodeId : startNodeId;
+					(this.measured.get(far)?.plain ? ring : next).push(far);
+				}
+			}
+			ring = next;
+		}
+		return depths;
 	}
 
 	update(graph: Graph): Derived {
@@ -594,25 +652,33 @@ export class Network {
 		return { place: { roads, junctions: drawn }, roadsById, junctions, crossings, spans, shown };
 	}
 
-	private approaches(graph: Graph, segments: Segment[]): Approaches {
-		const { whole, inputs } = this.lay(graph, segments);
-		for (const s of segments)
+	private approaches(graph: Graph, all: Segment[]): Approaches {
+		const whole = this.lay(graph, all);
+		const inputs: unknown[] = [];
+		for (const s of all) {
+			inputs.push(s.id, s.startNodeId, s.endNodeId, whole.get(s.id));
+			inputs.push(s.startOrigin, s.endOrigin, graph.anchors.has(s.id));
 			for (const id of [s.startNodeId, s.endNodeId]) {
 				const node = graph.nodes.get(id);
-				inputs.push(node?.junction, node?.joined);
-				if (node?.joined && 'crosswalk' in node.joined)
-					inputs.push(graph.nodes.get(node.joined.crosswalk)?.crosswalk);
+				const join = node?.joined;
+				const on = join && 'crosswalk' in join && graph.nodes.get(join.crosswalk)?.crosswalk;
+				inputs.push(node?.connectedSegments, node?.junction, join, on);
 			}
-		inputs.push(this.held);
-		if (this.lastApproaches && unchanged(this.lastApproaches.inputs, inputs))
-			return this.lastApproaches.built;
+		}
+		const depths = this.around(graph, inputs);
+		const last = depths && this.lastApproaches!.built;
+		if (last && !depths.size) return last;
 		work.stages++;
+		const within = (id: string, depth: number) => !depths || depths.get(id)! <= depth;
+		const nodes = [...graph.nodes.values()].filter((n) => within(n.id, VIEW));
+		const segments = all.filter((s) => within(s.startNodeId, VIEW) || within(s.endNodeId, VIEW));
+		work.nodes += nodes.length;
 		const trims = new Map<Segment, Record<End, number>>();
 		for (const segment of segments) trims.set(segment, { start: 0, end: 0 });
 		const links = new Map<string, [Arm[], Arm[]]>();
 
 		const measured: typeof this.measured = new Map();
-		for (const node of graph.nodes.values()) {
+		for (const node of nodes) {
 			if (node.connectedSegments.length < 2) continue;
 			const inputs: unknown[] = [node.junction];
 			for (const id of node.connectedSegments) {
@@ -660,11 +726,12 @@ export class Network {
 			measured.set(node.id, entry);
 			if (entry.groups) links.set(node.id, entry.groups);
 		}
-		this.measured = measured;
+		if (!last) this.measured = measured;
+		else for (const [id, entry] of measured) this.measured.set(id, entry);
 
 		// The roads on which a junction shows a crossing or a sign.
 		const painted = (id: string) => {
-			const entry = measured.get(id);
+			const entry = this.measured.get(id);
 			if (!entry || entry.groups) return;
 			if (!entry.painted) {
 				const stored = graph.nodes.get(id)!.junction;
@@ -685,8 +752,7 @@ export class Network {
 			else if (
 				carries &&
 				!arms.some(
-					(a) =>
-						graph.anchors.on(a.segment.id).length || painted(farNode(a))?.crossed.has(a.segment.id)
+					(a) => graph.anchors.has(a.segment.id) || painted(farNode(a))?.crossed.has(a.segment.id)
 				)
 			)
 				plain.set(id, arms);
@@ -730,7 +796,7 @@ export class Network {
 				grown.push([arms[i], Math.min(own.stop, room)]);
 			});
 		for (const [arm, stop] of grown) trims.get(arm.segment)![arm.end] = stop;
-		this.limits.clear();
+		const allLimits: typeof this.limits = new Map();
 		const hand: [Arm, number][] = [];
 		for (const [nodeId, { arms, runs }] of measured) {
 			if (links.has(nodeId)) continue;
@@ -743,7 +809,7 @@ export class Network {
 				const value = set?.[arm.segment.id];
 				if (value !== undefined) hand.push([arm, Math.min(max, Math.max(min, value))]);
 			}
-			this.limits.set(nodeId, limits);
+			allLimits.set(nodeId, limits);
 		}
 		for (const [arm, trim] of hand) trims.get(arm.segment)![arm.end] = trim;
 		// Match lanes on the untrimmed axes so a taper cannot change its own input.
@@ -774,7 +840,7 @@ export class Network {
 				const value = far(rest);
 				return { value, room: Math.max(shared, value) };
 			});
-			if (groups.every((g) => g.length === 1)) this.limits.set(nodeId, limits);
+			if (groups.every((g) => g.length === 1)) allLimits.set(nodeId, limits);
 			const result = linkSetbacks(lead[0], lead[1], [reach[0].value, reach[1].value]);
 			const used = new Map<string, number>();
 			for (const [k, group] of groups.entries()) {
@@ -786,12 +852,11 @@ export class Network {
 			}
 			allUsed.set(nodeId, used);
 		}
-		this.used = allUsed;
 
-		const stretches = new Map<Segment, Stretch>();
+		const stretches = new Map<string, Stretch>();
 		for (const { runs, reach } of junctionEntries)
 			for (const [i, run] of runs.entries()) {
-				if (stretches.has(run.arms[0].segment)) continue;
+				if (stretches.has(run.arms[0].segment.id)) continue;
 				const last = run.arms[run.arms.length - 1];
 				const other = links.has(run.to) ? undefined : measured.get(run.to);
 				const back = other?.arms.findIndex((a) => a.segment === last.segment && a.end !== last.end);
@@ -817,7 +882,7 @@ export class Network {
 					drawn: cover(run, ends, trims, least),
 					left: run.length - ends[0] - ends[1]
 				};
-				for (const a of run.arms) stretches.set(a.segment, stretch);
+				for (const id of stretch.roads) stretches.set(id, stretch);
 			}
 		const roadsById = new Map<string, Road>();
 		const spans = new Map<string, Span>();
@@ -827,7 +892,7 @@ export class Network {
 			const { curve } = source.path;
 			let { start: d0, end: d1 } = trims.get(segment)!;
 			const { startNodeId: a, endNodeId: b } = segment;
-			if (!stretches.has(segment)) {
+			if (!stretches.has(segment.id)) {
 				// Never trim a road away: two close junctions share what length
 				// there is.
 				const room =
@@ -839,7 +904,7 @@ export class Network {
 					d0 *= k;
 					d1 *= k;
 				}
-				stretches.set(segment, {
+				stretches.set(segment.id, {
 					roads: [segment.id],
 					nodes: [a, b],
 					drawn: [0, 1],
@@ -889,11 +954,14 @@ export class Network {
 			junctions.set(nodeId, solve(this.junctionCache, nodeId, key, onward));
 			junctionKeys.set(nodeId, key);
 		}
-		for (const id of [...this.soloCache.keys()])
-			if (!measured.has(id) || links.has(id)) this.soloCache.delete(id);
-		for (const id of [...this.junctionCache.keys()])
-			if (!measured.has(id) || links.has(id)) this.junctionCache.delete(id);
-		for (const id of [...this.linkCache.keys()]) if (!links.has(id)) this.linkCache.delete(id);
+		if (!last) {
+			for (const cache of [this.soloCache, this.junctionCache])
+				for (const id of [...cache.keys()])
+					if (!measured.has(id) || links.has(id)) cache.delete(id);
+			for (const id of [...this.linkCache.keys()]) if (!links.has(id)) this.linkCache.delete(id);
+			for (const id of [...this.crossingCache.keys()])
+				if (!graph.nodes.has(id)) this.crossingCache.delete(id);
+		}
 		const shortLink = (road: string) => {
 			const s = graph.segments.get(road)!;
 			return (
@@ -903,10 +971,9 @@ export class Network {
 			);
 		};
 		const crossings = new Map<string, NodeCrossing[]>();
-		const crossingCache: typeof this.crossingCache = new Map();
 
 		const holders = [...junctions.keys()];
-		for (const node of graph.nodes.values()) {
+		for (const node of nodes) {
 			if (
 				node.junction?.crossings?.length &&
 				node.connectedSegments.length &&
@@ -917,7 +984,7 @@ export class Network {
 		const crossedBy = new Map<string, Crossings>();
 		for (const nodeId of holders) {
 			const entry = this.crossingsAt(graph, nodeId, spans, shortLink, junctionKeys.get(nodeId));
-			crossingCache.set(nodeId, entry);
+			this.crossingCache.set(nodeId, entry);
 			crossings.set(nodeId, entry.list);
 			for (const { road, band } of entry.applied) {
 				const list = crossedBy.get(road);
@@ -927,16 +994,24 @@ export class Network {
 		}
 		for (const [id, bands] of crossedBy)
 			roadsById.set(id, this.withCrossings(roadsById.get(id)!, bands));
-		this.crossingCache = crossingCache;
-		const built = {
-			roadsById,
-			spans,
-			junctions,
-			junctionKeys,
-			crossings,
-			stretches: new Set(stretches.values())
-		};
-		this.lastApproaches = { inputs, built };
+		let built: Approaches = { roadsById, spans, junctions, junctionKeys, crossings, stretches };
+		if (last) {
+			const at = nodes.map((n) => n.id).filter((id) => within(id, ALTERED));
+			const roads = segments
+				.filter((s) => within(s.startNodeId, ALTERED) && within(s.endNodeId, ALTERED))
+				.map((s) => s.id);
+			built = {
+				roadsById: patch(last.roadsById, roadsById, roads),
+				spans: patch(last.spans, spans, roads),
+				junctions: patch(last.junctions, junctions, at),
+				junctionKeys: patch(last.junctionKeys, junctionKeys, at),
+				crossings: patch(last.crossings, crossings, at),
+				stretches: patch(last.stretches, stretches, roads)
+			};
+			this.limits = patch(this.limits, allLimits, at);
+			this.used = patch(this.used, allUsed, at);
+		} else [this.limits, this.used] = [allLimits, allUsed];
+		this.lastApproaches = { inputs, held: this.held, built };
 		return built;
 	}
 
@@ -1041,42 +1116,65 @@ export class Network {
 			const road = roadsById.get(id)!;
 			road.key += '|' + JSON.stringify(road.crossings);
 		}
-		// Keep unchanged surfaces stable across edits, including their render keys.
-		for (const [id, road] of roadsById) {
-			const previous = this.lastCrossed?.roadsById.get(id);
-			if (previous && previous.key === road.key) roadsById.set(id, previous);
-		}
-		const roads = [...roadsById.values()];
-
 		const { junctions, junctionKeys, stretches } = network;
+		const last = this.lastCrossed;
+		// The nodes where anything that decides what is drawn as one has changed.
+		const changed = new Set<string>();
+		for (const id of last?.network.junctionKeys.keys() ?? [])
+			if (!junctions.has(id)) changed.add(id);
+		for (const [id, key] of junctionKeys)
+			if (last?.network.junctionKeys.get(id) !== key) changed.add(id);
+		for (const [id, road] of roadsById) {
+			const [now, then] = [stretches.get(id)!, last?.network.stretches.get(id)];
+			// Keep unchanged surfaces stable across edits, including their render keys.
+			const previous = last?.roadsById.get(id);
+			const kept = previous && previous.key === road.key;
+			if (kept) roadsById.set(id, previous);
+			if (!kept || (now !== then && JSON.stringify(now) !== JSON.stringify(then)))
+				for (const node of now.nodes) changed.add(node);
+		}
 
-		const touching = new Map<string, { key: string; touching: boolean }>();
-		const merged = effectiveJunctions(stretches, junctions, roadsById, (road, a, b, test) => {
-			const key = `${junctionKeys.get(a.id)}|${junctionKeys.get(b.id)}`;
-			let known = this.touching.get(road);
-			if (known?.key !== key) known = { key, touching: test() };
-			touching.set(road, known);
-			return known.touching;
-		});
-		this.touching = touching;
-		const drawn = merged.junctions.map(
-			(j): DrawnJunction => ({
-				...j,
-				key: [
-					...j.members.map((id) => junctionKeys.get(id)),
-					...j.members.flatMap((id) =>
-						junctions.get(id)!.ends.map((e) => {
-							return this.approachKey(roadsById.get(e.road)!, e.end);
-						})
-					)
-				].join('|')
-			})
-		);
+		// Look again at the junctions drawn there, and at those beside them.
+		const drawnIn = last?.drawnIn ?? new Map<string, DrawnJunction>();
+		const hidden = last?.hidden ?? new Set<string>();
+		const again = new Set<string>();
+		const add = (id: string) => {
+			for (const member of drawnIn.get(id)?.members ?? [id]) again.add(member);
+		};
+		const stretchesAt = (id: string) =>
+			(graph.nodes.get(id)?.connectedSegments ?? []).flatMap((road) => stretches.get(road) ?? []);
+		changed.forEach(add);
+		for (const id of [...again]) for (const { nodes } of stretchesAt(id)) nodes.forEach(add);
+		const near = new Map([...junctions].filter(([id]) => again.has(id)));
+		const between = new Set([...near.keys()].flatMap(stretchesAt));
+		const merged = effectiveJunctions(between, near, roadsById);
+		// A stretch can lead on to a junction left as it was, with the roads inside that.
+		for (const { roads, nodes } of between)
+			for (const [i, id] of roads.entries())
+				if (near.has(nodes[i]) && near.has(nodes[i + 1])) hidden.delete(id);
+		for (const id of merged.hidden) hidden.add(id);
+		for (const id of again) drawnIn.delete(id);
+		for (const j of merged.junctions) {
+			const key = [
+				...j.members.map((id) => junctionKeys.get(id)),
+				...j.members.flatMap((id) =>
+					junctions.get(id)!.ends.map((e) => this.approachKey(roadsById.get(e.road)!, e.end))
+				)
+			].join('|');
+			const drawn = { ...j, key };
+			for (const id of j.members) drawnIn.set(id, drawn);
+		}
 		this.lastCrossed = {
 			inputs,
-			roads: roads.filter((r) => !merged.hidden.has(r.id)),
+			network,
+			roads: [...roadsById.values()].filter((r) => !hidden.has(r.id)),
 			roadsById,
-			junctions: drawn
+			junctions: [...junctions.keys()].flatMap((id) => {
+				const j = drawnIn.get(id)!;
+				return j.members[0] === id ? j : [];
+			}),
+			drawnIn,
+			hidden
 		};
 		return this.lastCrossed;
 	}

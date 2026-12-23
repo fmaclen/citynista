@@ -14,9 +14,11 @@ export function readScene(name: string): GraphData {
 export const nodeOf = (graph: GraphData, id: string) => graph.nodes.find((n) => n.id === id)!;
 export const segmentOf = (graph: GraphData, id: string) => graph.segments.find((s) => s.id === id)!;
 
-export function neighbourhood(): GraphData {
-	return JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8')).graph;
+export function example(name: string): GraphData {
+	return JSON.parse(readFileSync(`static/examples/${name}.json`, 'utf8')).graph;
 }
+
+export const neighbourhood = () => example('neighbourhood');
 
 export function liveShape(data: GraphData) {
 	const graph = new Graph();
