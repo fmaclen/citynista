@@ -3,6 +3,7 @@ import type { Editor } from '../editor.svelte';
 import type { Segment, Node } from '../core/graph';
 import { closestOnRoad, crosswalkAt, nodePoint, roadAt, sidewalkAt } from '../core/road-line';
 import { carries } from '../core/lane-types';
+import { carriesOn } from '../core/place';
 import { laneLayout } from '../core/lane-template';
 import type { JoinData, Lane } from '../core/types';
 import type { Pt } from '../core/road-line';
@@ -12,13 +13,37 @@ import { drawIndex, type DrawIndex } from './draw-index';
 export { clearDrawIndex, drawIndex } from './draw-index';
 
 const SEGMENT_HIT_PX = 14;
+// A node where a road only carries on is a joint in its drawing. Aiming near it
+// means the road, and only aiming right at it means the node.
+const JOINT_PX = 7;
+const JOINT_M = 1.5;
+
+function isJoint({ graph }: Editor, node: Node) {
+	const [a, b, more] = node.connectedSegments.map((id) => graph.segments.get(id));
+	if (!a || !b || more || node.junction || node.crosswalk || node.joined) return false;
+	const endOf = (s: Segment) => (s.startNodeId === node.id ? 'start' : 'end');
+	const heading = (s: Segment) => roadAt(graph, s, endOf(s) === 'start' ? 0 : 1);
+	const [p, q] = [heading(a), heading(b)];
+	if (!p || !q || !carriesOn(a, endOf(a), b, endOf(b))) return false;
+	return Math.abs(p.tangent.x * q.tangent.x + p.tangent.y * q.tangent.y) > 0.98;
+}
+
+// How near a road being drawn has to come to a node to end at it.
+const pullOf = (editor: Editor, node: Node) =>
+	isJoint(editor, node)
+		? Math.min(
+				editor.nodeRingRadius(),
+				Math.max(JOINT_M, JOINT_PX * editor.sceneManager.worldPerPixel())
+			)
+		: editor.nodeRingRadius();
 
 export function nodeHitAt(
 	editor: Editor,
 	worldX: number,
 	worldZ: number,
 	takes?: (node: Node) => boolean,
-	index?: DrawIndex
+	index?: DrawIndex,
+	pull?: (node: Node) => number
 ) {
 	const radius = editor.nodeRingRadius();
 	let best: Node | null = null;
@@ -29,8 +54,9 @@ export function nodeHitAt(
 		if (takes && !takes(node)) continue;
 		if (node.crosswalk && drawn.has(node.id)) continue;
 		const p = nodePoint(editor.graph, node);
-		const score = Math.hypot(p.x - worldX, p.y - worldZ) / radius;
-		if (score < bestScore) {
+		const distance = Math.hypot(p.x - worldX, p.y - worldZ);
+		const score = distance / radius;
+		if (score < bestScore && (!pull || distance < pull(node))) {
 			bestScore = score;
 			best = node;
 		}
@@ -198,7 +224,8 @@ export function endpointAt(
 	pathWidth?: number,
 	omit?: Node,
 	index = drawIndex(editor),
-	tolerance = 0.01
+	tolerance = 0.01,
+	drawing = false
 ) {
 	const { primary } = laneLayout(lanes);
 	const { node, score } = nodeHitAt(
@@ -215,7 +242,8 @@ export function endpointAt(
 				return s && laneLayout(s.lanes).primary === primary;
 			});
 		},
-		index
+		index,
+		drawing ? (n) => pullOf(editor, n) : undefined
 	);
 	const foot =
 		!node && primary === 'pedestrian' && pathWidth !== undefined
@@ -247,10 +275,12 @@ export function roadSnapAt(editor: Editor, p: Pt, lanes: Lane[], height: number,
 	};
 	const a = distance(0),
 		b = distance(1);
+	const node = editor.graph.nodes.get(a <= b ? segment.startNodeId : segment.endNodeId);
 	const end =
-		Math.min(a, b) < editor.nodeRingRadius() &&
+		node &&
+		Math.min(a, b) < pullOf(editor, node) &&
 		Math.abs(heightAt(editor.graph, segment, a <= b ? 0 : 1) - height) <= tolerance
-			? editor.graph.nodes.get(a <= b ? segment.startNodeId : segment.endNodeId)
+			? node
 			: null;
 	return { segment, t: near.t, shown: at.point, line: at.line, end };
 }

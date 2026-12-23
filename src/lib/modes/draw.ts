@@ -11,7 +11,7 @@ import { CORNER_PX, measureRoads } from '../core/measure';
 import { folded, nodePoint, roadAt, type Pt } from '../core/road-line';
 import { segmentEnds, attachToEdge } from '../core/attach';
 import { ghostCursor, joinMarks, roadGhost, type Arrow, type Join } from './ghost';
-import { endPlaces, placeAt, sidePlaces } from './lane-places';
+import { endPlaces, placeToward, sidePlaces } from './lane-places';
 import { clearDrawIndex, directionFrom, endpointAt, roadSnapAt } from './picking';
 import { commitEdit, originAt, splitBlocked, type RoadEdit } from './placement';
 
@@ -40,6 +40,8 @@ type SnapResult = Pt & { height: number } & (
 		| { kind: 'join'; join: JoinData; edge?: undefined }
 	);
 const RUN_WITH = Math.cos(Math.PI / 6);
+// A road straight ahead, within about 2°, heads to neither side.
+const LEAN = 0.035;
 // Zoomed out, only the middle of a road attaches: at its end once a lane is
 // narrower than this on screen, too narrow to pick; along it once its
 // roadway is narrower than EDGE_MIN_PX, its edges too close to its middle.
@@ -253,10 +255,12 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		// the place the cursor is over.
 		const from = toward && unit(at.point, toward);
 		const heading = !inward && from ? dot(from, at.normal) : 0;
+		const across = (x - at.point.x) * at.normal.x + (y - at.point.y) * at.normal.y;
+		const lean = starting && inward && from ? dot(from, at.normal) : 0;
 		const place =
 			Math.abs(heading) > 1e-3
 				? (places.find((p) => p.fit === (heading < 0 ? 'lo' : 'hi')) ?? null)
-				: placeAt(places, (x - at.point.x) * at.normal.x + (y - at.point.y) * at.normal.y);
+				: placeToward(places, across, Math.abs(lean) > LEAN ? lean : 0);
 		if (!place || place.fit === 'whole') return null;
 		const point = {
 			x: at.point.x + at.normal.x * place.at,
@@ -342,7 +346,8 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 				getTotalWidth(brush),
 				undefined,
 				undefined,
-				tolerance
+				tolerance,
+				true
 			);
 			if (node) return onNode(node);
 			if (foot) return { kind: 'join', ...foot };
