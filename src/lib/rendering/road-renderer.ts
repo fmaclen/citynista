@@ -93,13 +93,17 @@ export class RoadRenderer {
 
 		const live = new Set<string>();
 		const profiles = new Map<Description, SurfaceProfile>();
+		// Most towns lie flat. Only one with a raised node has grades to work out.
+		let level = true;
+		for (const node of graph.nodes.values()) if (node.height) level = false;
+		const heightOf = (id: string) => (level ? 0 : nodeHeight(graph, graph.nodes.get(id)!));
 		for (const road of derived.place.roads) {
 			const description = scene.road(road.id);
 			if (!description) continue;
 			live.add(`road:${road.id}`);
 			const segment = graph.segments.get(road.id)!;
-			const start = nodeHeight(graph, graph.nodes.get(segment.startNodeId)!);
-			const end = nodeHeight(graph, graph.nodes.get(segment.endNodeId)!);
+			const start = heightOf(segment.startNodeId);
+			const end = heightOf(segment.endNodeId);
 			const profile = start === end ? undefined : roadProfile(graph, segment, description);
 			if (profile) profiles.set(description, profile);
 			this.place(`road:${road.id}`, description, start, profile);
@@ -108,8 +112,8 @@ export class RoadRenderer {
 			const description = scene.node(j.id);
 			if (!description || (only && !j.members.some((id) => only.nodes.has(id)))) continue;
 			live.add(`junction:${j.id}`);
-			const height = nodeHeight(graph, graph.nodes.get(j.members[0])!);
-			const profile = junctionProfile(graph, description, height);
+			const height = heightOf(j.members[0]);
+			const profile = level ? undefined : junctionProfile(graph, description, height);
 			if (profile) profiles.set(description, profile);
 			this.place(`junction:${j.id}`, description, height, profile);
 		}
