@@ -12,6 +12,7 @@
 		Combine,
 		Footprints,
 		Grid3x3,
+		House,
 		Plus,
 		Redo2,
 		Route,
@@ -237,6 +238,16 @@
 			aria-pressed={editor.showConnections}
 		>
 			<Route class="h-4 w-4" />
+		</Button>
+
+		<Button
+			variant={editor.surroundings ? 'default' : 'ghost'}
+			size="icon"
+			onclick={press(() => editor.toggleSurroundings())}
+			title="Show houses and trees"
+			aria-pressed={editor.surroundings}
+		>
+			<House class="h-4 w-4" />
 		</Button>
 
 		<div class="mx-1 h-6 w-px bg-border"></div>

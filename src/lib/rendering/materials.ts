@@ -56,7 +56,8 @@ function grainTexture() {
 	return texture;
 }
 
-let grain: THREE.Texture | undefined;
+let texture: THREE.Texture | undefined;
+export const grain = () => (texture ??= grainTexture());
 
 // Everything is textured from its place in the world, so a verge, a bank and
 // the open ground carry the same grass without sharing a mesh.
@@ -88,7 +89,7 @@ const road = new THREE.Color(COLOURS.asphalt);
 export function finish<M extends THREE.Material>(material: M, look: Finish): M {
 	material.customProgramCacheKey = () => look;
 	material.onBeforeCompile = (shader) => {
-		shader.uniforms.grain = { value: (grain ??= grainTexture()) };
+		shader.uniforms.grain = { value: grain() };
 		shader.uniforms.road = { value: road };
 		shader.vertexShader = shader.vertexShader
 			.replace('#include <common>', '#include <common>\nvarying vec2 worldAt;')

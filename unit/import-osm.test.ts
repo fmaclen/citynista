@@ -292,7 +292,7 @@ test('the sea fills the world to the right of the coast', () => {
 	]);
 });
 
-test('a building keeps its kind, height and outline', () => {
+test('a building keeps its outline, and walls lower than the top the map records', () => {
 	const ring = (w: number, h: number) =>
 		[
 			[0, 0],
@@ -303,11 +303,14 @@ test('a building keeps its kind, height and outline', () => {
 			[0, 0]
 		].map(([x, y]) => ({ x, y }));
 	expect(buildingFrom({ building: 'yes' }, ring(10, 10))).toEqual([
-		0, 3.4, 0, 0, 10, 0, 10, 10, 0, 10
+		0, 3.1, 0, 0, 10, 0, 10, 10, 0, 10
 	]);
 	const start = (t: Tags, w: number, h: number) => buildingFrom(t, ring(w, h))?.slice(0, 2);
-	expect(start({ building: 'yes', height: '7.25' }, 10, 10)).toEqual([0, 7.3]);
-	expect(start({ building: 'yes' }, 30, 30)).toEqual([1, 6]);
-	expect(start({ building: 'school', 'building:levels': '2' }, 10, 10)).toEqual([1, 6.4]);
+	// The ridge of one storey, then of two.
+	expect(start({ building: 'yes', height: '4.5' }, 10, 10)).toEqual([0, 3.1]);
+	expect(start({ building: 'yes', height: '8' }, 10, 10)).toEqual([0, 6]);
+	expect(start({ building: 'yes' }, 30, 30)).toEqual([1, 5]);
+	expect(start({ building: 'retail', height: '10' }, 10, 10)).toEqual([1, 5.5]);
+	expect(start({ building: 'school', 'building:levels': '2' }, 10, 10)).toEqual([1, 8.4]);
 	expect(start({ building: 'shed' }, 3, 3)).toBeUndefined();
 });

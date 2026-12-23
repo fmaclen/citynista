@@ -224,6 +224,14 @@ const isGreen = (t: Tags) =>
 	/^(grass|meadow|recreation_ground)$/.test(t.landuse ?? '');
 
 // Woods lie on top of the park around them, and neither covers water.
+// Mapped heights are surveyed from the air and reach the top of everything:
+// the ridge of a house, or the sign and the plant on a shop. Walls stop short.
+function wallHeight(kind: number, top: number, levels: number) {
+	if (kind) return levels ? levels * 4.2 : top ? Math.max(4.2, top * 0.55) : 5;
+	if (levels) return levels * 3;
+	return !top || top < 6.2 ? 3.1 : Math.min(9, top - 2);
+}
+
 function parksOf(elements: OsmElement[], project: Project, half: number, water: Paths): Park[] {
 	const all = (keep: (t: Tags) => boolean) =>
 		elements.flatMap((e) => (e.tags && keep(e.tags) ? fill(outlines(e, project)) : []));
@@ -247,8 +255,7 @@ export function buildingFrom(t: Tags, ring: Pt[]): Building | null {
 	const size = Math.abs(area(path)) / (SCALE * SCALE);
 	if (path.length < 3 || size < SHED) return null;
 	const kind = LARGER.test(t.building) || size >= HOUSE ? 1 : 0;
-	const tagged = parseFloat(t.height) || parseFloat(t['building:levels']) * 3.2;
-	const height = tagged || (kind ? 6 : 3.4);
+	const height = wallHeight(kind, parseFloat(t.height), parseFloat(t['building:levels']));
 	return [
 		kind,
 		Math.round(height * SCALE) / SCALE,

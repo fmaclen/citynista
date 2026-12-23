@@ -75,7 +75,8 @@ test.describe('Cities', () => {
 		expect(left.sort()).toEqual([
 			'citynista:cities',
 			'citynista:city:current',
-			'citynista:current-city'
+			'citynista:current-city',
+			'citynista:surroundings'
 		]);
 	});
 
