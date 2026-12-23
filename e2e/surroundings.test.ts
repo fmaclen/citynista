@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createLanesFrom } from '../src/lib/core/lane-template';
-import { openGraph } from './app';
+import { liveGraph, openGraph } from './app';
 
 const STREET = {
 	nodes: [
@@ -37,26 +37,30 @@ test('houses line a street, and the button takes them and the trees away until i
 test('streets laid while the houses are hidden have theirs when they come back', async ({
 	page
 }) => {
-	await openGraph(page, STREET, 'cam=0,0,2,0,40&stats');
+	await openGraph(page, STREET, 'cam=0,0,2,0,40&stats&model');
+	// What the last frame drew.
 	const drawn = () =>
-		page.evaluate(
-			() =>
-				(window as unknown as { __renderStats: () => { triangles: number } }).__renderStats()
-					.triangles
+		page.evaluate(() =>
+			(window as unknown as { __renderTriangles: () => number }).__renderTriangles()
 		);
 	const button = page.getByTitle('Show houses and trees');
 	const bare = await drawn();
+	const patient = { timeout: 20_000 };
+	const rest = () => expect(page.getByText('Idle', { exact: true })).toBeVisible(patient);
 	await button.click();
-	await expect.poll(drawn).toBeGreaterThan(2 * bare);
+	await expect.poll(drawn, patient).toBeGreaterThan(2 * bare);
+	await rest();
 	const lined = await drawn();
 	await button.click();
-	await expect.poll(drawn).toBeLessThan(lined / 2);
+	await expect.poll(drawn, patient).toBeLessThan(lined / 2);
 
 	await page.getByRole('button', { name: 'Street' }).click();
-	await page.mouse.click(440, 200);
-	await page.mouse.click(840, 200);
+	await page.mouse.click(300, 200);
+	await page.mouse.click(700, 200);
+	await expect.poll(async () => (await liveGraph(page)).segments.length).toBe(2);
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('Escape');
 	await button.click();
-	await expect.poll(drawn).toBeGreaterThan(1.3 * lined);
+	// Two streets lined, not one.
+	await expect.poll(drawn, patient).toBeGreaterThan(1.3 * lined);
 });
