@@ -1,10 +1,12 @@
 import type { Lane, LaneMaterial } from './types';
 
+// Matte, like a painted site model, so the markings and the editor's own
+// colours stay the brightest things on the map.
 export const MATERIAL_COLOR: Record<LaneMaterial, string> = {
-	asphalt: '#3D3D3D',
-	concrete: '#9A9A94',
-	grass: '#52A06B',
-	dirt: '#9C7F5A'
+	asphalt: '#5b5e63',
+	concrete: '#cbcbc6',
+	grass: '#93ac7c',
+	dirt: '#b39a76'
 };
 
 export type Mode = Exclude<Lane['role'], 'buffer'>;

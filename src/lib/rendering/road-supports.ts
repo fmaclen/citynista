@@ -11,6 +11,8 @@ import type { Description, NodeDescription, RoadDescription } from '../road-mode
 import type { Drawing, Preview } from '../road-model/drawing';
 import { dist, dot, mix, offsetPoint, frameAt, neg } from '../road-model/geometry';
 import type { Pt, Road } from '../road-model/model';
+import { finish, SUN } from './materials';
+import { COLOURS } from './road-palette';
 import { followGrade, type SurfaceProfile } from './surface-profile';
 
 const PAVING = 0.07;
@@ -24,17 +26,6 @@ type Rim = { edge: Pt; inside: Pt };
 type BankEnd = { edge: Pt; foot: Pt };
 type Vertex = [number, number, number];
 const at = (p: Pt, h: number): Vertex => [p.x, h, p.y];
-const shade = (p: Pt, h: number): Vertex => [p.x + h * 0.55, 0.11, p.y + h * 0.35];
-
-const concrete = new THREE.Color(0xadb2ac);
-const dark = new THREE.Color(0x717976);
-const cap = new THREE.Color(0xd2d4ca);
-const underside = new THREE.Color(0x545d5c);
-const grass = new THREE.Color(0x63ae67);
-const bank = new THREE.Color(0x4b9359);
-
-const bankColour = (outward: Pt) =>
-	bank.clone().lerp(grass, 0.5 + 0.43 * (outward.y - outward.x * 0.55));
 type Clearance = (p: Pt, bank?: true | Pt) => number;
 
 function bankFoot(edge: Pt, out: Pt, h: number, clearance: Clearance) {
@@ -42,34 +33,63 @@ function bankFoot(edge: Pt, out: Pt, h: number, clearance: Clearance) {
 	return offsetPoint(edge, out, Math.min(run, clearance(edge, out)));
 }
 
-// A single draw call per structure, with a separate translucent footprint.
-class Structure {
-	positions: number[] = [];
-	colours: number[] = [];
-	shadows: number[] = [];
+// Shadows are looked up a little way out along each face's normal. Faces here
+// are wound either way, so point them all at the sun they are shaded from.
+function sunward(geometry: THREE.BufferGeometry) {
+	geometry.computeVertexNormals();
+	const normals = geometry.getAttribute('normal');
+	const n = new THREE.Vector3();
+	for (let i = 0; i < normals.count; i++) {
+		n.fromBufferAttribute(normals, i);
+		if (n.dot(SUN) < 0) normals.setXYZ(i, -n.x, -n.y, -n.z);
+	}
+}
 
-	quad(c: THREE.Color, a: Vertex, b: Vertex, d: Vertex, e: Vertex) {
-		this.positions.push(...a, ...b, ...d, ...a, ...d, ...e);
-		for (let i = 0; i < 6; i++) this.colours.push(c.r, c.g, c.b);
+class Structure {
+	concrete: number[] = [];
+	grass: number[] = [];
+	slopes: number[] = [];
+
+	quad(a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
+		this.concrete.push(...a, ...b, ...c, ...a, ...c, ...d);
+	}
+
+	// Banks are lit by the way they face, not strip by strip, so one that is
+	// squeezed in beside another road still reads as a single slope.
+	bank(a: Pt, h: number, b: Pt, k: number, footB: Pt, footA: Pt, outA: Pt, outB = outA) {
+		const slope = ({ x, y }: Pt): Vertex => {
+			const length = Math.hypot(x, y, BANK) || 1;
+			return [x / length, BANK / length, y / length];
+		};
+		const p = [at(a, h), slope(outA)],
+			q = [at(b, k), slope(outB)],
+			r = [at(footB, 0), slope(outB)],
+			s = [at(footA, 0), slope(outA)];
+		for (const [one, two, three] of [
+			[p, q, r],
+			[p, r, s]
+		]) {
+			// Wind every face upwards, or it is lit from below.
+			const [u, v, w] = [one[0], two[0], three[0]];
+			const up = (v[2] - u[2]) * (w[0] - u[0]) - (v[0] - u[0]) * (w[2] - u[2]);
+			for (const [vertex, normal] of up < 0 ? [one, three, two] : [one, two, three]) {
+				this.grass.push(...vertex);
+				this.slopes.push(...normal);
+			}
+		}
 	}
 
 	bridgeEdge(a: Rim, b: Rim, h: number, k: number) {
 		this.wall(a.edge, b.edge, h, k);
 		const u = h + RAIL,
 			v = k + RAIL;
-		this.quad(concrete, at(a.edge, h), at(b.edge, k), at(b.edge, v), at(a.edge, u));
-		this.quad(dark, at(a.inside, h), at(b.inside, k), at(b.inside, v), at(a.inside, u));
-		this.quad(cap, at(a.edge, u), at(b.edge, v), at(b.inside, v), at(a.inside, u));
+		this.quad(at(a.edge, h), at(b.edge, k), at(b.edge, v), at(a.edge, u));
+		this.quad(at(a.inside, h), at(b.inside, k), at(b.inside, v), at(a.inside, u));
+		this.quad(at(a.edge, u), at(b.edge, v), at(b.inside, v), at(a.inside, u));
 	}
 
 	railEnd(a: Rim, h: number) {
-		this.quad(
-			concrete,
-			at(a.edge, h),
-			at(a.inside, h),
-			at(a.inside, h + RAIL),
-			at(a.edge, h + RAIL)
-		);
+		this.quad(at(a.edge, h), at(a.inside, h), at(a.inside, h + RAIL), at(a.edge, h + RAIL));
 	}
 
 	abutment(a: BankEnd, b: BankEnd, h: number) {
@@ -77,15 +97,14 @@ class Structure {
 		// Stop at the underside of the slab. Only the two exposed wings
 		// reach the road surface, so the wall can't show through the deck.
 		const top = Math.max(0, h - DEPTH);
-		this.quad(dark, at(a.foot, 0), at(b.foot, 0), at(b.edge, top), at(a.edge, top));
+		this.quad(at(a.foot, 0), at(b.foot, 0), at(b.edge, top), at(a.edge, top));
 		for (const { edge, foot } of [a, b]) {
-			this.positions.push(...at(foot, 0), ...at(edge, top), ...at(edge, h));
-			for (let i = 0; i < 3; i++) this.colours.push(dark.r, dark.g, dark.b);
+			this.concrete.push(...at(foot, 0), ...at(edge, top), ...at(edge, h));
 		}
 	}
 
 	wall(a: Pt, b: Pt, h: number, k: number) {
-		this.quad(dark, at(a, h), at(b, k), at(b, k - DEPTH), at(a, h - DEPTH));
+		this.quad(at(a, h), at(b, k), at(b, k - DEPTH), at(a, h - DEPTH));
 	}
 }
 
@@ -183,13 +202,7 @@ function junction(
 				model.railEnd(cut, threshold);
 				cuts.push({ point: cut, entering: nextLow });
 			}
-			model.quad(
-				bankColour(edges[i].out),
-				at(start.edge, start.h),
-				at(end.edge, end.h),
-				at(end.foot, 0),
-				at(start.foot, 0)
-			);
+			model.bank(start.edge, start.h, end.edge, end.h, end.foot, start.foot, start.out, end.out);
 		}
 		// Connect the two sides of each approach where its fill ends.
 		for (const [i, cut] of cuts.entries()) {
@@ -210,9 +223,7 @@ function junction(
 		for (let i = 0; i < tris.length; i += 3) {
 			const p = { x: tris[i], y: tris[i + 2] },
 				h = tris[i + 1] + PAVING;
-			if (onBridge) model.shadows.push(...shade(p, h));
-			model.positions.push(...at(p, h - DEPTH));
-			model.colours.push(underside.r, underside.g, underside.b);
+			model.concrete.push(...at(p, h - DEPTH));
 		}
 	}
 }
@@ -249,9 +260,9 @@ function pier(model: Structure, s: Section) {
 	const top = ring(width * 0.39, 1, h - DEPTH + 0.08);
 	for (let i = 0; i < 4; i++) {
 		const j = (i + 1) % 4;
-		model.quad(i % 2 ? concrete : dark, bottom[i], bottom[j], shoulder[j], shoulder[i]);
-		model.quad(i % 2 ? dark : underside, shoulder[i], shoulder[j], head[j], head[i]);
-		model.quad(concrete, head[i], head[j], top[j], top[i]);
+		model.quad(bottom[i], bottom[j], shoulder[j], shoulder[i]);
+		model.quad(shoulder[i], shoulder[j], head[j], head[i]);
+		model.quad(head[i], head[j], top[j], top[i]);
 	}
 }
 
@@ -285,8 +296,7 @@ function roadBed(
 		if (kind === 'free') {
 			const [a, b] = s.sides;
 			if (fill) {
-				if (s.h > PAVING)
-					model.quad(bank, at(a.foot, 0), at(b.foot, 0), at(b.edge, s.h), at(a.edge, s.h));
+				if (s.h > PAVING) model.bank(a.edge, s.h, b.edge, s.h, b.foot, a.foot, { x: 0, y: 0 });
 			} else {
 				model.wall(a.edge, b.edge, s.h, s.h);
 				for (const side of s.sides) model.railEnd(side, s.h);
@@ -317,28 +327,13 @@ function roadBed(
 			const to = b.sides[j];
 			const p = from.edge,
 				q = to.edge;
-			if (fill)
-				model.quad(
-					bankColour(j ? a.n : { x: -a.n.x, y: -a.n.y }),
-					at(p, h),
-					at(q, t),
-					at(to.foot, 0),
-					at(from.foot, 0)
-				);
+			if (fill) model.bank(p, h, q, t, to.foot, from.foot, j ? a.n : neg(a.n), j ? b.n : neg(b.n));
 			else model.bridgeEdge(from, to, h, t);
 		}
 		if (!fill) {
 			const [p, q] = a.sides.map((s) => s.edge),
 				[r, s] = b.sides.map((s) => s.edge);
-			model.quad(underside, at(p, h - DEPTH), at(q, h - DEPTH), at(s, t - DEPTH), at(r, t - DEPTH));
-			model.shadows.push(
-				...shade(p, h),
-				...shade(q, h),
-				...shade(s, t),
-				...shade(p, h),
-				...shade(s, t),
-				...shade(r, t)
-			);
+			model.quad(at(p, h - DEPTH), at(q, h - DEPTH), at(s, t - DEPTH), at(r, t - DEPTH));
 		}
 		filled = fill;
 	};
@@ -429,15 +424,17 @@ type Piece = { inputs: unknown[]; meshes: THREE.Mesh[] };
 
 export class SupportRenderer {
 	private pieces = new Map<string, Piece>();
-	private solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, vertexColors: true });
-	private shadow = new THREE.MeshBasicMaterial({
-		side: THREE.DoubleSide,
-		color: 0x14202d,
-		opacity: 0.24,
-		transparent: true,
-		depthWrite: false,
-		forceSinglePass: true
-	});
+	private materials = (['concrete', 'grass'] as const).map((name) =>
+		finish(
+			new THREE.MeshLambertMaterial({
+				name,
+				color: COLOURS[name],
+				side: THREE.DoubleSide,
+				flatShading: name === 'concrete'
+			}),
+			name
+		)
+	);
 
 	constructor(private parent: THREE.Group) {}
 
@@ -448,8 +445,10 @@ export class SupportRenderer {
 		only?: Preview,
 		profiles?: ReadonlyMap<Description, SurfaceProfile>
 	) {
-		this.solid.transparent = opacity < 1;
-		this.solid.opacity = opacity;
+		for (const material of this.materials) {
+			material.transparent = opacity < 1;
+			material.opacity = opacity;
+		}
 		const live = new Set<string>();
 		let search: ReturnType<typeof nearby<Road>> | undefined;
 		const neighbours = ({ x0, x1, y0, y1 }: Box, pad = 0) => {
@@ -520,15 +519,19 @@ export class SupportRenderer {
 		const model = new Structure();
 		build(model);
 		const meshes = [];
-		for (const positions of [model.positions, model.shadows]) {
+		for (const material of this.materials) {
+			const positions = model[material.name as 'concrete' | 'grass'];
 			if (!positions.length) continue;
-			const shadow = positions === model.shadows;
-			if (shadow && this.solid.transparent) continue;
 			const geometry = new THREE.BufferGeometry();
 			geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-			if (!shadow)
-				geometry.setAttribute('color', new THREE.Float32BufferAttribute(model.colours, 3));
-			const mesh = new THREE.Mesh(geometry, shadow ? this.shadow : this.solid);
+			if (positions === model.grass)
+				geometry.setAttribute('normal', new THREE.Float32BufferAttribute(model.slopes, 3));
+			else sunward(geometry);
+			const mesh = new THREE.Mesh(geometry, material);
+			mesh.receiveShadow = !material.transparent;
+			// A bank is already shaded by its slope. Casting too would draw a line
+			// at every seam between two of them.
+			mesh.castShadow = mesh.receiveShadow && positions !== model.grass;
 			this.parent.add(mesh);
 			meshes.push(mesh);
 		}
@@ -549,7 +552,6 @@ export class SupportRenderer {
 
 	destroy() {
 		this.clear();
-		this.solid.dispose();
-		this.shadow.dispose();
+		for (const material of this.materials) material.dispose();
 	}
 }

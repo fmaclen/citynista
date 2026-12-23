@@ -91,11 +91,11 @@
 					});
 				}
 
-				// ?cam=x,z,zoom is a headless-screenshot override (top-down, no persist).
+				// ?cam=x,z,zoom[,heading,tilt] opens on a fixed view that is never saved.
 				if (cam) {
-					const [x, z, zoom] = cam.split(',').map(Number);
-					if ([x, z, zoom].every((n) => Number.isFinite(n))) {
-						editor.sceneManager.setScreenshotCamera(x, z, zoom);
+					const [x, z, zoom, ...turn] = cam.split(',').map(Number);
+					if ([x, z, zoom, ...turn].every((n) => Number.isFinite(n))) {
+						editor.sceneManager.setScreenshotCamera(x, z, zoom, ...turn.slice(0, 2));
 					}
 				}
 			})();

@@ -2,10 +2,13 @@ import { curveOf } from '../src/lib/geometry/alignment';
 import { expect, test } from 'bun:test';
 import {
 	AlwaysDepth,
+	BatchedMesh,
+	Box3,
 	BufferGeometry,
 	LessEqualDepth,
 	Mesh,
 	MeshBasicMaterial,
+	MeshLambertMaterial,
 	Raycaster,
 	Scene,
 	Vector3
@@ -17,13 +20,16 @@ import type { Lane } from '../src/lib/core/types';
 import { crossesItself, ribbonOf, signedArea } from '../src/lib/road-model/geometry';
 import type { Drawing } from '../src/lib/road-model/drawing';
 import {
+	CURB,
 	LAYERS,
 	layerOf,
 	paintOf,
 	signShapes,
+	slabEdges,
 	trianglesOf
 } from '../src/lib/rendering/road-meshes';
 import { COLOURS } from '../src/lib/rendering/road-palette';
+import { FlatLayers } from '../src/lib/rendering/flat-layers';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { buildModel, liveShape, neighbourhood, readScene } from './model';
 
@@ -284,32 +290,68 @@ test('a row of give-way teeth that just fits is drawn whole however the road is 
 	expect(misses).toEqual([]);
 });
 
-test('a translated road updates its vertices and culling bounds in the same buffer', () => {
+test('moving one street rewrites its own part of the flat map and nothing else', () => {
 	const graph = liveShape(readScene('setbacks'));
 	const three = new Scene();
 	const renderer = new RoadRenderer(three);
+	const layers = () => {
+		const list: BatchedMesh[] = [];
+		three.traverse((o) => {
+			if (o instanceof BatchedMesh) list.push(o);
+		});
+		return list;
+	};
 	renderer.update(graph);
-	const mesh = three.getObjectByProperty('isMesh', true) as Mesh;
-	renderer.setShowConnections(true);
-	const overlay = three.getObjectByProperty('isLineSegments', true)!;
-	expect(overlay).toBeDefined();
-	const geometry = mesh.geometry;
-	geometry.computeBoundingSphere();
-	const x = geometry.boundingSphere!.center.x;
-	const position = geometry.getAttribute('position');
-	const first = position.getX(0);
+	const before = layers();
+	const spans = (mesh: BatchedMesh) =>
+		Array.from({ length: mesh.instanceCount }, (_, i) =>
+			mesh.getBoundingBoxAt(mesh.getGeometryIdAt(i), new Box3())!.clone()
+		);
+	const old = before.map(spans);
 	for (const node of graph.nodes.values()) node.x += 100;
 	renderer.update(graph);
-	expect(three.getObjectById(mesh.id)).toBe(mesh);
-	expect(three.getObjectById(overlay.id)).toBeUndefined();
+	expect(layers()).toEqual(before);
+	for (const [k, mesh] of before.entries())
+		for (const [i, box] of spans(mesh).entries()) {
+			expect(box.min.x).toBeCloseTo(old[k][i].min.x + 100, 2);
+			expect(box.max.x).toBeCloseTo(old[k][i].max.x + 100, 2);
+		}
+	renderer.setShowConnections(true);
 	expect(three.getObjectByProperty('isLineSegments', true)).toBeDefined();
 	renderer.setShowConnections(false);
 	expect(three.getObjectByProperty('isLineSegments', true)).toBeUndefined();
-	expect(mesh.geometry.getAttribute('position')).toBe(position);
-	expect(position.getX(0)).toBeCloseTo(first + 100);
-	expect(geometry.boundingSphere).toBeNull();
-	geometry.computeBoundingSphere();
-	expect(geometry.boundingSphere!.center.x).toBeCloseTo(x + 100);
+	graph.clear();
+	renderer.update(graph);
+	expect(layers().every((mesh) => mesh.instanceCount === 0)).toBe(true);
+});
+
+test('the flat map keeps every street as it outgrows its first buffers', () => {
+	const flat = new Scene();
+	const layers = new FlatLayers(flat);
+	const material = new MeshLambertMaterial();
+	const strip = (x: number, triangles: number) =>
+		Float32Array.from({ length: triangles * 9 }, (_, i) => (i % 3 === 0 ? x : 0));
+	const put = (id: number, triangles: number) =>
+		layers.set(`${id}`, [{ material, order: -1, y: 0, positions: strip(id, triangles) }]);
+	for (let id = 0; id < 600; id++) put(id, 40);
+	for (let id = 0; id < 600; id += 3) layers.set(`${id}`, []);
+	for (let id = 1; id < 600; id += 3) put(id, 90);
+	const [mesh] = flat.children as BatchedMesh[];
+	expect(flat.children).toHaveLength(1);
+	const xs = new Map<number, number>();
+	for (let i = 0; i < 600; i++) {
+		let geometry: number;
+		try {
+			geometry = mesh.getGeometryIdAt(i);
+		} catch {
+			continue;
+		}
+		const { min, max } = mesh.getBoundingBoxAt(geometry, new Box3())!;
+		expect(min.x).toBe(max.x);
+		xs.set(min.x, mesh.getGeometryRangeAt(geometry)!.count / 3);
+	}
+	expect(xs.size).toBe(400);
+	for (const [id, triangles] of xs) expect(triangles).toBe(id % 3 === 1 ? 90 : 40);
 });
 
 test('the signal bars at both crossovers follow the asphalt on each sloping approach', () => {
@@ -354,19 +396,39 @@ test('a flat preview respects an existing bridge without its pavement masking it
 	}
 });
 
-test('the renderer paints every layer in one plane, bottom layer first', () => {
+test('the roadway paints first in one plane, then the curbs, then the slabs above them', () => {
 	const three = new Scene();
 	new RoadRenderer(three).update(liveShape(readScene('setbacks')));
-	const meshes: Mesh<BufferGeometry, MeshBasicMaterial>[] = [];
+	const meshes: Mesh<BufferGeometry, MeshLambertMaterial>[] = [];
 	three.traverse((o) => {
 		if (o instanceof Mesh) meshes.push(o);
 	});
-	const orders = (colour: string) =>
-		meshes
-			.filter((m) => `#${m.material.color.getHexString()}` === colour)
-			.map((m) => m.renderOrder);
-	expect(new Set(meshes.map((m) => m.getWorldPosition(new Vector3()).y)).size).toBe(1);
-	expect(meshes.every((m) => m.material.depthFunc === AlwaysDepth && m.renderOrder < 0)).toBe(true);
-	expect(Math.max(...orders(COLOURS.concrete))).toBeLessThan(Math.min(...orders(COLOURS.asphalt)));
-	expect(Math.max(...orders(COLOURS.asphalt))).toBeLessThan(Math.min(...orders(COLOURS.white)));
+	expect(meshes.every((m) => m.renderOrder < 0)).toBe(true);
+	const top = (m: Mesh) => {
+		m.geometry.computeBoundingBox();
+		return m.position.y + m.geometry.boundingBox!.max.y;
+	};
+	const faces = meshes.filter((m) => m.material.depthFunc === LessEqualDepth);
+	const flat = meshes.filter((m) => m.material.depthFunc === AlwaysDepth);
+	const [road, slab] = [...new Set(flat.map(top))].sort((a, b) => a - b);
+	expect(new Set(flat.map(top)).size).toBe(2);
+	expect(slab - road).toBeCloseTo(CURB);
+	expect(faces.length).toBeGreaterThan(0);
+	for (const m of faces) expect(top(m)).toBeCloseTo(slab);
+	const orders = (list: Mesh[]) => list.map((m) => m.renderOrder);
+	const on = (height: number) => flat.filter((m) => top(m) === height);
+	expect(Math.max(...orders(on(road)))).toBeLessThan(Math.min(...orders(faces)));
+	expect(Math.max(...orders(faces))).toBeLessThan(Math.min(...orders(on(slab))));
+	const paint = (colour: string) => orders(on(road).filter((m) => m.material.name === colour));
+	expect(Math.max(...paint(COLOURS.asphalt))).toBeLessThan(Math.min(...paint(COLOURS.white)));
+	expect(new Set(on(slab).map((m) => m.material.name))).toContain(COLOURS.concrete);
+});
+
+test('a curb stands along the roadway and stops where a road meets its junction', () => {
+	const slab = road();
+	const edges = slabEdges(slab);
+	const lengthwise = edges.filter(({ a, b }) => a.y === b.y);
+	expect(edges).toEqual(lengthwise);
+	expect(new Set(edges.map(({ a }) => a.y))).toEqual(new Set([1.75, 3.75]));
+	for (const { a, inA } of edges) expect(Math.sign(inA.y - a.y)).toBe(a.y === 1.75 ? 1 : -1);
 });
