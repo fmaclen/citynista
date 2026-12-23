@@ -6,9 +6,11 @@ import { connectionKey, cornerConnections, priorityPairs } from './defaults';
 import { endsOf } from './ends';
 import { outlineOf } from './outline';
 import {
+	endKey,
 	isTravel,
 	laneKey,
 	type Connection,
+	type EndRef,
 	type Junction,
 	type LaneRef,
 	type Road
@@ -16,9 +18,22 @@ import {
 
 const MERGE_GAP = 2.5;
 const SEARCH = 30;
+// Nodes where a road only carries on draw as one when this close.
+const SPECK = 1;
+
+// The road between two junctions, through every node where it only carries on.
+// Their reach covers all of it outside `drawn`, and leaves `left` metres.
+export interface Stretch {
+	roads: string[];
+	nodes: string[];
+	drawn: [number, number];
+	left: number;
+	// Something lies between the two however close they come: an island, say.
+	apart: boolean;
+}
 
 export function effectiveJunctions(
-	segments: ReadonlyMap<string, { startNodeId: string; endNodeId: string }>,
+	stretches: Iterable<Stretch>,
 	junctions: Map<string, Junction>,
 	roadsById: Map<string, Road>,
 	memo: (road: string, a: Junction, b: Junction, test: () => boolean) => boolean
@@ -45,26 +60,33 @@ export function effectiveJunctions(
 	};
 	const near = (a: Junction, b: Junction) =>
 		overlaps(outline(a).box, outline(b).box, MERGE_GAP + 0.02);
-	for (const road of roadsById.values()) {
-		if (road.path.length >= SEARCH) continue;
-		const segment = segments.get(road.id)!;
-		const a = junctions.get(segment.startNodeId);
-		const b = junctions.get(segment.endNodeId);
-		if (!a || !b || a === b) continue;
-		if (
-			road.path.length >= MERGE_GAP &&
-			!memo(
-				road.id,
-				a,
-				b,
-				() => near(a, b) && intersect(outline(a).expanded(), outline(b).expanded()).length > 0
-			)
-		)
-			continue;
-		hidden.add(road.id);
-		const from = find(a.id),
-			to = find(b.id);
-		if (from !== to) parent.set(from, to);
+	for (const { roads, nodes, drawn, left, apart } of stretches) {
+		const a = junctions.get(nodes[0]);
+		const b = junctions.get(nodes[nodes.length - 1]);
+		const one =
+			a &&
+			b &&
+			a !== b &&
+			!apart &&
+			left < SEARCH &&
+			(left < MERGE_GAP ||
+				memo(
+					roads[0],
+					a,
+					b,
+					() => near(a, b) && intersect(outline(a).expanded(), outline(b).expanded()).length > 0
+				));
+		roads.forEach((road, i) => {
+			const ends = [nodes[i], nodes[i + 1]].map((id) => junctions.get(id));
+			if (ends[0] === ends[1] || ends.includes(undefined)) return;
+			const covered = i < drawn[0] || i >= drawn[1];
+			const speck =
+				roadsById.get(road)!.path.length < SPECK && ends.every((j) => j!.ends.length === 2);
+			if (!one && !covered && !speck) return;
+			hidden.add(road);
+			const [from, to] = ends.map((j) => find(j!.id));
+			if (from !== to) parent.set(from, to);
+		});
 	}
 	if (!hidden.size)
 		return {
@@ -141,6 +163,10 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 		priority: [],
 		control: Object.assign({}, ...members.map((m) => m.control))
 	};
+	// A sign follows its road out through each node where that only carries on.
+	const passes = members.filter((m) => m.ends.length === 2).map((m) => m.ends);
+	for (const { at, from } of follow(ends, passes, hidden))
+		if (j.control[at]) j.control[from] = j.control[at];
 	const mouths = endsOf(j, roadsById);
 	if (mouths.length > 2) {
 		// Recompute the perimeter, but only for movements that survived the edits.
@@ -149,6 +175,29 @@ function merged(members: Junction[], hidden: Set<string>, roadsById: Map<string,
 			(c) => corners.get(connectionKey(c)) ?? { from: c.from, to: c.to }
 		);
 	}
-	j.priority = priorityPairs(mouths, j.connections);
+	// A road that goes first at each node it passes goes first through them all.
+	const first = members.flatMap(({ ends, priority }) =>
+		priority.map((pair) => pair.map((key) => ends.find((e) => endKey(e) === key)!))
+	);
+	const through = follow(ends, [...passes, ...first], hidden);
+	j.priority = through.flatMap(({ from, to }) => (to && from < to ? [[from, to]] : []));
+	if (!j.priority.length) j.priority = priorityPairs(mouths, j.connections);
 	return j;
+}
+
+// Follow each road in through hidden ones, by the pairs of ends that carry on
+// into each other: `at` is where it stops, and `to` the end it leaves by.
+function follow(ends: EndRef[], pairs: EndRef[][], hidden: Set<string>) {
+	const across = new Map<string, EndRef>();
+	for (const [a, b] of pairs) across.set(endKey(a), b).set(endKey(b), a);
+	return ends.map((end) => {
+		const from = endKey(end);
+		let at = from;
+		let to = across.get(at);
+		for (let i = 0; to && hidden.has(to.road) && i < hidden.size; i++) {
+			at = endKey({ road: to.road, end: to.end === 'start' ? 'end' : 'start' });
+			to = across.get(at);
+		}
+		return { from, at, to: to && !hidden.has(to.road) ? endKey(to) : undefined };
+	});
 }

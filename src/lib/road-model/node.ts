@@ -1,6 +1,6 @@
 import type { Material } from './description';
 import { approachesOf, endCut } from './approach';
-import { type Band, carry, carriedRoads, type Owned } from './carry';
+import { type Band, carry, carriedRoads, type CurbLine, type Owned } from './carry';
 import {
 	area as areaOf,
 	fromPath,
@@ -82,8 +82,23 @@ function runsOf(pts: Pt[], keep: boolean[]) {
 	return runs.filter((r) => r.length > 1);
 }
 
+// Leave out where a line doubles back, as an inset does inside a sharp kink.
+function unfold<T>(list: T[], at: (item: T) => Pt) {
+	const out: T[] = [];
+	for (const item of list) {
+		const p = at(item);
+		while (out.length > 1) {
+			const [a, b] = [at(out[out.length - 2]), at(out[out.length - 1])];
+			if (dot({ x: p.x - b.x, y: p.y - b.y }, { x: b.x - a.x, y: b.y - a.y }) > 0) break;
+			out.pop();
+		}
+		out.push(item);
+	}
+	return out;
+}
+
 function insetLine(line: Pt[], toward: Pt, by: number) {
-	const pts = densify(dedupe(line), 0.5);
+	const pts = unfold(densify(dedupe(line), 0.5), (p) => p);
 	if (pts.length < 2) return null;
 	const left = (k: number) => {
 		const l = dist(pts[k], pts[k + 1]) || 1;
@@ -99,10 +114,33 @@ function insetLine(line: Pt[], toward: Pt, by: number) {
 		const reach = by / Math.max(0.3, dot(n, n1));
 		return { n: { x: n.x * side, y: n.y * side }, reach };
 	});
-	return {
-		pts: pts.map((p, k) => offsetPoint(p, normals[k].n, normals[k].reach)),
-		out: normals.map((v) => neg(v.n))
-	};
+	const kept = unfold(
+		pts.map((p, k) => ({
+			p: offsetPoint(p, normals[k].n, normals[k].reach),
+			out: neg(normals[k].n)
+		})),
+		(x) => x.p
+	);
+	return { pts: kept.map((x) => x.p), out: kept.map((x) => x.out) };
+}
+
+// The line a stroke's inset from the curb between two road ends, if both of
+// its ends lie there.
+function alongCurb(outline: Outline, a: EndInfo, b: EndInfo, p: Pt, q: Pt) {
+	for (const c of outline.corners) {
+		const pts =
+			c.a === a.key && c.b === b.key
+				? c.pts
+				: c.a === b.key && c.b === a.key
+					? [...c.pts].reverse()
+					: null;
+		if (!pts || pts.length < 2) continue;
+		const near = (curb: Pt, mark: Pt) => Math.abs(dist(curb, mark) - INSET) < 0.05;
+		if (!near(pts[0], p) || !near(pts[pts.length - 1], q)) continue;
+		const line = insetLine(pts, p, INSET);
+		if (line) return { ...line, pts: [p, ...line.pts.slice(1, -1), q], corner: c };
+	}
+	return null;
 }
 
 const groundOf = (b: Band, faults: Pt[], stripe = STRIPE): Ground => {
@@ -573,8 +611,15 @@ function roadsMeeting(
 	const out = { bands: [] as Band[], marks: [] as Owned[] };
 	const carriedEnds = new Set<string>();
 	const free = (e: EndInfo) => (junction.control[e.key] ?? 'none') === 'none';
+	const lined = new Set<Outline['corners'][number]>();
+	const followCurb = (a: EndInfo, b: EndInfo, p: Pt, q: Pt) => {
+		const line = alongCurb(outline, a, b, p, q);
+		if (line) lined.add(line.corner);
+		return line;
+	};
+	const curbLine: CurbLine = (a, b, p, q) => followCurb(a, b, p, q)?.pts;
 	for (const [a, facing] of carriedRoads(ends, resolved, free)) {
-		if (carry(a, ends, facing, resolved, out)) {
+		if (carry(a, ends, facing, resolved, curbLine, out)) {
 			carriedEnds.add(a.key);
 			for (const e of facing) if (free(e)) carriedEnds.add(e.key);
 		}
@@ -624,26 +669,10 @@ function roadsMeeting(
 			]);
 			const mid =
 				(Math.min(...a.lanes.map((l) => l.left)) + Math.max(...a.lanes.map((l) => l.right))) / 2;
-			const alongCurb = (p: Pt, q: Pt) => {
-				for (const c of outline.corners) {
-					const pts =
-						c.a === a.key && c.b === b.key
-							? c.pts
-							: c.a === b.key && c.b === a.key
-								? [...c.pts].reverse()
-								: null;
-					if (!pts || pts.length < 2) continue;
-					const near = (curb: Pt, mark: Pt) => Math.abs(dist(curb, mark) - INSET) < 0.05;
-					if (!near(pts[0], p) || !near(pts[pts.length - 1], q)) continue;
-					const line = insetLine(pts, p, INSET);
-					if (line) return { ...line, pts: [p, ...line.pts.slice(1, -1), q] };
-				}
-				return null;
-			};
 			if (ea.length === eb.length)
 				ea.forEach((m, i) => {
 					if (eb[i].colour !== m.colour) return;
-					const curb = alongCurb(m.p, eb[i].p);
+					const curb = followCurb(a, b, m.p, eb[i].p);
 					const pts =
 						curb?.pts ??
 						curveBetween(
@@ -676,6 +705,28 @@ function roadsMeeting(
 			linesOn.add(a.key);
 			linesOn.add(b.key);
 		}
+	}
+	// The edge line of a one-way road follows a bare curb round into the
+	// one-way road it feeds.
+	const feeds = (from: EndInfo, to: EndInfo) =>
+		!from.outgoing.length &&
+		!to.incoming.length &&
+		resolved.some((r) => r.travel && r.fromEnd === from && r.toEnd === to);
+	const edgesOf = (e: EndInfo) =>
+		laneLines(e.lanes)
+			.filter((m) => !m.dashed)
+			.map((m) => ({ colour: m.colour, p: offsetPoint(e.frame.p, e.frame.n, m.o) }));
+	for (const corner of outline.corners) {
+		const [a, b] = [corner.a, corner.b].map((key) => ends.find((e) => e.key === key)!);
+		if (lined.has(corner) || !(feeds(a, b) || feeds(b, a))) continue;
+		if (!outline.curbs.get(a.key)!.bareLeave || !outline.curbs.get(b.key)!.bareArrive) continue;
+		for (const { colour, p } of edgesOf(a))
+			for (const to of edgesOf(b)) {
+				const line = to.colour === colour && followCurb(a, b, p, to.p);
+				if (!line) continue;
+				out.marks.push({ colour, dashed: false, pts: line.pts, own: [a, b] });
+				for (const e of [a, b]) if (free(e)) linesOn.add(e.key);
+			}
 	}
 
 	const { roadways, raised, verges, pavement, crossings, across, crossDepth } = cornersOf(

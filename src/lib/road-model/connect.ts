@@ -1,4 +1,5 @@
 import type { EndInfo, LaneEnd } from './ends';
+import { dot, frameAt } from './geometry';
 import { laneKey, type Connection, type Lane, type Pt, isTravel } from './model';
 
 // Lane ids are local to a road. They mean the same thing either side of a
@@ -8,11 +9,28 @@ export function sameAlignment(a: EndInfo, b: EndInfo) {
 	return id !== undefined && id === b.road.alignmentId;
 }
 
+// Metres over which a change of curvature counts as turning off.
+const COURSE = 10;
+
+// How far one road turns off another's course at their node. A road that goes
+// on bending as it did holds its course, and one that straightens leaves it.
 // Positive turns go right (y grows downward).
 export function turnFrom(from: EndInfo, to: EndInfo) {
-	const a = from.frame.out;
-	const b = to.frame.out;
-	return Math.atan2(a.y * b.x - a.x * b.y, -a.x * b.x - a.y * b.y);
+	const leaving = ({ road: { path }, ref, frame }: EndInfo) => {
+		const { curve } = path;
+		if (!curve.c) return { out: frame.out, bend: 0 };
+		const start = ref.end === 'start';
+		const at = frameAt({ curve, from: 0, length: curve.length }, start ? 0 : curve.length);
+		return start
+			? { out: at.t, bend: at.curvature }
+			: { out: { x: -at.t.x, y: -at.t.y }, bend: -at.curvature };
+	};
+	const [a, b] = [leaving(from), leaving(to)];
+	const turn = Math.atan2(
+		a.out.y * b.out.x - a.out.x * b.out.y,
+		-a.out.x * b.out.x - a.out.y * b.out.y
+	);
+	return turn + Math.max(-1, Math.min(1, (a.bend + b.bend) * COURSE));
 }
 
 // At a balanced fork, prefer the left exit within one degree of straightest.
@@ -116,12 +134,17 @@ function matchSurfaces(
 	}
 }
 
+// Two one-way roads leaving side by side are the halves of one road, so
+// going from one into the other is a U-turn.
+const halves = (from: EndInfo, to: EndInfo) =>
+	!from.outgoing.length && !to.incoming.length && dot(from.frame.out, to.frame.out) > 0.7;
+
 export function defaultConnections(ends: EndInfo[]): Connection[] {
 	const out: Connection[] = [];
 	const add = (from: LaneEnd, to: LaneEnd) => out.push({ from: from.ref, to: to.ref });
 	for (const from of ends) {
 		if (!from.incoming.length) continue;
-		const exits = ends.filter((e) => e !== from && e.outgoing.length);
+		const exits = ends.filter((e) => e !== from && e.outgoing.length && !halves(from, e));
 		if (!exits.length) continue;
 		const aligned = exits.filter((e) => sameAlignment(from, e));
 		const possible = aligned.length ? aligned : exits;

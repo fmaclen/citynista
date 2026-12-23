@@ -18,12 +18,16 @@ export interface Arm {
 	half: number;
 	// A path or a road with sidewalks or verges needs the full corner clear.
 	walks: boolean;
+	// A climbing branch is level only until it parts from the others.
+	sloped: boolean;
 }
 
 const CORNER_ROOM = 3;
 // A slight overlap keeps the sidewalk continuous across a side road.
 const CURB_GAP = -0.1;
 const MOUTH_ROOM = 0.5;
+// Beyond where two roads part, to round the ground between them.
+const NOSE_ROOM = 1.5;
 // A road crossing another at a slant is trimmed as if it crossed no more
 // steeply than this (the sine of the angle between them).
 const MIN_SIN = 0.3;
@@ -38,8 +42,37 @@ export function linkSetbacks(a: Arm, b: Arm, reach: number[]) {
 	return reach.map((x) => Math.max(TAPER.THROUGH_GAP, x, bend));
 }
 
-export function setbacks(arms: Arm[]) {
-	const out = new Map<Arm, number>();
+// Each arm comes with the road it follows, past every node where that road
+// only carries on. A junction would like `least` along it, room to round every
+// corner included, or `stop` where the roads lie together further than that.
+// It can't do without `clear`: short of it the arm's end lies on another road.
+export function reaches(runs: Arm[][]) {
+	const arms = runs.map((run) => run[0]);
+	const bodies = runs.map(bodyOf);
+	const bends = runs.map((run) => run.some((a) => a.curve.c || dot(a.out, run[0].out) < 0.9999));
+	// Curved roads can part sooner than their headings at the node say.
+	const parted = (i: number, k: number, estimate: number) => {
+		if (!bends[i] && !bends[k]) return Infinity;
+		const over = overlapOf(bodies[i], bodies[k]);
+		return over(estimate) ? Infinity : clearAlong(bodies[i], over, 0);
+	};
+	const trims = setbacks(arms, parted);
+	const reach = parting(
+		bodies,
+		trims.map((t) => t.least)
+	);
+	return trims.map(({ least, clear }, i) => ({
+		least,
+		stop: reach[i] > least && !arms[i].walks && !arms[i].sloped ? reach[i] + NOSE_ROOM : reach[i],
+		clear: reach[i] > least ? reach[i] : clear,
+		// Another bare road leans toward this one, with ground between the two.
+		beside: arms.some((b) => !arms[i].walks && !b.walks && b !== arms[i] && leans(b, arms[i]))
+	}));
+}
+
+const leans = (a: Arm, b: Arm) => dot(a.out, b.out) > 0.2;
+
+function setbacks(arms: Arm[], parted: (i: number, k: number, estimate: number) => number) {
 	const partner = new Map<Arm, Arm>();
 	const pairs = arms
 		.flatMap((a, i) => arms.slice(i + 1).map((b) => ({ a, b, d: dot(a.out, b.out) })))
@@ -53,9 +86,9 @@ export function setbacks(arms: Arm[]) {
 	const stopsOnCurb = (a: Arm) =>
 		!a.walks && a.roadway.hi - a.roadway.lo < NARROW && !partner.has(a);
 	const cornered = (a: Arm, b: Arm) => (a.walks || b.walks) && !stopsOnCurb(a) && !stopsOnCurb(b);
-	for (const arm of arms) {
-		let trim = 0;
-		for (const other of arms) {
+	return arms.map((arm, i) => {
+		let [least, clear] = [0, 0];
+		for (const [k, other] of arms.entries()) {
 			if (other === arm || partner.get(arm) === other) continue;
 			const cos = dot(arm.out, other.out);
 			// How the arm crosses the other road: which side of it the arm
@@ -69,36 +102,37 @@ export function setbacks(arms: Arm[]) {
 				: arm.walks && stopsOnCurb(other)
 					? MOUTH_ROOM
 					: CURB_GAP;
-			const edge = side >= 0 ? span.hi : -span.lo;
-			const clear = Math.max(0, edge + room);
-			const need = cos > 0 ? (clear + arm.half * cos) / sin : clear;
-			trim = Math.max(trim, need);
+			const past = ({ lo, hi }: typeof span, room: number) => {
+				const edge = Math.max(0, (side >= 0 ? hi : -lo) + room);
+				return cos > 0 ? (edge + arm.half * cos) / sin : edge;
+			};
+			const rounded = past(span, room);
+			const beyond = cos > 0 && !cornered(arm, other) ? parted(i, k, rounded) : Infinity;
+			least = Math.max(least, Math.min(rounded, beyond + NOSE_ROOM));
+			clear = Math.max(clear, Math.min(past(other.roadway, CURB_GAP), beyond));
 		}
-		out.set(arm, trim);
-	}
-	return out;
+		return { least, clear: Math.min(least, clear) };
+	});
 }
 
-export function parting(arms: Arm[], trims: number[]) {
+function parting(bodies: Body[], trims: number[]) {
 	const reach = [...trims];
-	const bodies = arms.map(bodyOf);
-	const overlap = (i: number, k: number, to?: number) =>
-		overlapOf(arms[i], bodies[i], arms[k], bodies[k], to);
-	for (let i = 0; i < arms.length; i++)
-		for (let k = i + 1; k < arms.length; k++) {
-			const ri = clearAlong(arms[i], overlap(i, k), trims[i]);
-			const rk = clearAlong(arms[k], overlap(k, i), trims[k]);
+	const overlap = (i: number, k: number, to?: number) => overlapOf(bodies[i], bodies[k], to);
+	for (let i = 0; i < bodies.length; i++)
+		for (let k = i + 1; k < bodies.length; k++) {
+			const ri = clearAlong(bodies[i], overlap(i, k), trims[i]);
+			const rk = clearAlong(bodies[k], overlap(k, i), trims[k]);
 			if (ri === trims[i] && rk === trims[k]) continue;
 			const near = (to: number) => to + bodies[i].wide + bodies[k].wide;
-			const ti = lastOver(arms[i], bodies[i], overlap(i, k, rk), trims[i], near(rk));
-			const tk = lastOver(arms[k], bodies[k], overlap(k, i, ri), trims[k], near(ri));
+			const ti = lastOver(bodies[i], overlap(i, k, rk), trims[i], near(rk));
+			const tk = lastOver(bodies[k], overlap(k, i, ri), trims[k], near(ri));
 			reach[i] = Math.max(reach[i], ri, ti);
 			reach[k] = Math.max(reach[k], rk, tk);
 		}
 	return reach;
 }
 
-function bodyOf({ curve, segment, full, roadway }: Arm) {
+function pieceOf({ curve, segment, full, roadway, end }: Arm, from: number) {
 	const line: RoadPath = { curve, from: 0, length: curve.length };
 	const { offsetStart: o0, offsetEnd: o1 } = segment;
 	// Widths are relative to the shared node. The sampled axis already includes its displacement.
@@ -109,51 +143,81 @@ function bodyOf({ curve, segment, full, roadway }: Arm) {
 		hi: w.hi - off + shift(s)
 	});
 	const wide = (full.hi - full.lo) / 2 + Math.max(Math.abs(o0), Math.abs(o1));
-	return { line, span: at(full), roadway: at(roadway), wide };
+	return { line, end, from, span: at(full), roadway: at(roadway), wide };
+}
+
+function bodyOf(run: Arm[]) {
+	let length = 0;
+	const pieces = run.map((arm) => {
+		const piece = pieceOf(arm, length);
+		length += arm.curve.length;
+		return piece;
+	});
+	const frame = (d: number) => {
+		const piece = pieces.findLast((p) => p.from <= d) ?? pieces[0];
+		const s = piece.end === 'start' ? d - piece.from : piece.line.length - (d - piece.from);
+		return { ...frameAt(piece.line, s), span: piece.span(s) };
+	};
+	return { arm: run[0], pieces, length, frame, wide: Math.max(...pieces.map((p) => p.wide)) };
 }
 
 type Body = ReturnType<typeof bodyOf>;
 
-function overlapOf(arm: Arm, own: Body, other: Arm, theirs: Body, to = Infinity) {
-	const { line } = theirs;
+function overlapOf(own: Body, theirs: Body, to = Infinity) {
+	const [arm, other] = [own.arm, theirs.arm];
 	// A fork has no shared curb. Cut both branches clear of one another
 	// so the junction and its banks can meet each whole end face.
 	const fork = !arm.walks && !other.walks && dot(arm.out, other.out) > 0.9;
-	const span = arm.walks ? theirs.span : theirs.roadway;
 	const over = arm.walks ? 0 : fork ? -0.05 : OVER;
+	const last = theirs.pieces[theirs.pieces.length - 1];
+	const under = (p: Pt, piece: Body['pieces'][number]) => {
+		const { line, end, from } = piece;
+		if (from >= to) return false;
+		const at = projectAlong(line, p);
+		const along = end === 'start' ? at : line.length - at;
+		const g = frameAt(line, at);
+		const [dx, dy] = [p.x - g.p.x, p.y - g.p.y];
+		// Past either end of the whole road is clear of it. Where its pieces
+		// meet at a slight bend, the outside of the bend is not.
+		if (along <= 0 && (from === 0 || Math.abs(dx * g.t.x + dy * g.t.y) > 1)) return false;
+		if (along >= Math.min(to - from, line.length)) {
+			if (piece === last || along < line.length) return false;
+			if (Math.abs(dx * g.t.x + dy * g.t.y) > 1) return false;
+		}
+		const across = dx * g.n.x + dy * g.n.y;
+		const { lo, hi } = arm.walks ? piece.span(at) : piece.roadway(at);
+		return across > lo + over && across < hi - over;
+	};
 	return (d: number) => {
-		const s = arm.end === 'start' ? d : own.line.length - d;
-		const f = frameAt(own.line, s);
-		const { lo, hi } = own.span(s);
+		const f = own.frame(d);
+		const { lo, hi } = f.span;
 		return [0, 0.25, 0.5, 0.75, 1].some((k) => {
 			const x = lo + (hi - lo) * k;
 			const p = { x: f.p.x + f.n.x * x, y: f.p.y + f.n.y * x };
-			const at = projectAlong(line, p);
-			const along = other.end === 'start' ? at : line.length - at;
-			if (along <= 0 || along >= Math.min(to, line.length)) return false;
-			const g = frameAt(line, at);
-			const across = (p.x - g.p.x) * g.n.x + (p.y - g.p.y) * g.n.y;
-			const { lo: l, hi: h } = span(at);
-			return across > l + over && across < h - over;
+			return theirs.pieces.some((piece) => under(p, piece));
 		});
 	};
 }
 
 // Search from the junction outwards. A curved branch can cross the same road again.
-function clearAlong(arm: Arm, over: (d: number) => boolean, from: number) {
+function clearAlong({ length }: Body, over: (d: number) => boolean, from: number) {
 	let d = from;
-	while (d < arm.curve.length && over(d)) d += 1;
+	while (d < length && over(d)) d += 1;
 	if (d === from) return from;
-	return d >= arm.curve.length ? arm.curve.length : edge(over, d - 1, d);
+	return d >= length ? length : edge(over, d - 1, d);
 }
 
-function lastOver(arm: Arm, own: Body, over: (d: number) => boolean, from: number, near: number) {
-	const length = arm.curve.length;
-	const node = arm.end === 'start' ? arm.curve.a : arm.curve.b;
+function lastOver(
+	{ frame, length }: Body,
+	over: (d: number) => boolean,
+	from: number,
+	near: number
+) {
+	const node = frame(0).p;
 	let last = -1;
 	for (let d = from; d < length; ) {
 		if (over(d)) last = d;
-		const p = frameAt(own.line, arm.end === 'start' ? d : length - d).p;
+		const { p } = frame(d);
 		d += Math.max(1, Math.hypot(p.x - node.x, p.y - node.y) - near);
 	}
 	if (last < 0) return from;
