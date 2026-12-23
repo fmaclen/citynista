@@ -47,13 +47,14 @@ for (const query of ['topdown', 'cam=0,0,2', 'cam=0,0,2,30,50']) {
 	test(`the keys fly the camera from a link with ?${query}, and the city keeps its own view`, async ({
 		page
 	}) => {
-		await openGraph(page, GRAPH_DATA, query);
-		const canvas = page.locator('canvas');
-		const still = await canvas.screenshot();
+		await openGraph(page, GRAPH_DATA, `${query}&stats`);
+		// An idle map draws nothing, so new frames mean the camera is moving.
+		const frames = () =>
+			page.evaluate(() => (window as unknown as { __renderFrame: () => number }).__renderFrame());
+		await expect(page.getByText('Idle', { exact: true })).toBeVisible();
+		const still = await frames();
 		await page.keyboard.down('KeyD');
-		await expect
-			.poll(async () => (await canvas.screenshot()).equals(still), { timeout: 5000 })
-			.toBe(false);
+		await expect.poll(frames).toBeGreaterThan(still + 2);
 		await page.keyboard.up('KeyD');
 		// Once the map has come to rest, any view worth saving has been.
 		await expect(page.getByText('Idle', { exact: true })).toBeVisible();
