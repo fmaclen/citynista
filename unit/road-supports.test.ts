@@ -46,6 +46,27 @@ test('a street crossing under an existing bridge clears only the affected piers 
 	renderer.destroy();
 });
 
+test('a pier stands in a median with room for it, and beside the road otherwise', () => {
+	const { graph, renderer, update, through } = bridge();
+	const a = graph.createNode(42, -40);
+	const b = graph.createNode(42, 40);
+	const car = createLanesFrom('street')[1];
+	const piers = (width: number) => {
+		const median = { ...car, role: 'buffer' as const, material: 'concrete' as const, width };
+		const road = graph.createSegment(a.id, b.id, [car, car, median, car, car])!;
+		update();
+		graph.deleteSegment(road.id);
+		const met = Array.from({ length: 169 }, (_, i) => i / 2).filter((x) => through(x, 2));
+		return met.filter((x) => !met.includes(x - 0.5));
+	};
+	const near = (x: number) => Math.abs(x - 42);
+	expect(piers(4).map(near).sort()[0]).toBeLessThan(1);
+	const beside = piers(1.5);
+	expect(beside).toHaveLength(3);
+	expect(Math.min(...beside.map(near))).toBeGreaterThan(7.75);
+	renderer.destroy();
+});
+
 test('a ramp flares towards the ground and the entire structure goes away when flattened', () => {
 	const { a, b, parent, renderer, update, through } = bridge();
 	a.height = 0;
