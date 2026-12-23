@@ -1,4 +1,4 @@
-{"version":5,"scenery":"palmetto-bay","camera":{"targetX":-94,"targetZ":16,"zoom":0.067,"azimuth":0,"polar":0.001},"graph":{
+{"version":5,"scenery":"palmetto-bay","camera":{"targetX":900,"targetZ":250,"zoom":0.25,"azimuth":-0.52,"polar":0.98},"graph":{
 "nodes":[
 {"id":"node-0","x":1770.09,"y":-1071.95},
 {"id":"node-1","x":1938.76,"y":-1077.52},
