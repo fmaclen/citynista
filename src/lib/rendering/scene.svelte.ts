@@ -3,7 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { CameraState } from '$lib/core/types';
 import { screenSizedMap } from './handle-shapes';
 import { Ground } from './ground';
-import { SUN } from './materials';
+import { pixel, SUN } from './materials';
 import { SCENE } from './road-palette';
 import { frameHooks } from './guide-renderer';
 import { fromPage } from '$lib/utils';
@@ -117,6 +117,7 @@ export class SceneManager {
 		this.renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
 		this.renderer.setSize(container.clientWidth, container.clientHeight);
 		this.renderer.setPixelRatio(window.devicePixelRatio);
+		this.measurePixel();
 		// Asking after each shader holds up the first frame until it has compiled.
 		this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
 		this.renderer.shadowMap.enabled = true;
@@ -437,11 +438,17 @@ export class SceneManager {
 		this.onCameraPersist?.(this.getCameraState());
 	}
 
+	private measurePixel() {
+		const { height } = this.renderer.domElement;
+		pixel.value = (2 * Math.tan((CAMERA_FOV * Math.PI) / 360)) / height;
+	}
+
 	private handleResize = () => {
 		const width = this.container.clientWidth;
 		const height = this.container.clientHeight;
 
 		this.renderer.setSize(width, height);
+		this.measurePixel();
 		this.camera.aspect = width / height;
 		this.camera.updateProjectionMatrix();
 		this.updateCamera();

@@ -11,6 +11,7 @@ import {
 	YIELD_GAP,
 	YIELD_HEIGHT
 } from '../road-model/paint';
+import { strokeOf } from './materials';
 import { COLOURS } from './road-palette';
 
 export const LAYERS = [
@@ -64,6 +65,8 @@ export interface Batch {
 	colour: string;
 	level: number;
 	tris: number[];
+	// For each triangle of a painted layer, the line it belongs to, or zeros.
+	strokes?: number[];
 	raised: boolean;
 	approach?: string;
 }
@@ -233,7 +236,7 @@ export function trianglesOf(
 	slabs?: SlabEdge[]
 ): Batch[] {
 	const batches = new Map<string, Batch>();
-	const into = (layer: Layer, colour: string, approach?: string, up = false) => {
+	const batchOf = (layer: Layer, colour: string, approach?: string, up = false) => {
 		const key = `${layer}|${colour}|${approach ?? ''}|${up}`;
 		let b = batches.get(key);
 		if (!b) {
@@ -241,8 +244,9 @@ export function trianglesOf(
 				LAYERS.indexOf(layer) + RANK.indexOf(colour) / RANK.length + (up ? SLAB_LEVEL : 0);
 			batches.set(key, (b = { layer, colour, level, tris: [], raised: up, approach }));
 		}
-		return b.tris;
+		return b;
 	};
+	const into = (...where: Parameters<typeof batchOf>) => batchOf(...where).tris;
 	const rings = (rings: Ring[], out: number[]) => rings.forEach((r) => fill(r, out));
 
 	for (const s of d.surfaces) {
@@ -265,18 +269,32 @@ export function trianglesOf(
 			into('concrete', COLOURS.curb, undefined, true).push(
 				...[a, b, inB, a, inB, inA].flatMap(({ x, y }) => [x, y])
 			);
-	const paint = (rings: Ring[], out: number[]) => {
-		for (const [a, b, c, fourth] of rings) {
-			out.push(a.x, a.y, b.x, b.y, c.x, c.y);
-			if (fourth) out.push(a.x, a.y, c.x, c.y, fourth.x, fourth.y);
+	const paint = (rings: Ring[], { tris, strokes = [] }: Batch) => {
+		for (const ring of rings) {
+			const [a, b, c, fourth] = ring;
+			tris.push(a.x, a.y, b.x, b.y, c.x, c.y);
+			if (!fourth) {
+				strokes.push(0, 0, 0);
+				continue;
+			}
+			tris.push(a.x, a.y, c.x, c.y, fourth.x, fourth.y);
+			const stroke = strokeOf(ring);
+			strokes.push(...stroke, ...stroke);
 		}
+	};
+	const painted = (...where: Parameters<typeof batchOf>) => {
+		const batch = batchOf(...where);
+		batch.strokes ??= [];
+		return batch;
 	};
 	const signs = (sign: Sign) => {
 		const lane = 'lane' in sign ? sign.lane : sign.lanes[0];
-		const out = into('white', COLOURS.white, separateApproaches ? lane.road : undefined);
-		if (sign.kind === 'arrow') drawArrow(sign, out);
-		else paint(signShapes(sign), out);
+		const out = painted('white', COLOURS.white, separateApproaches ? lane.road : undefined);
+		if (sign.kind === 'arrow') {
+			drawArrow(sign, out.tris);
+			while (out.strokes!.length < out.tris.length / 2) out.strokes!.push(0);
+		} else paint(signShapes(sign), out);
 	};
-	for (const p of paintOf(d, signs)) paint(p.rings, into(p.colour, COLOURS[p.colour]));
+	for (const p of paintOf(d, signs)) paint(p.rings, painted(p.colour, COLOURS[p.colour]));
 	return [...batches.values()].filter((b) => b.tris.length > 0);
 }
