@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getEditorContext } from '$lib/editor.svelte';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
 
 	const editor = getEditorContext();
 </script>

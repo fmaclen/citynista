@@ -240,8 +240,8 @@ export function auditNeighbourhood(graph: AuditGraph) {
 				.map((id) => nodes.get(id)!);
 		const via = [...hop1].filter((k) => neighbours(k).has(j));
 		if (via.length === 0) return null;
-		return [...new Set(via.flatMap((k) => [...ends(k), ...ends(i), ...ends(j)]))].map(
-			(id) => nodes.get(id)!
+		return [...new Set(via.flatMap((k) => [...ends(k), ...ends(i), ...ends(j)]))].map((id) =>
+			nodes.get(id)!
 		);
 	};
 	const joinAngle = (i: number, j: number) => {

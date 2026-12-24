@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { getEditorContext } from '$lib/editor.svelte';
-	import type { Measure } from '$lib/core/measure';
-	import { nodePoint, roadAt } from '$lib/core/road-line';
-	import { HOVER_COLOR, SELECT_COLOR } from '$lib/rendering/editor-palette';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
+	import type { Measure } from '#lib/core/measure.ts';
+	import { nodePoint, roadAt } from '#lib/core/road-line.ts';
+	import { HOVER_COLOR, SELECT_COLOR } from '#lib/rendering/editor-palette.ts';
 	import { CHIP, NOTE } from './chip';
 
 	const editor = getEditorContext();
@@ -106,10 +106,12 @@
 </script>
 
 {#if guides.length}
-	{@const colour = '#' + (editor.elevationCursor ? HOVER_COLOR : SELECT_COLOR).toString(16)}
+	{const colour = $derived(
+		'#' + (editor.elevationCursor ? HOVER_COLOR : SELECT_COLOR).toString(16)
+	)}
 	<svg class="pointer-events-none fixed inset-0 z-30 size-full" aria-hidden="true">
 		{#each guides as { top, base, label }, i (i)}
-			{@const dot = editor.elevationCursor ? top : base}
+			{const dot = $derived(editor.elevationCursor ? top : base)}
 			<g stroke-linecap="round" stroke-linejoin="round">
 				<path
 					d="M{base.x} {base.y} L{top.x} {top.y} L{label.x} {label.y}"

@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { getEditorContext } from '$lib/editor.svelte';
-	import { press } from '$lib/utils';
-	import { getTotalWidth, laneSwatchColor, paintable } from '$lib/core/lane-template';
-	import type { Lane, LaneMaterial, LaneRole } from '$lib/core/types';
-	import * as Select from '$lib/components/ui/select';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
+	import { press } from '#lib/utils.ts';
+	import { getTotalWidth, laneSwatchColor, paintable } from '#lib/core/lane-template.ts';
+	import type { Lane, LaneMaterial, LaneRole } from '#lib/core/types.ts';
+	import * as Select from '#lib/components/ui/select/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Input } from '#lib/components/ui/input/index.ts';
 	import {
 		ArrowLeft,
 		ArrowRight,
@@ -18,7 +18,7 @@
 	} from '@lucide/svelte';
 	import EditorWindow from './EditorWindow.svelte';
 	import BoundaryPaint from './BoundaryPaint.svelte';
-	import { boundaryLines } from '$lib/road-model/lines';
+	import { boundaryLines } from '#lib/road-model/lines.ts';
 	import { slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
 	import { cubicOut } from 'svelte/easing';
@@ -255,8 +255,8 @@
 </script>
 
 {#snippet marking(index: number)}
-	{@const left = paintable(shown[index - 1])}
-	{@const right = paintable(shown[index])}
+	{const left = $derived(paintable(shown[index - 1]))}
+	{const right = $derived(paintable(shown[index]))}
 	{#if left || right}
 		<BoundaryPaint
 			{index}
@@ -307,7 +307,7 @@
 				<p role="alert" class="col-span-full mb-2 text-xs text-destructive">{editor.laneWarning}</p>
 			{/if}
 			{#each shown as lane, i (editor.selectedSegments.size ? lane.id : lane)}
-				{@const slot = drag !== null && drag.to === i}
+				{const slot = $derived(drag !== null && drag.to === i)}
 				<div
 					class="col-span-full grid scroll-my-5 grid-cols-subgrid"
 					data-lane
@@ -322,10 +322,12 @@
 				>
 					{@render gap(i)}
 					<div
-						class="col-span-full grid grid-cols-subgrid items-center rounded-md transition-colors duration-100 {slot
-							? 'outline-2 -outline-offset-2 outline-muted-foreground/40 outline-dashed *:invisible'
-							: ''}"
-						class:bg-neutral-100={!slot && editor.highlightedLane === i}
+						class={[
+							'col-span-full grid grid-cols-subgrid items-center rounded-md transition-colors duration-100',
+							slot &&
+								'outline-2 -outline-offset-2 outline-muted-foreground/40 outline-dashed *:invisible',
+							!slot && editor.highlightedLane === i && 'bg-neutral-100'
+						]}
 						role="listitem"
 						data-drop-slot={slot ? '' : undefined}
 						onmouseenter={() => hover(i)}
@@ -351,9 +353,9 @@
 								class="pointer-events-none absolute inset-0 rounded-[inherit]"
 								style:background-color={editor.highlightedLane === i ? 'rgb(0 0 0 / 30%)' : null}
 							></span>
-							<span class="justify-self-end text-[10px] font-medium tabular-nums opacity-80"
-								>{i + 1}</span
-							>
+							<span class="justify-self-end text-[10px] font-medium tabular-nums opacity-80">
+								{i + 1}
+							</span>
 							{#if lane.role === 'vehicle'}
 								<button
 									title="Direction of travel (relative to drawing direction)"
@@ -379,9 +381,9 @@
 							onOpenChangeComplete={menuClosed}
 						>
 							<Select.Trigger class="w-full gap-0 px-1.5" size="sm">
-								<span class="truncate"
-									>{ROLE_OPTIONS.find((o) => o.value === lane.role)?.label}</span
-								>
+								<span class="truncate">
+									{ROLE_OPTIONS.find((o) => o.value === lane.role)?.label}
+								</span>
 							</Select.Trigger>
 							<Select.Content>
 								{#each ROLE_OPTIONS as option (option.value)}
@@ -397,9 +399,9 @@
 							onOpenChangeComplete={menuClosed}
 						>
 							<Select.Trigger class="w-full gap-0 px-1.5" size="sm">
-								<span class="truncate"
-									>{MATERIAL_OPTIONS.find((o) => o.value === lane.material)?.label}</span
-								>
+								<span class="truncate">
+									{MATERIAL_OPTIONS.find((o) => o.value === lane.material)?.label}
+								</span>
 							</Select.Trigger>
 							<Select.Content>
 								{#each MATERIAL_OPTIONS as option (option.value)}

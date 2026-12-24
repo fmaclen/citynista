@@ -223,8 +223,8 @@ test('a footpath drawn onto a street joins its sidewalk, carrying a dead end’s
 	const paths = graph.segments.filter((s) => !carries(s.lanes));
 	expect(paths).toHaveLength(2);
 	for (const [i, y] of [-4.5, 4.5].entries()) {
-		const [a, b] = [paths[i].startNodeId, paths[i].endNodeId].map(
-			(id) => graph.nodes.find((n) => n.id === id)!
+		const [a, b] = [paths[i].startNodeId, paths[i].endNodeId].map((id) =>
+			graph.nodes.find((n) => n.id === id)!
 		);
 		expect(a.joined).toEqual({ road: 'stub', t: 1, side: y < 0 ? 'left' : 'right' });
 		expect(b.joined).toMatchObject({ road: 'east', side: 'right' });

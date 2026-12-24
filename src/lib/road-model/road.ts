@@ -529,15 +529,13 @@ export function describeRoad(
 		surfaces,
 		markings: lines
 			.flatMap((m) => cutAlong(path, m, gaps))
-			.map(
-				(m): Marking => ({
-					colour: m.colour,
-					dashed: m.dashed,
-					line: m.pts,
-					along: m.along,
-					...(m.rhythm && { rhythm: m.rhythm })
-				})
-			),
+			.map((m): Marking => ({
+				colour: m.colour,
+				dashed: m.dashed,
+				line: m.pts,
+				along: m.along,
+				...(m.rhythm && { rhythm: m.rhythm })
+			})),
 		crossings,
 		...(signs.length && { signs }),
 		cut,

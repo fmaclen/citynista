@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { X } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
-	import { Button } from '$lib/components/ui/button';
+	import { Button } from '#lib/components/ui/button/index.ts';
 
 	let {
 		open,
@@ -174,6 +174,7 @@
 		{#each Object.entries(edges) as [edge, css] (edge)}
 			<div
 				class="absolute z-30 touch-none {css}"
+				role="presentation"
 				data-resize={edge}
 				onpointerdown={(event) => begin(event, edge as Action)}
 			>

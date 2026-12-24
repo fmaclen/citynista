@@ -84,8 +84,7 @@ export interface CrosswalkData {
 }
 
 export type JoinData = { side: 'left' | 'right' } & (
-	| { crosswalk: string }
-	| { road: string; t: number }
+	{ crosswalk: string } | { road: string; t: number }
 );
 
 export interface NodeData {

@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { getEditorContext } from '$lib/editor.svelte';
-	import { heightOf, resize, turn } from '$lib/core/pictures';
-	import type { PictureData } from '$lib/core/types';
-	import { editPictures, setLength } from '$lib/pictures';
-	import { press } from '$lib/utils';
-	import { Button } from '$lib/components/ui/button';
-	import { Slider } from '$lib/components/ui/slider';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
+	import { heightOf, resize, turn } from '#lib/core/pictures.ts';
+	import type { PictureData } from '#lib/core/types.ts';
+	import { editPictures, setLength } from '#lib/pictures.ts';
+	import { press } from '#lib/utils.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Slider } from '#lib/components/ui/slider/index.ts';
 	import { Lock, LockOpen, RotateCw, Ruler, Trash2 } from '@lucide/svelte';
 	import EditorWindow from './EditorWindow.svelte';
 	import NumberField from './NumberField.svelte';
@@ -100,16 +100,20 @@
 					unit="m"
 					min={1}
 					value={only.width}
-					onset={(width) => edit((p) => resize(p, width, p))}>W</NumberField
+					onset={(width) => edit((p) => resize(p, width, p))}
 				>
+					W
+				</NumberField>
 				<NumberField
 					label="Height"
 					disabled={locked}
 					unit="m"
 					min={1}
 					value={heightOf(only)}
-					onset={(height) => edit((p) => resize(p, height * p.aspect, p))}>H</NumberField
+					onset={(height) => edit((p) => resize(p, height * p.aspect, p))}
 				>
+					H
+				</NumberField>
 				<NumberField
 					label="Rotation"
 					disabled={locked}

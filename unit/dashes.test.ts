@@ -95,9 +95,12 @@ test('a dashed line cut by a crossing on a road keeps its dashes either side, wi
 				x: -50,
 				y: 0,
 				junction: {
-					crossings: at.map(
-						(d): JunctionCrossing => ({ road: 'r', end: 'start', lanes: ['w0', 'w5'], at: d })
-					)
+					crossings: at.map((d): JunctionCrossing => ({
+						road: 'r',
+						end: 'start',
+						lanes: ['w0', 'w5'],
+						at: d
+					}))
 				}
 			},
 			{ id: 'b', x: 50, y: 0 }

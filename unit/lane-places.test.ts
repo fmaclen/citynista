@@ -90,7 +90,12 @@ test("a place on a middle lane is stored as the new road's shift at that end, an
 	const { derived, scene } = buildModel(end(4, [lane('mid', -1.75, -1.75)]));
 	expect(derived.junctions.get('m')!.link).toEqual([['host:end'], ['mid:start']]);
 	expect(scene.node('m')!.approaches).toEqual([]);
-	expect(drawnCentre(scene.place.roads.find((r) => r.id === 'mid')!, 0).y).toBeCloseTo(-1.75, 2);
+	expect(
+		drawnCentre(
+			scene.place.roads.find((r) => r.id === 'mid')!,
+			0
+		).y
+	).toBeCloseTo(-1.75, 2);
 	expect(check(scene)).toEqual([]);
 });
 
