@@ -512,23 +512,6 @@ function sectionOf(path: Swept, p: Pt, t: Pt) {
 	return { ...best, way };
 }
 
-// The style set by hand for the boundary between two paths' lanes, for as long
-// as they run side by side: at both ends alike, or at the one where they do.
-function styledBetween(
-	p: { fromEnd: EndInfo; toEnd: EndInfo; curve: Curve },
-	q: { fromEnd: EndInfo; toEnd: EndInfo; curve: Curve }
-) {
-	const at = (a: EndInfo, b: EndInfo, x: Curve['from'], y: Curve['from']) => {
-		const [i, k] = [a.lanes.indexOf(x), a.lanes.indexOf(y)].sort((m, n) => m - n);
-		if (a !== b || i < 0 || k !== i + 1) return null;
-		return a.lanes[k].lane.leftPaint ?? a.lanes[i].lane.rightPaint;
-	};
-	const from = at(p.fromEnd, q.fromEnd, p.curve.from, q.curve.from);
-	const to = at(p.toEnd, q.toEnd, p.curve.to, q.curve.to);
-	if (from === null || to === null) return from ?? to ?? undefined;
-	return from === to ? from : undefined;
-}
-
 // At a fork the paths can diverge too far for a shared cross-section. Measure from each path instead.
 export function linesBeside(
 	cars: { fromEnd: EndInfo; toEnd: EndInfo; curve: Curve }[],
@@ -600,18 +583,14 @@ export function linesBeside(
 				const other = m.of.find((s) => s !== own);
 				if (other) midway[other.lo + other.hi > 0 ? 1 : -1][i] = true;
 				if (other && other.path < a) continue;
-				const style = other && styledBetween(cars[a], cars[other.path]);
-				if (style === 'none') continue;
-				for (const shift of style === 'double' ? [-INSET, INSET] : [0]) {
-					const at = offsetPoint(p, normal(i), m.o + shift);
-					// Under a path crossing this one there is no line.
-					if (paths.some((q, b) => crossed[a][b] && within([q.ground], at))) continue;
-					listed(marks, other ? `to ${other.path} ${shift}` : `${m.side}`)[i] = {
-						p: at,
-						colour: m.colour,
-						dashed: style ? style === 'dashed' : m.dashed
-					};
-				}
+				const at = offsetPoint(p, normal(i), m.o);
+				// Under a path crossing this one there is no line.
+				if (paths.some((q, b) => crossed[a][b] && within([q.ground], at))) continue;
+				listed(marks, other ? `to ${other.path}` : `${m.side}`)[i] = {
+					p: at,
+					colour: m.colour,
+					dashed: m.dashed
+				};
 			}
 			const k = row.indexOf(own);
 			for (const side of [-1, 1]) {

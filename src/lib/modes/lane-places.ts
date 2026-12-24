@@ -76,25 +76,9 @@ export function sidePlaces(host: Lane[], brush: Lane[]): LanePlace[] {
 	return [place('lo', there[0]), place('hi', there[there.length - 1])];
 }
 
-const offOf = (p: LanePlace, across: number) =>
-	Math.max(p.lanes[0].lo - across, across - p.lanes[p.lanes.length - 1].hi, 0);
-
-// How near the line between two lanes a press has to be to mean either, as a
-// share of a lane.
-const EITHER = 0.3;
-
-// The place a road leaves from. Pressed on a lane, that lane. Pressed about on
-// the line between two, the one on the side the road heads off to.
-export function placeToward(places: LanePlace[], across: number, lean: number) {
-	const pressed = placeAt(places, across);
-	if (!pressed || !lean) return pressed;
-	const { lo, hi } = pressed.lanes[0];
-	const either = places.filter((p) => offOf(p, across) <= EITHER * (hi - lo));
-	return either.reduce((best, p) => ((p.at - best.at) * lean > 0 ? p : best), pressed);
-}
-
 export function placeAt(places: LanePlace[], across: number) {
-	const off = (p: LanePlace) => offOf(p, across);
+	const off = (p: LanePlace) =>
+		Math.max(p.lanes[0].lo - across, across - p.lanes[p.lanes.length - 1].hi, 0);
 	const middle = (p: LanePlace) => Math.abs(p.at - across);
 	return places.reduce<LanePlace | null>(
 		(best, p) =>

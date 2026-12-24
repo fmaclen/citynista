@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { SCHEMA_VERSION } from '../src/lib/core/city-store';
-import { bare, liveGraph, openEditor, openScene, toScreen } from './app';
+import { liveGraph, openEditor, openScene, toScreen } from './app';
 import { readScene } from '../unit/model';
 
 const EXAMPLE = JSON.parse(readFileSync('static/examples/neighbourhood.json', 'utf8'));
@@ -75,8 +75,7 @@ test.describe('Cities', () => {
 		expect(left.sort()).toEqual([
 			'citynista:cities',
 			'citynista:city:current',
-			'citynista:current-city',
-			'citynista:surroundings'
+			'citynista:current-city'
 		]);
 	});
 
@@ -136,48 +135,6 @@ test.describe('Cities', () => {
 		expect((await storedCity(page, 'neighbourhood')).graph.segments.length).toBe(
 			EXAMPLE_SEGMENTS - 1
 		);
-	});
-
-	test('a map credit stays with a saved copy, and only with that city', async ({ page }) => {
-		// A whole town takes a while to draw without a graphics card.
-		test.slow();
-		const drawn = { timeout: 30_000 };
-		const credit = page.getByRole('link', { name: '© OpenStreetMap contributors' });
-		const cities = cityBar(page);
-		// Close in, where drawing a whole town costs least.
-		const close = 'cam=-1186,843,8';
-		await bare(page);
-		await page.goto(`/?example=palmetto-bay&${close}`);
-		await expect(credit).toBeVisible(drawn);
-		await page.screenshot({ path: 'test-results/palmetto-bay.png' });
-		await menuItem(page, 'Duplicate…');
-		await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-		await expect(cities.getByTestId('city-name')).toHaveText('palmetto-bay', drawn);
-		await page.goto(`/?${close}`);
-		await expect(cities.getByTestId('city-name')).toHaveText('palmetto-bay', drawn);
-		await expect(credit).toBeVisible(drawn);
-		expect((await storedCity(page, 'palmetto-bay')).scenery).toBe('palmetto-bay');
-
-		// Scenery that arrives after another city has opened is not for that one.
-		await menuItem(page, 'Neighbourhood');
-		await expect(credit).toHaveCount(0);
-		let release = () => {};
-		const held = new Promise<void>((resolve) => (release = resolve));
-		await page.route('**/palmetto-bay.scenery.json', async (route) => {
-			await held;
-			await route.continue();
-		});
-		await menuItem(page, 'Palmetto Bay');
-		await expect(cities.getByTestId('city-name')).toHaveText('Palmetto Bay', drawn);
-		await menuItem(page, 'Neighbourhood');
-		await expect(cities.getByTestId('city-name')).toHaveText('Neighbourhood');
-		const arrived = page.waitForResponse('**/palmetto-bay.scenery.json');
-		release();
-		await (await arrived).finished();
-		await page.evaluate(async () => {
-			for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame);
-		});
-		await expect(credit).toHaveCount(0);
 	});
 
 	test('renaming the current city is stored at once; Escape and empty names cancel', async ({

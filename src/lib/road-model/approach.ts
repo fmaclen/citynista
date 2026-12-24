@@ -12,8 +12,6 @@ export const END_ROOM = CROSSING_FROM_END - CROSSING_DEPTH / 2;
 export const crossingRoom = (depth: number) => END_ROOM + depth / 2;
 
 const STOP_GAP = 1;
-// Cosine of 15 degrees.
-const STRAIGHT = 0.966;
 
 const CROSSING_AT_END = 12;
 const CROSSING_TO_STOP = 1;
@@ -184,13 +182,10 @@ export function approachesOf(
 			const half = (c.depth ?? CROSSING_DEPTH) / 2;
 			return c.at + half > a0 && c.at - half < a1;
 		});
-		// A straight arrow leaves a lane that bends sharply under it.
-		const bent = dot(at(setback + 2).t, at(setback + 6).t) < STRAIGHT;
 		const arrowed = incoming.filter(
 			(l) =>
 				movesOf.has(l) &&
 				!onStripes &&
-				!bent &&
 				setback + 9 <=
 					end.frame.distance +
 						(end.ref.end === 'start' ? end.road.path.length - 2 * end.frame.distance : 0)

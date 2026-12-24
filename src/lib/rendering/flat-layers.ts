@@ -5,8 +5,6 @@ export interface Part {
 	order: number;
 	y: number;
 	positions: Float32Array;
-	// Three for each corner: the painted line it belongs to (materials.ts).
-	strokes?: Float32Array;
 }
 
 interface Slot {
@@ -25,15 +23,13 @@ class Layer {
 		// Each street is culled on its own.
 		this.mesh.frustumCulled = false;
 		this.mesh.sortObjects = false;
-		this.mesh.receiveShadow = true;
 		this.mesh.renderOrder = order;
 		this.mesh.position.y = y;
 	}
 
-	set(piece: string, { positions, strokes }: Part) {
+	set(piece: string, { positions }: Part) {
 		const count = positions.length / 3;
 		this.scratch.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-		if (strokes) this.scratch.setAttribute('stroke', new THREE.BufferAttribute(strokes, 3));
 		const slot = this.slots.get(piece);
 		if (slot && count <= slot.reserved) {
 			this.mesh.setGeometryAt(slot.geometry, this.scratch);

@@ -7,50 +7,11 @@ import { Network, type Derived } from '../core/place';
 import type { Description } from '../road-model/description';
 import { Drawing, type Preview } from '../road-model/drawing';
 import { work } from '../road-model/work';
-import { densify } from '../road-model/corners';
-import { finish, type Finish } from './materials';
 import { FlatLayers, type Part } from './flat-layers';
-import { CURB, SLAB_LEVEL, slabEdges, trianglesOf, type SlabEdge } from './road-meshes';
-import { COLOURS } from './road-palette';
+import { LAYERS, trianglesOf } from './road-meshes';
 
 const TINT = 0.7;
 const ROAD_Y = 0.07;
-// Negative, so the flat map is down before anything that stands on it.
-const orderOf = (level: number) => level - 2 * SLAB_LEVEL;
-
-const FINISH: Record<string, Finish> = {
-	[COLOURS.asphalt]: 'asphalt',
-	[COLOURS.grass]: 'grass',
-	[COLOURS.dirt]: 'dirt',
-	[COLOURS.concrete]: 'concrete',
-	[COLOURS.curb]: 'concrete',
-	[COLOURS.white]: 'paint',
-	[COLOURS.yellow]: 'paint'
-};
-
-// The upright faces between the roadway and the tops of the slabs.
-function curbFaces(slabs: SlabEdge[], start: number, profile?: SurfaceProfile) {
-	const spans = profile
-		? slabs.flatMap(({ a, b }) => {
-				const line = densify([a, b], 2);
-				return line.slice(1).map((q, i) => ({ a: line[i], b: q }));
-			})
-		: slabs;
-	const top = ROAD_Y + CURB;
-	const positions = new Float32Array(spans.length * 18);
-	for (const [i, { a, b }] of spans.entries()) {
-		const p = profile?.height(a.x, a.y) ?? start,
-			q = profile?.height(b.x, b.y) ?? start;
-		const corners = [
-			[a.x, p, a.y],
-			[b.x, q, b.y],
-			[b.x, q + top, b.y],
-			[a.x, p + top, a.y]
-		];
-		for (const [k, c] of [0, 1, 2, 0, 2, 3].entries()) positions.set(corners[c], 18 * i + 3 * k);
-	}
-	return positions;
-}
 
 export class RoadRenderer {
 	private builder = new Network();
@@ -70,7 +31,7 @@ export class RoadRenderer {
 			overlay?: THREE.Group;
 		}
 	>();
-	private materials = new Map<string, THREE.MeshBasicMaterial | THREE.MeshLambertMaterial>();
+	private materials = new Map<string, THREE.MeshBasicMaterial>();
 	private connections?: ReturnType<typeof connectionStyle>;
 	private tinted: number | null = null;
 	// What stood on level ground after the last update.
@@ -194,20 +155,17 @@ export class RoadRenderer {
 		const parts = this.partsOf(description, start, raised, profile);
 		const batched = !raised && this.look.opacity === 1;
 		this.flat.set(id, batched ? parts : []);
-		this.meshes(group, batched ? [] : parts, raised);
+		this.meshes(group, batched ? [] : parts);
 		if (!existing) this.root.add(group);
 		const overlay = this.connections && this.drawConnections(group, description, start, profile);
 		this.pieces.set(id, { description, start, profile, group, overlay });
 	}
 
 	private partsOf(d: Description, start: number, raised: boolean, profile?: SurfaceProfile) {
-		const slabs = this.look.opacity < 1 ? undefined : slabEdges(d);
-		const parts = trianglesOf(d, !!profile?.approach, slabs).map((batch): Part => {
-			const surface = batch.approach ? profile?.approach?.(batch.approach) : profile;
-			const { tris } = batch;
+		return trianglesOf(d, !!profile?.approach).map(({ colour, level, tris, approach }): Part => {
+			const surface = approach ? profile?.approach?.(approach) : profile;
 			let positions: Float32Array;
-			const from: number[] | undefined = surface && batch.strokes && [];
-			if (surface) positions = new Float32Array(followGrade(tris, surface, from));
+			if (surface) positions = new Float32Array(followGrade(tris, surface));
 			else {
 				positions = new Float32Array((tris.length / 2) * 3);
 				for (let i = 0, k = 0; i < tris.length; i += 2) {
@@ -216,36 +174,18 @@ export class RoadRenderer {
 					positions[k++] = tris[i + 1];
 				}
 			}
-			let strokes: Float32Array | undefined;
-			if (batch.strokes) {
-				strokes = new Float32Array(positions.length);
-				for (let i = 0; i < strokes.length; i++) {
-					const triangle = Math.floor(i / 9);
-					strokes[i] = batch.strokes[3 * (from ? from[triangle] : triangle) + (i % 3)];
-				}
-			}
-			const step = batch.raised ? batch.level - SLAB_LEVEL : batch.level;
 			return {
-				material: this.material(batch.colour, raised),
-				order: orderOf(batch.level),
-				y: ROAD_Y + (batch.raised ? CURB : 0) + (raised ? step * 0.003 : 0),
-				positions,
-				strokes
+				material: this.material(colour, raised),
+				order: level - LAYERS.length,
+				y: ROAD_Y + (raised ? level * 0.003 : 0),
+				positions
 			};
 		});
-		if (slabs?.length)
-			parts.push({
-				material: this.material(COLOURS.curb, true),
-				order: orderOf(SLAB_LEVEL - 0.5),
-				y: 0,
-				positions: curbFaces(slabs, start, profile)
-			});
-		return parts;
 	}
 
-	private meshes(group: THREE.Group, parts: Part[], raised: boolean) {
+	private meshes(group: THREE.Group, parts: Part[]) {
 		while (group.children.length > parts.length) this.dispose(group.children.at(-1)!);
-		for (const [i, { material, order, y, positions, strokes }] of parts.entries()) {
+		for (const [i, { material, order, y, positions }] of parts.entries()) {
 			let mesh = group.children[i] as THREE.Mesh | undefined;
 			if (!mesh) {
 				mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
@@ -254,21 +194,17 @@ export class RoadRenderer {
 			mesh.material = material;
 			mesh.position.y = y;
 			mesh.renderOrder = order;
-			mesh.receiveShadow = this.look.opacity === 1;
-			mesh.castShadow = raised && mesh.receiveShadow;
-			// Keep the GPU buffers while the number of triangles is unchanged.
-			if (mesh.geometry.getAttribute('position')?.array.length !== positions.length) {
-				mesh.geometry.dispose();
-				mesh.geometry = new THREE.BufferGeometry();
-			}
-			for (const [name, values] of Object.entries({ position: positions, stroke: strokes })) {
-				if (!values) continue;
-				const kept = mesh.geometry.getAttribute(name) as THREE.BufferAttribute | undefined;
-				if (kept) {
-					kept.array.set(values);
-					kept.needsUpdate = true;
-				} else mesh.geometry.setAttribute(name, new THREE.BufferAttribute(values, 3));
-			}
+			// Keep the GPU buffer while the number of triangles is unchanged.
+			let position = mesh.geometry.getAttribute('position');
+			if (position?.array.length !== positions.length) {
+				if (position) {
+					mesh.geometry.dispose();
+					mesh.geometry = new THREE.BufferGeometry();
+				}
+				position = new THREE.BufferAttribute(positions, 3);
+				mesh.geometry.setAttribute('position', position);
+			} else position.array.set(positions);
+			position.needsUpdate = true;
 			mesh.geometry.boundingSphere = mesh.geometry.boundingBox = null;
 		}
 	}
@@ -278,23 +214,17 @@ export class RoadRenderer {
 		let m = this.materials.get(key);
 		if (!m) {
 			const transparent = this.look.opacity < 1;
-			const paint = FINISH[colour] === 'paint' && !transparent;
-			const look = {
+			m = new THREE.MeshBasicMaterial({
 				name: colour,
 				color: this.colourOf(colour),
 				side: THREE.DoubleSide,
 				transparent,
 				opacity: this.look.opacity,
-				// Lets the edges of lines blend while they still paint in the map's order.
-				blending: paint ? THREE.CustomBlending : THREE.NormalBlending,
 				// A flat preview tests against the city, but its coplanar layers
 				// must paint in order without masking one another in the depth buffer.
-				depthWrite: !paint && (raised || !transparent),
+				depthWrite: raised || !transparent,
 				depthFunc: raised || transparent ? THREE.LessEqualDepth : THREE.AlwaysDepth
-			};
-			m = transparent
-				? new THREE.MeshBasicMaterial(look)
-				: finish(new THREE.MeshLambertMaterial({ ...look, flatShading: true }), FINISH[colour]);
+			});
 			this.materials.set(key, m);
 		}
 		return m;

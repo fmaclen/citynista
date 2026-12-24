@@ -2,11 +2,10 @@ import type { JunctionData } from '../core/types';
 import {
 	defaultConnections,
 	kindOf,
-	type Onward,
 	sameAlignment,
 	sideConnections,
 	TURN_TIE,
-	courseFrom
+	turnFrom
 } from './connect';
 import { perimeter, type EndInfo, linkSides } from './ends';
 import { crosses, dot, offsetPoint } from './geometry';
@@ -53,7 +52,7 @@ export function priorityPairs(ends: EndInfo[], connections: Connection[]): Junct
 				(linked.has(a.key + '|' + b.key) || linked.has(b.key + '|' + a.key))
 			) {
 				const rank = sameAlignment(a, b) ? 0 : sameLanes(a, b) ? 1 : 2;
-				candidates.push({ pair: [a, b], score: rank * Math.PI + Math.abs(courseFrom(a, b)) });
+				candidates.push({ pair: [a, b], score: rank * Math.PI + Math.abs(turnFrom(a, b)) });
 			}
 		}
 	}
@@ -72,9 +71,7 @@ export function priorityPairs(ends: EndInfo[], connections: Connection[]): Junct
 				const exits = tied.flatMap(({ pair: [a, b] }) =>
 					a === fork ? [b] : b === fork ? [a] : []
 				);
-				exits.sort(
-					(a, b) => courseFrom(fork, a) - courseFrom(fork, b) || a.key.localeCompare(b.key)
-				);
+				exits.sort((a, b) => turnFrom(fork, a) - turnFrom(fork, b) || a.key.localeCompare(b.key));
 				pair = [fork, exits[0]];
 			}
 		}
@@ -163,7 +160,7 @@ function applyEdits(ends: EndInfo[], defaults: Connection[], edits?: JunctionDat
 	return [...kept.values()];
 }
 
-export const capacity = (e: EndInfo) => e.incoming.length + e.outgoing.length;
+const capacity = (e: EndInfo) => e.incoming.length + e.outgoing.length;
 
 function defaultControl(
 	ends: EndInfo[],
@@ -172,22 +169,9 @@ function defaultControl(
 ): Record<string, Control> {
 	const busy = ends.filter((e) => capacity(e) >= 4).length >= 3;
 	const main = ends.filter((e) => through.has(e.key));
-	const side = ends.filter((e) => !through.has(e.key));
-	const [a, b] = main;
-	// A road carrying on unchanged goes first, however wide one that ends at it.
-	const unchanged = main.length === 2 && (sameAlignment(a, b) || sameLanes(a, b));
 	const leads =
 		main.length === 2 &&
-		side.every(
-			(o) =>
-				main.every((m) => capacity(m) >= capacity(o)) ||
-				(unchanged && !side.some((p) => dot(o.frame.out, p.frame.out) < -0.7))
-		);
-	// Joining a one-way road crosses nobody.
-	const oneWay = main.some((m) => !m.incoming.length);
-	const merges = (end: EndInfo) =>
-		!end.outgoing.length ||
-		(oneWay && connections.every((c) => endKey(c.from) !== end.key || through.has(endKey(c.to))));
+		ends.every((o) => through.has(o.key) || main.every((m) => capacity(m) >= capacity(o)));
 	const shares = (end: EndInfo) => {
 		const mine = new Set(
 			connections.filter((c) => endKey(c.from) === end.key).map((c) => laneKey(c.to))
@@ -199,23 +183,16 @@ function defaultControl(
 		if (!e.incoming.length) continue;
 		if (busy) control[e.key] = 'signal';
 		else if (leads && through.has(e.key)) control[e.key] = 'none';
-		else if (leads && merges(e)) control[e.key] = shares(e) ? 'yield' : 'none';
+		else if (leads && !e.outgoing.length) control[e.key] = shares(e) ? 'yield' : 'none';
 		else control[e.key] = 'stop';
 	}
 	return control;
 }
 
-export function solveJunction(
-	junction: Junction,
-	ends: EndInfo[],
-	edits?: JunctionData,
-	onward?: Onward
-): Junction {
+export function solveJunction(junction: Junction, ends: EndInfo[], edits?: JunctionData): Junction {
 	const sides = linkSides(junction, ends);
 	const automatic =
-		sides && ends.length > 2
-			? sideConnections(sides, junction.anchors)
-			: defaultConnections(ends, onward);
+		sides && ends.length > 2 ? sideConnections(sides, junction.anchors) : defaultConnections(ends);
 	if (!sides) {
 		automatic.push(...cornerConnections(ends));
 		// A branch without curbs joins its nearest sidewalk, or each of the
@@ -246,16 +223,9 @@ export function solveJunction(
 	}
 	const connections = applyEdits(ends, automatic, edits);
 	const priority = sides ? [] : priorityPairs(ends, connections);
-	const attached = (key: string) => !!junction.sides?.includes(key);
-	// A road joining at an edge just before another leaves it gives way: its
-	// traffic crosses the traffic that leaves.
-	const yields = (key: string) => {
-		const into = connections.filter((c) => endKey(c.from) === key).map((c) => endKey(c.to));
-		return attached(key) && into.some(attached) && !into.every(attached);
-	};
-	const control: Record<string, Control> = sides
+	const control = sides
 		? Object.fromEntries(
-				ends.filter((e) => e.incoming.length).map((e) => [e.key, yields(e.key) ? 'yield' : 'none'])
+				ends.filter((e) => e.incoming.length).map((e) => [e.key, 'none' as Control])
 			)
 		: defaultControl(ends, new Set(priority.flat()), connections);
 	for (const [key, value] of Object.entries(edits?.control ?? {}))

@@ -2,7 +2,6 @@ import type { Move } from './arrows';
 import type { LaneSpan, RoadPath } from './geometry';
 import type { EndInfo } from './ends';
 import type { Control, LaneRef, Pt } from './model';
-import type { Dashes } from './paint';
 
 export type Line = Pt[];
 // Positive winding and no holes. Clipping failures are recorded in faults.
@@ -27,7 +26,7 @@ export interface Surface {
 
 export interface Marking {
 	colour: 'white' | 'yellow';
-	dashed: Dashes;
+	dashed: boolean;
 	line: Line;
 	along: number[];
 	rhythm?: [number, number];

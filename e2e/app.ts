@@ -11,16 +11,7 @@ import { nodeOf, readScene, segmentOf } from '../unit/model';
 
 export type Pt = { x: number; y: number };
 
-// Houses and trees are beside the point of most tests, and slow to draw
-// without a graphics card.
-export const bare = (page: Page) =>
-	page.addInitScript(() => {
-		if (!localStorage.getItem('citynista:surroundings'))
-			localStorage.setItem('citynista:surroundings', '0');
-	});
-
 export async function openEditor(page: Page, query = 'topdown&model', city = 'untitled') {
-	await bare(page);
 	await page.goto(`/?${query}`);
 	await expect(page.getByTestId('city-name')).toHaveText(city);
 }

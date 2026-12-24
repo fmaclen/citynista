@@ -43,27 +43,6 @@ test('an idle map stops drawing and repaints when connections are toggled', asyn
 	expect(await frame()).toBeGreaterThan(idle);
 });
 
-for (const query of ['topdown', 'cam=0,0,2', 'cam=0,0,2,30,50']) {
-	test(`the keys fly the camera from a link with ?${query}, and the city keeps its own view`, async ({
-		page
-	}) => {
-		await openGraph(page, GRAPH_DATA, `${query}&stats`);
-		// An idle map draws nothing, so new frames mean the camera is moving.
-		const frames = () =>
-			page.evaluate(() => (window as unknown as { __renderFrame: () => number }).__renderFrame());
-		await expect(page.getByText('Idle', { exact: true })).toBeVisible();
-		const still = await frames();
-		await page.keyboard.down('KeyD');
-		await expect.poll(frames).toBeGreaterThan(still + 2);
-		await page.keyboard.up('KeyD');
-		// Once the map has come to rest, any view worth saving has been. It coasts a
-		// while where drawing is slow.
-		await expect(page.getByText('Idle', { exact: true })).toBeVisible({ timeout: 20_000 });
-		const saved = await page.evaluate(() => localStorage.getItem('citynista:cam:test'));
-		expect(saved).toBeNull();
-	});
-}
-
 test.describe('Camera Pan', () => {
 	test('space+drag pans the camera without selecting', async ({ page }) => {
 		await openGraph(page, GRAPH_DATA);

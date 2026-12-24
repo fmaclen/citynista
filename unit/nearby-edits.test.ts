@@ -2,8 +2,7 @@ import { expect, test } from 'bun:test';
 import { setControlPoint, type Graph } from '../src/lib/core/graph';
 import { Network } from '../src/lib/core/place';
 import type { Control } from '../src/lib/core/types';
-import { chance } from '../src/lib/rendering/chance';
-import { editorDrawing, example, liveShape, neighbourhood, pieces } from './model';
+import { editorDrawing, largeTown, liveShape, neighbourhood, pieces } from './model';
 
 // Everything a build gives, without the keys, which only mean something within
 // the network that made them.
@@ -24,9 +23,10 @@ function result(network: Network, graph: Graph, draw?: ReturnType<typeof editorD
 	};
 }
 
+// The same numbers on every run.
 const drawFrom = (seed: number) => {
-	let i = 0;
-	return (below: number) => chance(seed, i++, 7) * below;
+	let state = seed;
+	return (below: number) => (state = (state * 48271) % 2147483647) * (below / 2147483647);
 };
 
 const EDITS: ((graph: Graph, random: (below: number) => number) => void)[] = [
@@ -86,7 +86,7 @@ test.each([1, 2])('edits one after another leave the city as built afresh (%i)',
 });
 
 test('moves in a large town join and part its junctions as a build afresh would', () => {
-	const graph = liveShape(example('palmetto-bay'));
+	const graph = liveShape(largeTown());
 	const network = new Network();
 	network.update(graph);
 	const random = drawFrom(4);

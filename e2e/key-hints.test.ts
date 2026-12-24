@@ -57,6 +57,7 @@ test('the keys for height show until they have been used once', async ({ page })
 	await page.keyboard.press('PageUp');
 	await expect.poll(shown).toEqual(ADD.slice(0, 1));
 	await page.reload();
+	await expect(page.getByTestId('city-name')).toBeVisible();
 	await expect.poll(shown).toEqual(CAMERA);
 	await page.mouse.click(road.x, road.y);
 	await expect.poll(shown).toEqual(ADD.slice(0, 1));

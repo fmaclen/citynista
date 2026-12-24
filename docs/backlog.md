@@ -26,8 +26,7 @@ These cases predate the network rewrite. Remove corresponding exceptions in
 
 | Scene or edit                                                             | Check                                                               |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `curved-y` with 45 m setbacks                                             | Floating center and edge lines (#94)                                |
-| Two carriageways laid over each other from their fork on                  | One bare slab up to where they part                                 |
+| `curved-y` at rest and with 45 m setbacks                                 | Floating center and edge lines (#94)                                |
 | `curved-y` with fixed controls and junction moved 6 m across and 8 m back | Open seam between branches                                          |
 | Shorten a Y branch below 30 m, then 12 m                                  | Overlap, holes and sudden changes in reach (#89)                    |
 | `tight-bend` and bends past 155°                                          | Inside sidewalk crossing other lanes                                |
@@ -38,10 +37,9 @@ These cases predate the network rewrite. Remove corresponding exceptions in
 | Curved avenue with control 15 m off axis and 59.5–60 m east taper         | Abrupt width change and grass under the sidewalk                    |
 | Shift one end by 8 m over 40 m with 25 m setback, or 3–6 m over 60 m      | Excess corner paving and paint outside the road                     |
 | Unequal sidewalk widths, especially across a one-way mouth                | Blend verge and concrete widths without notches                     |
-| Split an arm with a crosswalk 6 m from its junction                       | Changed corner and approach length (#59)                            |
-| A ring under 8 m across its middle (Palmetto Bay 1108,-1507)              | Every node merges into one and the island is paved over             |
-| `compact-roundabout`, a ring node dragged 5 m sideways                    | Ring lying over the leg beside it                                   |
+| Split a T arm 6 m from its junction                                       | Changed corner and approach length (#59)                            |
 | Neighbourhood, move node 16 or 112 east 0.5 m                             | Uneven zebra bars at node 122                                       |
+| Compact roundabout in `_archive/2026-12-03-close-nodes/roundabout.json`   | Entry and exit overlap and island spike                             |
 
 Archived corner cases in `_archive/2026-12-02-corners-72/graphs/`
 

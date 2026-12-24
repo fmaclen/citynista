@@ -341,12 +341,10 @@
 						</button>
 
 						<div
-							class="relative -my-1 grid h-10 grid-cols-[1.25rem_1fr] place-items-center {lane.material ===
-							'asphalt'
-								? 'text-white'
-								: 'text-foreground'} {i === 0 ? 'rounded-t-md' : ''} {i === shown.length - 1
-								? 'rounded-b-md'
-								: ''}"
+							class="relative -my-1 grid h-10 grid-cols-[1.25rem_1fr] place-items-center text-white {i ===
+							0
+								? 'rounded-t-md'
+								: ''} {i === shown.length - 1 ? 'rounded-b-md' : ''}"
 							style:background-color={laneSwatchColor(lane)}
 						>
 							<span
@@ -360,7 +358,7 @@
 								<button
 									title="Direction of travel (relative to drawing direction)"
 									aria-label="Reverse direction"
-									class="relative flex h-6 w-10 cursor-pointer items-center justify-center rounded-sm hover:bg-current/15"
+									class="relative flex h-6 w-10 cursor-pointer items-center justify-center rounded-sm hover:bg-white/15"
 									onclick={press(() => flipDirection(i))}
 								>
 									{#if lane.direction === 'forward'}<ArrowRight class="size-5" />{:else}<ArrowLeft

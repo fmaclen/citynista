@@ -17,7 +17,9 @@ The test browser ran at about 60 Hz, so the first two cases hit its ceiling. The
 
 An edit works out again only the junctions near it, and copies the rest of the last result. `ALTERED` and `VIEW` in `src/lib/core/place.ts` say how near. Adding, removing or reattaching a road and undo work out the whole town.
 
-In Palmetto Bay (3,335 roads) one step of the busiest junction, signs, houses and trees included, went from 53 to 23 ms, the median in Chromium at 1280 × 720. A town that has not changed takes 5 ms.
+The flat map is drawn in one pass per layer of paint, however many streets it holds (`src/lib/rendering/flat-layers.ts`).
+
+In an imported town of 3,335 roads one step of the busiest junction went from 78 to 25 ms with both, as `?stats` counts it in Chromium at 1280 × 720. The neighbourhood went from 1,183 draw calls to 21.
 
 ## Repeat the neighbourhood measurements
 

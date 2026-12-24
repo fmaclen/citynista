@@ -205,19 +205,18 @@ export function perimeter(ends: EndInfo[], counts?: (lane: LaneEnd) => boolean) 
 		centre.x += end.frame.p.x / mouths.length;
 		centre.y += end.frame.p.y / mouths.length;
 	}
+	const angle = (p: Pt) => Math.atan2(p.y - centre.y, p.x - centre.x);
 	return mouths
 		.map(({ end, lo, hi }) => {
 			const { p, n } = end.frame;
-			return {
-				end,
-				lo,
-				hi,
-				left: offsetPoint(p, n, lo),
-				right: offsetPoint(p, n, hi),
-				direction: Math.atan2(p.y - centre.y, p.x - centre.x),
-				// The junction lies behind the road, even one that leaves back over it.
-				rightLeads: end.ref.end === 'start'
+			const direction = angle(p);
+			const relative = (edge: Pt) => {
+				const d = angle(edge) - direction;
+				return d > Math.PI ? d - 2 * Math.PI : d <= -Math.PI ? d + 2 * Math.PI : d;
 			};
+			const left = offsetPoint(p, n, lo),
+				right = offsetPoint(p, n, hi);
+			return { end, lo, hi, left, right, direction, rightLeads: relative(right) > relative(left) };
 		})
 		.sort((a, b) => a.direction - b.direction || a.end.key.localeCompare(b.end.key));
 }
