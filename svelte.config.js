@@ -1,4 +1,4 @@
-import adapter from '@sveltejs/adapter-vercel';
+import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
 /** @type {import('@sveltejs/kit').Config} */
@@ -8,9 +8,8 @@ const config = {
 	preprocess: vitePreprocess(),
 
 	kit: {
-		// An explicit runtime pins production and lets the build run on any local
-		// Node; without it the adapter refuses Node versions Vercel does not offer.
-		adapter: adapter({ runtime: 'nodejs24.x' }),
+		// The host serves 404.html for unknown addresses.
+		adapter: adapter({ fallback: '404.html' }),
 		// `bun run check` type-checks the tests too.
 		typescript: {
 			config: (tsconfig) => {
