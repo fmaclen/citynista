@@ -12,6 +12,7 @@
 		Combine,
 		Footprints,
 		Grid3x3,
+		ImagePlus,
 		Plus,
 		Redo2,
 		Route,
@@ -22,9 +23,11 @@
 		Tractor
 	} from '@lucide/svelte';
 	import type { DrawStyle } from '$lib/modes/types';
+	import { addPictures } from '$lib/pictures';
 	import KeyHints from './KeyHints.svelte';
 
 	const editor = getEditorContext();
+	let picker = $state<HTMLInputElement>()!;
 
 	const maxBrushWidth = $derived(
 		Math.max(1, ...editor.hotbar.flatMap((b) => (b ? [getTotalWidth(b.lanes)] : [])))
@@ -261,6 +264,15 @@
 			<Footprints class="h-4 w-4" />
 		</Button>
 
+		<Button
+			variant="ghost"
+			size="icon"
+			onclick={press(() => picker.click())}
+			title="Add a picture to draw over (or paste or drop one)"
+		>
+			<ImagePlus class="h-4 w-4" />
+		</Button>
+
 		{#if editor.joinableNodeId}
 			<Button
 				variant="ghost"
@@ -283,3 +295,16 @@
 		</Button>
 	</nav>
 </div>
+
+<input
+	bind:this={picker}
+	type="file"
+	accept="image/*"
+	multiple
+	class="hidden"
+	aria-label="Picture"
+	onchange={() => {
+		void addPictures(editor, [...(picker.files ?? [])], editor.pointed());
+		picker.value = '';
+	}}
+/>

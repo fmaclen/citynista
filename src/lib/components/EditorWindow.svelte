@@ -7,6 +7,7 @@
 		open,
 		title,
 		subtitle,
+		wide = 496,
 		onclose,
 		children,
 		footer
@@ -14,6 +15,8 @@
 		open: boolean;
 		title: string;
 		subtitle?: string;
+		// How wide it opens, in pixels.
+		wide?: number;
 		onclose: () => void;
 		children: Snippet;
 		footer?: Snippet;
@@ -21,7 +24,7 @@
 
 	const bar = 'flex shrink-0 items-center bg-muted/25 px-4 py-2';
 	const margin = 12;
-	const minWidth = 420;
+	const minWidth = $derived(Math.min(420, wide));
 	const minHeight = 176;
 	const edges = {
 		n: 'inset-x-3 top-0 h-1 cursor-ns-resize',
@@ -52,7 +55,7 @@
 	// Until manually resized, follow the contents. Keep the title reachable
 	// when selecting a taller road or shrinking the browser.
 	const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
-	const width = $derived(Math.min(placement.width ?? 496, viewportWidth - 2 * margin));
+	const width = $derived(Math.min(placement.width ?? wide, viewportWidth - 2 * margin));
 	const left = $derived(
 		clamp(placement.x ?? viewportWidth - width - 16, margin, viewportWidth - width - margin)
 	);

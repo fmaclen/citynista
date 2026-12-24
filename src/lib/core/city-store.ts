@@ -49,6 +49,11 @@ export class CityStore {
 		if (kept.length !== index.length) this.writeIndex(kept);
 	}
 
+	// Whether any saved city has this anywhere in it.
+	mentions(text: string) {
+		return this.index().some((c) => localStorage.getItem(cityKey(c.id))?.includes(text));
+	}
+
 	load(id: string): CityRecord | null {
 		let city: StoredCity | null = null;
 		try {

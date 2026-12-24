@@ -308,3 +308,31 @@ test.describe('Draw preview', () => {
 		expect(joint(built)?.connections.length).toBeGreaterThan(0);
 	});
 });
+
+test('a road or ring under way keeps its start when the draw style changes', async ({ page }) => {
+	await openEditor(page);
+	const canvas = page.locator('canvas');
+	const click = (x: number, y: number) => canvas.click({ position: { x, y }, force: true });
+	const style = (name: string) => page.getByRole('button', { name, exact: true }).click();
+	const start = toScreen(-30, 10);
+
+	await page.getByRole('button', { name: 'One-way lane' }).click();
+	await style('Circle');
+	await click(start.x, start.y);
+	await style('Straight');
+	await click(toScreen(60, 10).x, toScreen(60, 10).y);
+	await page.keyboard.press('Escape');
+	const road = await liveGraph(page);
+	expect(road.segments).toHaveLength(1);
+	const from = road.nodes.find((n) => n.id === road.segments[0].startNodeId)!;
+	// A pixel is most of a metre here.
+	expect(Math.hypot(from.x + 30, from.y - 10)).toBeLessThan(1);
+
+	await click(toScreen(0, -80).x, toScreen(0, -80).y);
+	await style('Circle');
+	await click(toScreen(40, -80).x, toScreen(40, -80).y);
+	const { nodes } = await liveGraph(page);
+	const ring = nodes.filter((n) => !road.nodes.some(({ id }) => id === n.id));
+	expect(ring).toHaveLength(8);
+	for (const n of ring) expect(Math.abs(Math.hypot(n.x, n.y + 80) - 40)).toBeLessThan(1.5);
+});

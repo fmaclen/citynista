@@ -20,7 +20,7 @@ const GRAPH_DATA = {
 async function copySegment(page: Page) {
 	await page.locator('canvas').click({ position: toScreen(-50, 0) });
 	await expect(page.locator('aside')).toBeVisible();
-	await page.keyboard.press('Meta+c');
+	await page.keyboard.press('ControlOrMeta+c');
 	await page.keyboard.press('Escape');
 	await expect(page.locator('aside')).not.toBeVisible();
 }
@@ -35,7 +35,7 @@ test.describe('Paste placement', () => {
 	}) => {
 		await copySegment(page);
 
-		await page.keyboard.press('Meta+v');
+		await page.keyboard.press('ControlOrMeta+v');
 		const drop = toScreen(50, 0);
 		await page.mouse.move(drop.x, drop.y);
 		await page.mouse.click(drop.x, drop.y);
@@ -51,9 +51,9 @@ test.describe('Paste placement', () => {
 	test('pasting onto the just-copied segment makes a floating copy', async ({ page }) => {
 		await page.locator('canvas').click({ position: toScreen(-50, 0) });
 		await expect(page.locator('aside')).toBeVisible();
-		await page.keyboard.press('Meta+c');
+		await page.keyboard.press('ControlOrMeta+c');
 
-		await page.keyboard.press('Meta+v');
+		await page.keyboard.press('ControlOrMeta+v');
 		const drop = toScreen(0, 80);
 		await page.mouse.move(drop.x, drop.y);
 		await page.mouse.click(drop.x, drop.y);
@@ -64,7 +64,7 @@ test.describe('Paste placement', () => {
 	test('Escape cancels placement without creating anything', async ({ page }) => {
 		await copySegment(page);
 
-		await page.keyboard.press('Meta+v');
+		await page.keyboard.press('ControlOrMeta+v');
 		const hover = toScreen(50, 60);
 		await page.mouse.move(hover.x, hover.y);
 		await page.keyboard.press('Escape');

@@ -14,9 +14,17 @@ import { openConnector } from './connector';
 import { dragCrosswalk, dragWidth, grabCrosswalk, grabWidth, widthHandleAt } from './crosswalk';
 import { CLEARANCE, nodeHeight } from '../core/elevation';
 import { hasLowClearance, watchCrossings, watchGrades } from '../core/crossings';
-import { CORNER_PX, measureRoads } from '../core/measure';
+import { CORNER_PX, measureRoads, type Measure } from '../core/measure';
+import { bearing, cornersOf, heightOf, pictureAt, pullCorner, turn } from '../core/pictures';
+import type { PictureData } from '../core/types';
+import { editPictures } from '../pictures';
+import { pictureCursor, pictureHandleAt } from './picture-handles';
+import { createRuler } from './ruler';
+import { mix } from '../road-model/geometry';
 
 const STRAIGHT_SNAP_PX = 14;
+const CLICK_PX = 4;
+const TURN_STEP = 15;
 const MARQUEE_COLOR = HOVER_COLOR;
 
 type DragTarget =
@@ -25,7 +33,14 @@ type DragTarget =
 	| { type: 'segments'; segmentIds: string[] }
 	| ({ type: 'crosswalk' } & ReturnType<typeof grabCrosswalk>)
 	| ({ type: 'width' } & ReturnType<typeof grabWidth>)
+	| { type: 'pictures' }
+	| { type: 'corner'; picture: PictureData; corner: number }
+	// `from` is how far round the pointer took hold, less the picture's own angle.
+	| { type: 'turn'; picture: PictureData; corner: number; from: number }
 	| null;
+
+const ofPicture = ({ type }: NonNullable<DragTarget>) =>
+	type === 'pictures' || type === 'corner' || type === 'turn';
 
 export function setupSelectMode(editor: Editor): ModeHandlers {
 	let isDragging = false;
@@ -38,12 +53,16 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	let taperDrag: SetbackHandle | null = null;
 	let offsetDrag: OffsetDrag | null = null;
 	let dragDistance = 0;
+	// A picture lies under everything else, so a press on one can still begin a
+	// marquee. It is picked once the press ends where it began.
+	let pressed: { id: string; x: number; y: number } | null = null;
 	let onto: Node | null = null;
 	let destinations: ReturnType<typeof drawIndex> | undefined;
 	const selection = () => ({
 		nodes: [...editor.selectedNodes],
 		segments: [...editor.selectedSegments],
-		crosswalk: editor.selectedCrosswalk
+		crosswalk: editor.selectedCrosswalk,
+		pictures: [...editor.selectedPictures]
 	});
 	let found = selection();
 	let check: ReturnType<typeof watchCrossings> | null = null;
@@ -68,6 +87,7 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	};
 
 	const marquee = createMarquee(editor, MARQUEE_COLOR, 0.4);
+	const ruler = createRuler(editor);
 	// Control points expressed in their segment's local frame at drag start,
 	// so curves scale and rotate proportionally with their moving endpoints.
 	const controlFrames = new Map<string, { u: number; v: number }>();
@@ -132,6 +152,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			const width = widthHandleAt(editor, pointer);
 			if (width) return { ref: { kind: 'width', index: width.index }, height: width.height };
 		}
+		const onPicture = pictureHandleAt(editor, event);
+		if (onPicture) return { ref: onPicture, height: 0 };
 		const hit = editor.selectionRenderer.controlAt(pointer, worldPerPixel());
 		return hit ? { ref: { kind: 'curve', segmentId: hit.id }, height: hit.height } : null;
 	};
@@ -361,7 +383,19 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		editor.readout = reshaped();
 	};
 
-	const reshaped = () => {
+	const reshaped = (): Measure[] => {
+		if (editor.measuring) return editor.readout;
+		if (dragTarget?.type === 'corner') {
+			const [, b, c, d] = cornersOf(dragTarget.picture);
+			return [
+				{ kind: 'length', value: dragTarget.picture.width, ...mix(c, d, 0.5) },
+				{ kind: 'length', value: heightOf(dragTarget.picture), ...mix(b, c, 0.5) }
+			];
+		}
+		if (dragTarget?.type === 'turn') {
+			const { x, y, angle = 0 } = dragTarget.picture;
+			return [{ kind: 'angle', value: angle, x, y }];
+		}
 		if (offsetDrag && editor.currentOffsetHandle) {
 			const value = Math.abs(offsetDrag.by);
 			return [{ kind: 'offset' as const, value, ...editor.currentOffsetHandle.point }];
@@ -393,6 +427,12 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	const onMouseDown = (event: MouseEvent) => {
 		if (event.button !== 0) return;
 		if (event.altKey) return;
+		if (editor.measuring) {
+			ruler.press(event);
+			// Leave the keyboard with the box that asks for the length.
+			event.preventDefault();
+			return;
+		}
 
 		const handle = handleAt(event);
 		const worldPos = handle
@@ -442,6 +482,19 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			isDragging = true;
 			dragTarget = { type: 'controlPoint', segmentId: active.segmentId };
 			watch(movedRoads(dragTarget));
+			return;
+		}
+
+		if (active?.kind === 'corner' || active?.kind === 'turn') {
+			const picture = editor.heldPicture()!;
+			isDragging = true;
+			dragTarget = {
+				type: active.kind,
+				picture,
+				corner: active.index,
+				from: bearing(picture, at(event)) - (picture.angle ?? 0)
+			};
+			editor.readout = reshaped();
 			return;
 		}
 
@@ -498,13 +551,35 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
+		const picture = pictureAt(editor.graph.pictures.values(), at(event));
+		if (picture && editor.selectedPictures.has(picture.id) && !event.shiftKey) {
+			isDragging = true;
+			dragTarget = { type: 'pictures' };
+			return;
+		}
+		pressed = picture && { id: picture.id, x: event.clientX, y: event.clientY };
 		if (!event.shiftKey) {
 			editor.clearSelection();
 		}
 		marquee.begin(event.clientX, event.clientY);
 	};
 
+	const at = (event: MouseEvent) => editor.pointed(event);
+
+	// Shape the pointer by what a press would do to the selected picture.
+	const point = (handle: HandleRef | null, over: PictureData | null = null) =>
+		scene.setCursor(
+			pictureCursor(editor, handle) ??
+				(!handle && over && editor.selectedPictures.has(over.id) ? 'move' : undefined)
+		);
+
+	const clicked = (event: MouseEvent) =>
+		pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < CLICK_PX;
+
 	const onMouseMove = (event: MouseEvent) => {
+		if (editor.measuring) {
+			return ruler.move(event);
+		}
 		const worldPos =
 			isDragging || offsetDrag || taperDrag
 				? {
@@ -531,12 +606,19 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 		if (!isDragging || !dragTarget) {
 			const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
+			const handle = handleAt(event)?.ref ?? null;
+			const over = !node && !crosswalk && !segment && !handle;
+			const picture = over ? pictureAt(editor.graph.pictures.values(), at(event)) : null;
+			const changed = editor.setHoveredPicture(picture?.id ?? null);
+			point(handle, picture);
 			// Keep the focus on selected nodes until the next click.
-			return editor.hover(
-				node?.id ?? null,
-				editor.selectedNodes.size ? null : (segment?.id ?? null),
-				crosswalk?.key ?? null,
-				handleAt(event)?.ref ?? null
+			return (
+				editor.hover(
+					node?.id ?? null,
+					editor.selectedNodes.size ? null : (segment?.id ?? null),
+					crosswalk?.key ?? null,
+					handle
+				) || changed
 			);
 		}
 
@@ -583,6 +665,25 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			}
 			scheduleApply();
 			editor.refreshTaperHandles();
+		} else if (dragTarget.type === 'pictures') {
+			editPictures(
+				editor,
+				(p) => {
+					p.x += dx;
+					p.y += dz;
+				},
+				true
+			);
+		} else if (dragTarget.type === 'corner') {
+			pullCorner(dragTarget.picture, dragTarget.corner, at(event));
+			editor.refreshPictures();
+			editor.readout = reshaped();
+		} else if (dragTarget.type === 'turn') {
+			const { picture, corner, from } = dragTarget;
+			turn(picture, bearing(picture, at(event)) - from, event.shiftKey ? TURN_STEP : undefined);
+			editor.refreshPictures();
+			editor.readout = reshaped();
+			point({ kind: 'turn', index: corner });
 		} else if (dragTarget.type === 'crosswalk') {
 			dragCrosswalk(editor, dragTarget, worldPos.x, worldPos.z);
 			scheduleApply();
@@ -635,7 +736,13 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			marquee.update(event.clientX, event.clientY);
 			const contents = marquee.contents();
 			marquee.end();
-			editor.addSelection(contents.nodeIds, contents.segmentIds);
+			const picture = clicked(event) ? pressed : null;
+			pressed = null;
+			if (!picture) editor.addSelection(contents.nodeIds, contents.segmentIds);
+			else if (editor.selectedPictures.has(picture.id)) editor.deselectPicture(picture.id);
+			// Shift adds to what is selected, and roads and pictures do not mix.
+			else if (!editor.selectedNodes.size && !editor.selectedSegments.size)
+				editor.selectPictures([picture.id]);
 			return;
 		}
 
@@ -644,7 +751,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			pendingShiftToggle = null;
 		}
 
-		if (isDragging || taperDrag) settle(onto);
+		if (dragTarget && ofPicture(dragTarget)) editor.savePictures();
+		else if (isDragging || taperDrag) settle(onto);
 		letGo();
 	};
 
@@ -664,7 +772,10 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 
 	const moving = () => isDragging || taperDrag !== null || offsetDrag !== null;
 	const hasSelection = () =>
-		editor.selectedNodes.size || editor.selectedSegments.size || editor.selectedCrosswalk;
+		editor.selectedNodes.size ||
+		editor.selectedSegments.size ||
+		editor.selectedCrosswalk ||
+		editor.selectedPictures.size;
 
 	const cancel = () => {
 		if (marquee.active) {
@@ -716,31 +827,39 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		const nodes =
 			target.type === 'nodes'
 				? [...editor.selectedNodes]
-				: target.segmentIds.flatMap((id) => {
-						const segment = editor.graph.segments.get(id);
-						return segment ? [segment.startNodeId, segment.endNodeId] : [];
-					});
+				: target.type !== 'segments'
+					? []
+					: target.segmentIds.flatMap((id) => {
+							const segment = editor.graph.segments.get(id);
+							return segment ? [segment.startNodeId, segment.endNodeId] : [];
+						});
 		return new Set(nodes.flatMap((id) => editor.graph.nodes.get(id)?.connectedSegments ?? []));
 	};
 
 	const onMouseUp = (event: MouseEvent) => {
+		if (editor.measuring) return ruler.release(event);
 		release(event);
 		const worldPos = roadPoint(editor, event);
-		editor.lightHandle(handleAt(event)?.ref ?? null);
-		editor.setHoveredCrosswalk(
-			pickAt(editor, worldPos.x, worldPos.z, worldPos.height).crosswalk?.key ?? null
-		);
+		const handle = handleAt(event)?.ref ?? null;
+		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
+		editor.lightHandle(handle);
+		editor.setHoveredCrosswalk(crosswalk?.key ?? null);
+		const clear = !node && !crosswalk && !segment;
+		point(handle, clear ? pictureAt(editor.graph.pictures.values(), at(event)) : null);
 	};
 
 	const onDoubleClick = (event: MouseEvent) => {
 		if (event.button !== 0) return;
 		const worldPos = roadPoint(editor, event);
-		const { node, crosswalk } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
+		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
 		if (crosswalk) openConnector(editor, crosswalk.node);
 		else if (node && (node.crosswalk || node.connectedSegments.length >= 2)) {
 			openConnector(editor, node.id);
 		} else if (node && node.connectedSegments.length === 1) {
 			editor.continueFromNode(node.id);
+		} else if (!node && !segment) {
+			const picture = pictureAt(editor.graph.pictures.values(), at(event), true);
+			if (picture) editor.selectPictures([picture.id]);
 		}
 	};
 
@@ -761,7 +880,8 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 			}
 		} else if (event.key === 'Escape' && !event.repeat) {
 			// Held down, it does no more than its first press did.
-			if (!cancel()) editor.clearSelection();
+			if (editor.measuring) editor.stopMeasuring();
+			else if (!cancel()) editor.clearSelection();
 		}
 		if (editor.readout.length) editor.readout = reshaped();
 	};
@@ -789,7 +909,21 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 		if (clearanceWarning && hasSelection())
 			return [{ keys: [], warning: true, label: `Leave ${CLEARANCE} m between roads` }];
 		if (editor.moveWarning) return [{ keys: [], warning: true, label: editor.moveWarning }];
+		if (editor.measuring)
+			return editor.measuring.length < 2
+				? [{ keys: ['Click'], label: editor.measuring.length ? 'The other end' : 'One end' }]
+				: [{ keys: ['Drag'], label: 'Adjust an end' }];
 		const shift = (label: string) => [{ keys: ['Shift'], label }];
+		if (dragTarget?.type === 'turn') return shift(`Snap to ${TURN_STEP}°`);
+		if (editor.pickedPictures.some((p) => p.locked))
+			return [{ keys: ['Double-click'], label: 'Select it again while it is locked' }];
+		if (editor.selectedPictures.size)
+			return dragTarget
+				? []
+				: [
+						...(editor.heldPicture() ? [{ keys: ['Drag outside a corner'], label: 'Rotate' }] : []),
+						{ keys: ['Shift-click'], label: 'Add to the selection' }
+					];
 		if (taperDrag) return shift('Set back every road');
 		if (offsetDrag) return shift('Snap to lanes and edges');
 		if (dragTarget && dragDistance > 0) {
@@ -813,6 +947,9 @@ export function setupSelectMode(editor: Editor): ModeHandlers {
 	const cleanup = () => {
 		if (moving()) settle(onto);
 		letGo();
+		scene.setCursor();
+		editor.stopMeasuring();
+		editor.setHoveredPicture(null);
 		editor.setHoveredNode(null);
 		editor.setHoveredSegment(null);
 		editor.setHoveredCrosswalk(null);

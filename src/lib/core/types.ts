@@ -117,9 +117,30 @@ export interface SegmentData {
 	offsetEnd?: number;
 }
 
+// A picture laid on the ground to draw over. The image itself is kept
+// in this browser (shelf.ts), under the key `image`.
+export interface PictureData {
+	id: string;
+	image: string;
+	// Its middle and its width, in metres.
+	x: number;
+	y: number;
+	width: number;
+	// Width over height.
+	aspect: number;
+	// Degrees clockwise from north up. Absent is 0.
+	angle?: number;
+	opacity: number;
+	// Shown over the roads instead of under them.
+	over?: boolean;
+	// Stays as it lies: clicks and drags go through it.
+	locked?: boolean;
+}
+
 export interface GraphData {
 	nodes: NodeData[];
 	segments: SegmentData[];
+	pictures?: PictureData[];
 }
 
 export interface CameraState {

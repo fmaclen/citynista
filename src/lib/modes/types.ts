@@ -9,6 +9,10 @@ export interface ModeHandlers {
 	refresh?: () => void;
 	adjustElevation?: (delta: number) => void;
 	hints?: () => Hint[];
+	// Where the road or ring under way was started, for another draw style to take
+	// up from there.
+	began?: () => { x: number; y: number } | null;
+	begin?: (at: { x: number; y: number }) => void;
 	cleanup?: () => void;
 }
 

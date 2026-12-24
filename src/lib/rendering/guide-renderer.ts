@@ -15,7 +15,7 @@ export function frameHooks(): FrameHooks {
 	return new Set();
 }
 
-function dashes(lines: Point[][], wpp: number, grow: number, heights: number[]) {
+function dashes(lines: Point[][], wpp: number, grow: number, heights: number[], y: number) {
 	const positions: number[] = [];
 	const half = (WIDTH_PX / 2 + grow) * wpp;
 	const period = (DASH_PX + GAP_PX) * wpp;
@@ -42,7 +42,7 @@ function dashes(lines: Point[][], wpp: number, grow: number, heights: number[]) 
 					[p.x + n.x, p.y + n.y]
 				];
 				for (const i of [0, 1, 2, 0, 2, 3])
-					positions.push(c[i][0], Y + (heights[index] ?? 0), c[i][1]);
+					positions.push(c[i][0], y + (heights[index] ?? 0), c[i][1]);
 			}
 			along += length;
 		}
@@ -68,7 +68,8 @@ export class GuideRenderer {
 		scene: THREE.Object3D,
 		beforeFrame: FrameHooks,
 		private outlineWidth = HANDLE_OUTLINE_PX,
-		private opacity = 1
+		private opacity = 1,
+		private y = Y
 	) {
 		this.scene = scene;
 		this.beforeFrame = beforeFrame;
@@ -95,7 +96,7 @@ export class GuideRenderer {
 			[this.fill, 0]
 		] as const) {
 			mesh.geometry.dispose();
-			mesh.geometry = dashes(this.lines, wpp, grow, this.heights);
+			mesh.geometry = dashes(this.lines, wpp, grow, this.heights, this.y);
 		}
 	}
 

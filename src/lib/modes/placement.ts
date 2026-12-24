@@ -13,6 +13,13 @@ export function originAt(node: Pt, visible: Pt, prior?: Pt) {
 	return Math.hypot(x, y) > 1e-7 ? { x, y } : undefined;
 }
 
+// A plain click on the map at a point, to take up a road started in another style.
+export function clickAt(editor: Editor, { x, y }: Pt) {
+	const at = editor.sceneManager.worldToScreen(x, y);
+	// Not a real event, which would round it to a pixel.
+	return { button: 0, clientX: at.x, clientY: at.y } as MouseEvent;
+}
+
 export interface RoadEdit {
 	points: Pt[];
 	reach: number;

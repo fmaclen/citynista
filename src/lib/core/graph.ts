@@ -2,7 +2,7 @@ import { Anchors, drop } from './anchors';
 import { mapJunction } from './junction-data';
 import { cloneLanes, getTotalWidth, serializeLanes } from './lane-template';
 import { carries } from './lane-types';
-import type { GraphData, IdentifiedLane, Lane, NodeData, SegmentData } from './types';
+import type { GraphData, IdentifiedLane, Lane, NodeData, PictureData, SegmentData } from './types';
 
 export interface Node extends NodeData {
 	readonly id: string;
@@ -93,6 +93,7 @@ export class Graph {
 	private readonly segmentIndex = new Map<string, Segment>();
 	readonly nodes: ReadonlyMap<string, Node> = this.nodeIndex;
 	readonly segments: ReadonlyMap<string, Segment> = this.segmentIndex;
+	readonly pictures = new Map<string, PictureData>();
 	anchors = new Anchors(this);
 	private nextNode = 0;
 	private nextSegment = 0;
@@ -223,6 +224,7 @@ export class Graph {
 	clear() {
 		this.nodeIndex.clear();
 		this.segmentIndex.clear();
+		this.pictures.clear();
 		this.anchors = new Anchors(this);
 		this.nextNode = this.nextSegment = 0;
 	}
@@ -230,7 +232,8 @@ export class Graph {
 	toJSON(): GraphData {
 		return {
 			nodes: Array.from(this.nodes.values(), nodeData),
-			segments: Array.from(this.segments.values(), segmentData)
+			segments: Array.from(this.segments.values(), segmentData),
+			...(this.pictures.size && { pictures: Array.from(this.pictures.values(), (p) => ({ ...p })) })
 		};
 	}
 
@@ -266,6 +269,7 @@ export class Graph {
 			segments = new Map(this.segments);
 		const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
 		this.clear();
+		for (const picture of data.pictures ?? []) this.pictures.set(picture.id, { ...picture });
 		for (const node of data.nodes) {
 			const known = nodes.get(node.id);
 			if (known && same(nodeData(known), node)) this.placeNode(known);

@@ -15,7 +15,7 @@ import { ENDPOINT_EXCLUSION, splitSegment } from '../core/crossings';
 import { segmentEnds } from '../core/attach';
 import { circleIntersections, curveOf } from '../geometry/alignment';
 import { drawIndex } from './draw-index';
-import { commitEdit, originAt, type RoadEdit } from './placement';
+import { clickAt, commitEdit, originAt, type RoadEdit } from './placement';
 import { nodeHitAt } from './picking';
 import type { Mode } from '../core/lane-types';
 import { metres } from '../core/measure';
@@ -40,6 +40,7 @@ interface RingPoint {
 
 export function setupCircleMode(editor: Editor): ModeHandlers {
 	let centre: Pt | null = null;
+	let clicked: Pt | null = null;
 	let clockwise = false;
 	let height = 0;
 	let explicitHeight = false;
@@ -284,6 +285,7 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 
 		if (!centre) {
 			centre = centreAt(world.x, world.z).at;
+			clicked = lastWorld;
 			updatePreview(world.x, world.z);
 			return;
 		}
@@ -338,6 +340,11 @@ export function setupCircleMode(editor: Editor): ModeHandlers {
 				: [];
 
 	return {
+		began: () => (centre ? clicked : null),
+		begin(at) {
+			onMouseDown(clickAt(editor, at));
+			refresh();
+		},
 		adjustElevation(delta) {
 			height = Math.max(0, height + delta);
 			explicitHeight = true;
