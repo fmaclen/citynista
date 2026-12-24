@@ -12,6 +12,6 @@ The site is 100% static: `bun run build` writes it to `build/`, and nothing runs
 
 ## Domain
 
-- `www.citynista.com` is primary and `citynista.com` redirects to it. Never change the primary address: visitors' cities are saved in their browser under `https://www.citynista.com`, so on any other address they would seem to disappear.
-- Both still point at Vercel (project `citynista`, team `maudeo`) until the domain is moved to Pages.
-- DNS is on Cloudflare.
+- `www.citynista.com` is primary. Never change it: visitors' cities are saved in their browser under `https://www.citynista.com`, so on any other address they would seem to disappear.
+- DNS is on Cloudflare. A Redirect Rule on the zone sends `citynista.com` to `www` with a 308, keeping the path and query.
+- The zone also sends `Strict-Transport-Security` (HSTS), and a Cache Rule gives `/_app/immutable/*` a one-year browser cache, since those file names change with their content. Always Use HTTPS is on. Browser Cache TTL respects the headers Pages sends, and Email Address Obfuscation is off so Cloudflare serves the page as built.
