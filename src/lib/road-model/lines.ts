@@ -48,7 +48,7 @@ export function linesAcross<S extends Slot>(
 	// Where paths that cross each other overlap, nothing is painted between
 	// any of the paths overlapping there.
 	const crossing = new Set<S>();
-	for (let i = 0; swap && i < slots.length; ) {
+	for (let i = 0; swap && i < slots.length;) {
 		let j = i;
 		while (j + 1 < slots.length && slots[j + 1].lo - slots[j].hi < -SHARED) j++;
 		const group = slots.slice(i, j + 1);
@@ -443,16 +443,14 @@ export function pathLines(
 		return { d: k * step, marks, lo: row.lo, across: row.across };
 	});
 	// However short the node, its lines join the roads' either side.
-	return chainLines(stations, Math.min(1, step * STATIONS * 0.5)).map(
-		(line): Mark => ({
-			colour: line.mark.colour,
-			dashed: line.mark.dashed,
-			pts: line.d.map((d, i) => {
-				const s = stations[Math.round(d / step)];
-				return line.marks[i].p ?? offsetPoint(s.lo, s.across, line.o[i]);
-			})
+	return chainLines(stations, Math.min(1, step * STATIONS * 0.5)).map((line): Mark => ({
+		colour: line.mark.colour,
+		dashed: line.mark.dashed,
+		pts: line.d.map((d, i) => {
+			const s = stations[Math.round(d / step)];
+			return line.marks[i].p ?? offsetPoint(s.lo, s.across, line.o[i]);
 		})
-	);
+	}));
 }
 
 // A seam laps this far over the two paths it lies between.

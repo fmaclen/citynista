@@ -151,7 +151,7 @@ function lastOver(arm: Arm, own: Body, over: (d: number) => boolean, from: numbe
 	const length = arm.curve.length;
 	const node = arm.end === 'start' ? arm.curve.a : arm.curve.b;
 	let last = -1;
-	for (let d = from; d < length; ) {
+	for (let d = from; d < length;) {
 		if (over(d)) last = d;
 		const p = frameAt(own.line, arm.end === 'start' ? d : length - d).p;
 		d += Math.max(1, Math.hypot(p.x - node.x, p.y - node.y) - near);

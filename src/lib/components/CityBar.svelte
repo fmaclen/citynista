@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { getEditorContext } from '$lib/editor.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import * as Dialog from '$lib/components/ui/dialog';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Input } from '#lib/components/ui/input/index.ts';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Check, ChevronDown, Copy, Pencil, Plus, Save, Trash2 } from '@lucide/svelte';
-	import { EXAMPLES } from '$lib/core/city-store';
+	import { EXAMPLES } from '#lib/core/city-store.ts';
 
 	const editor = getEditorContext();
 
@@ -84,7 +84,7 @@
 				class="h-8 w-52 rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 				aria-label="City name"
 				bind:value={draft}
-				use:focusAndSelect
+				{@attach focusAndSelect}
 				onblur={commitRename}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') {
@@ -205,9 +205,9 @@
 		/>
 		<Dialog.Footer>
 			{#if newFailed && editor.saveError}
-				<span class="self-center text-sm text-muted-foreground" role="alert"
-					>{editor.saveError}</span
-				>
+				<span class="self-center text-sm text-muted-foreground" role="alert">
+					{editor.saveError}
+				</span>
 			{/if}
 			<Button onclick={create} disabled={!newName.trim()}>Create</Button>
 		</Dialog.Footer>
@@ -235,9 +235,9 @@
 		/>
 		<Dialog.Footer>
 			{#if saveFailed && editor.saveError}
-				<span class="self-center text-sm text-muted-foreground" role="alert"
-					>{editor.saveError}</span
-				>
+				<span class="self-center text-sm text-muted-foreground" role="alert">
+					{editor.saveError}
+				</span>
 			{/if}
 			<Button onclick={saveAs} disabled={!saveName.trim()}>Save</Button>
 		</Dialog.Footer>

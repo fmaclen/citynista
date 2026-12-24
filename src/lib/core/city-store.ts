@@ -55,7 +55,7 @@ export class CityStore {
 	}
 
 	load(id: string): CityRecord | null {
-		let city: StoredCity | null = null;
+		let city: StoredCity | null;
 		try {
 			city = JSON.parse(localStorage.getItem(cityKey(id)) ?? 'null');
 		} catch {

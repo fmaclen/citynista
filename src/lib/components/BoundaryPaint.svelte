@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { Select as Primitive } from 'bits-ui';
-	import * as Select from '$lib/components/ui/select';
-	import { getEditorContext } from '$lib/editor.svelte';
-	import { setBoundaryPaint } from '$lib/core/lane-template';
-	import type { LanePaint } from '$lib/core/types';
+	import * as Select from '#lib/components/ui/select/index.ts';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
+	import { setBoundaryPaint } from '#lib/core/lane-template.ts';
+	import type { LanePaint } from '#lib/core/types.ts';
 
 	type Mark = { colour: 'white' | 'yellow'; dashed: boolean };
 	let {

@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { setEditorContext } from '$lib/editor.svelte';
-	import EditorToolbar from '$lib/components/EditorToolbar.svelte';
-	import CityBar from '$lib/components/CityBar.svelte';
-	import FpsCounter from '$lib/components/FpsCounter.svelte';
-	import LaneEditor from '$lib/components/LaneEditor.svelte';
-	import ControlBadges from '$lib/components/ControlBadges.svelte';
-	import PicturePanel from '$lib/components/PicturePanel.svelte';
-	import Readout from '$lib/components/Readout.svelte';
+	import { setEditorContext } from '#lib/editor.svelte.ts';
+	import EditorToolbar from '#lib/components/EditorToolbar.svelte';
+	import CityBar from '#lib/components/CityBar.svelte';
+	import FpsCounter from '#lib/components/FpsCounter.svelte';
+	import LaneEditor from '#lib/components/LaneEditor.svelte';
+	import ControlBadges from '#lib/components/ControlBadges.svelte';
+	import PicturePanel from '#lib/components/PicturePanel.svelte';
+	import Readout from '#lib/components/Readout.svelte';
 	import { untrack } from 'svelte';
-	import { takeWork } from '$lib/road-model/work';
+	import { takeWork } from '#lib/road-model/work.ts';
 
 	let containerElement: HTMLDivElement;
 	const editor = setEditorContext();

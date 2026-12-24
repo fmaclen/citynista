@@ -102,7 +102,10 @@ test('a crosswalk’s control stops each approaching lane short of it', () => {
 		const signs = road.signs ?? [];
 		const kind = control === 'yield' ? 'yield' : 'stop';
 		expect(signs.map((s) => s.kind)).toEqual([kind, kind]);
-		const spans = crossSection(scene.place.roads.find((r) => r.id === 'street')!, 50);
+		const spans = crossSection(
+			scene.place.roads.find((r) => r.id === 'street')!,
+			50
+		);
 		const travel = spans.filter((s) => s.lane.role === 'vehicle').map((s) => s.lane.id);
 		expect(signs.flatMap((s) => ('lanes' in s ? s.lanes.map((l) => l.lane) : [])).sort()).toEqual(
 			travel.sort()

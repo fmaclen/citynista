@@ -34,9 +34,7 @@ jobs:
 
   browser:
     name: Browser tests
-    # Playwright 1.56 cannot install Chromium on Ubuntu 26.04, which
-    # ubuntu-latest now is. Move this on when Playwright is upgraded.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     # The same tests on three machines at once: drawing without a graphics card is slow.
     strategy:

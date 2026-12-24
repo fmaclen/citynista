@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { SvelteSet } from 'svelte/reactivity';
-import type { CameraState } from '$lib/core/types';
+import type { CameraState } from '#lib/core/types.ts';
 import { screenSizedMap } from './handle-shapes';
 import { frameHooks } from './guide-renderer';
-import { fromPage } from '$lib/utils';
+import { fromPage } from '#lib/utils.ts';
 
 const WORLD_SIZE = 5000;
 // How deep the slab sits below the ground surface — only visible once the camera

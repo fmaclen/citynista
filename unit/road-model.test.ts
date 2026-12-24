@@ -1449,9 +1449,12 @@ function twoCrossings(first: number, second: number) {
 		{ id: 'l1', role: 'vehicle', material: 'asphalt', width: 3.5, direction: 'forward' },
 		{ id: 'w1', role: 'pedestrian', material: 'concrete', width: 2, direction: 'bidirectional' }
 	];
-	const crossings = [first, second].map(
-		(at): JunctionCrossing => ({ road: 'r', end: 'start', lanes: ['w0', 'w1'], at })
-	);
+	const crossings = [first, second].map((at): JunctionCrossing => ({
+		road: 'r',
+		end: 'start',
+		lanes: ['w0', 'w1'],
+		at
+	}));
 	const { scene } = buildModel(
 		graphOf({ a: [0, 0, { crossings }], b: [100, 0] }, [{ id: 'r', from: 'a', to: 'b', lanes }])
 	);
@@ -1510,9 +1513,13 @@ test('every sign at a node names the lanes it is painted across', () => {
 
 test('a hatched median carried past a driveway is not drawn over by the paving beneath it', () => {
 	const lanes = (codes: [string, Lane['role'], Lane['material'], number, Lane['direction']][]) =>
-		codes.map(
-			([id, role, material, width, direction]): Lane => ({ id, role, material, width, direction })
-		);
+		codes.map(([id, role, material, width, direction]): Lane => ({
+			id,
+			role,
+			material,
+			width,
+			direction
+		}));
 	const street = lanes([
 		['w0', 'pedestrian', 'concrete', 2, 'bidirectional'],
 		['l1', 'vehicle', 'asphalt', 3.5, 'backward'],

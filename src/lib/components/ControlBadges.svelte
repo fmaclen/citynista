@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { getEditorContext } from '$lib/editor.svelte';
-	import { cycleControl } from '$lib/modes/connector';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
+	import { cycleControl } from '#lib/modes/connector.ts';
 
 	const editor = getEditorContext();
 

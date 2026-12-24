@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { getEditorContext } from '$lib/editor.svelte';
-	import { fromPage, press } from '$lib/utils';
-	import { getTotalWidth, laneSwatchColor } from '$lib/core/lane-template';
-	import type { Lane } from '$lib/core/types';
-	import { laneSpans } from '$lib/core/lane-types';
-	import { laneLines } from '$lib/road-model/lines';
-	import { COLOURS } from '$lib/rendering/road-palette';
-	import { Button } from '$lib/components/ui/button';
+	import { getEditorContext } from '#lib/editor.svelte.ts';
+	import { fromPage, press } from '#lib/utils.ts';
+	import { getTotalWidth, laneSwatchColor } from '#lib/core/lane-template.ts';
+	import type { Lane } from '#lib/core/types.ts';
+	import { laneSpans } from '#lib/core/lane-types.ts';
+	import { laneLines } from '#lib/road-model/lines.ts';
+	import { COLOURS } from '#lib/rendering/road-palette.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Circle,
 		Combine,
@@ -22,8 +22,8 @@
 		Undo2,
 		Tractor
 	} from '@lucide/svelte';
-	import type { DrawStyle } from '$lib/modes/types';
-	import { addPictures } from '$lib/pictures';
+	import type { DrawStyle } from '#lib/modes/types.ts';
+	import { addPictures } from '#lib/pictures.ts';
 	import KeyHints from './KeyHints.svelte';
 
 	const editor = getEditorContext();
@@ -150,9 +150,10 @@
 		onwheel={onWheel}
 	>
 		{#each editor.hotbar as brush, i (i)}
-			{@const active =
-				(editor.mode === 'draw' || editor.mode === 'circle') && editor.activeSlot === i}
-			{@const holding = editor.pickableLanes !== null}
+			{const active = $derived(
+				(editor.mode === 'draw' || editor.mode === 'circle') && editor.activeSlot === i
+			)}
+			{const holding = $derived(editor.pickableLanes !== null)}
 			<button
 				class="relative h-10 w-10 shrink-0 overflow-hidden rounded-md border-2 transition-colors {active
 					? 'border-foreground'

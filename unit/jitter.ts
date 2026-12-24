@@ -290,7 +290,7 @@ for (const [name, skip] of Object.entries(WALKS)) {
 		const merged = (scene: Drawing) => !scene.place.roads.some((r) => r.id === link.id);
 		const out: number[] = [];
 		let past = -1;
-		for (let d = 0; past < PAST_MERGE; ) {
+		for (let d = 0; past < PAST_MERGE;) {
 			d += span - d > 15 ? 2 : 0.5;
 			if (d >= span) break;
 			const scene = at(d);

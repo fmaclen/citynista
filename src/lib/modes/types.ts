@@ -25,14 +25,7 @@ export interface Hint {
 // 'connector' and 'place' are transient editing modes; they are not toolbar
 // modes.
 export type Mode =
-	| 'draw'
-	| 'circle'
-	| 'select'
-	| 'bulldoze'
-	| 'split'
-	| 'crosswalk'
-	| 'connector'
-	| 'place';
+	'draw' | 'circle' | 'select' | 'bulldoze' | 'split' | 'crosswalk' | 'connector' | 'place';
 
 export const DRAW_STYLES = ['straight', 'curve', 'circle'] as const;
 export type DrawStyle = (typeof DRAW_STYLES)[number];
