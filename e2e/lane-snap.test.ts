@@ -74,41 +74,6 @@ test.describe('Drawing onto the lanes of a road', () => {
 		expect(end.y).toBeCloseTo(-1.75, 1);
 	});
 
-	test("an entry and an exit both pressed on the middle of a street's end part onto its two lanes", async ({
-		page
-	}, testInfo) => {
-		await open(page, {
-			nodes: [
-				{ id: 'a', x: 0, y: 0 },
-				{ id: 'b', x: 70, y: 0 }
-			],
-			segments: [
-				{
-					id: 'host',
-					startNodeId: 'a',
-					endNodeId: 'b',
-					lanes: createLanesFrom('street').map((l, i) => ({ ...l, id: `h${i}` }))
-				}
-			]
-		});
-		for (const y of [-9, 9]) {
-			await click(page, at(0, 0));
-			await hover(page, at(-24, y));
-			expect(await joined(page)).toEqual([{ id: 'host', lanes: [y < 0 ? 'h1' : 'h2'] }]);
-			await click(page, at(-24, y));
-			await page.keyboard.press('Escape');
-		}
-		await page.screenshot({ path: testInfo.outputPath('entry-and-exit.png') });
-		const data = await liveGraph(page);
-		expect(added(data)).toHaveLength(2);
-		// One runs with each lane of the street.
-		const ways = added(data).map((road) => {
-			const out = road.startNodeId === 'a';
-			return (road.lanes[0].direction === 'forward') === out;
-		});
-		expect(ways.sort()).toEqual([false, true]);
-	});
-
 	test('a road drawn onto a lane from either end is the same road, its traffic run by the lane', async ({
 		page
 	}, testInfo) => {

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { MATERIAL_COLOR } from '$lib/core/lane-types';
 	import { Select as Primitive } from 'bits-ui';
 	import * as Select from '$lib/components/ui/select';
 	import { getEditorContext } from '$lib/editor.svelte';
@@ -93,8 +92,7 @@
 		{#each choices as choice (choice.value)}
 			<Select.Item value={choice.value} label={choice.label}>
 				<span
-					class="flex h-5 w-14 items-center justify-center overflow-hidden rounded-sm"
-					style:background-color={MATERIAL_COLOR.asphalt}
+					class="flex h-5 w-14 items-center justify-center overflow-hidden rounded-sm bg-[#3D3D3D]"
 				>
 					{@render stripe(style(choice.value, automatic))}
 				</span>

@@ -8,7 +8,6 @@ import {
 	LessEqualDepth,
 	Mesh,
 	MeshBasicMaterial,
-	MeshLambertMaterial,
 	Raycaster,
 	Scene,
 	Vector3
@@ -20,12 +19,10 @@ import type { Lane } from '../src/lib/core/types';
 import { crossesItself, ribbonOf, signedArea } from '../src/lib/road-model/geometry';
 import type { Drawing } from '../src/lib/road-model/drawing';
 import {
-	CURB,
 	LAYERS,
 	layerOf,
 	paintOf,
 	signShapes,
-	slabEdges,
 	trianglesOf
 } from '../src/lib/rendering/road-meshes';
 import { COLOURS } from '../src/lib/rendering/road-palette';
@@ -328,7 +325,7 @@ test('moving one street rewrites its own part of the flat map and nothing else',
 test('the flat map keeps every street as it outgrows its first buffers', () => {
 	const flat = new Scene();
 	const layers = new FlatLayers(flat);
-	const material = new MeshLambertMaterial();
+	const material = new MeshBasicMaterial();
 	const strip = (x: number, triangles: number) =>
 		Float32Array.from({ length: triangles * 9 }, (_, i) => (i % 3 === 0 ? x : 0));
 	const put = (id: number, triangles: number) =>
@@ -379,31 +376,6 @@ test('the signal bars at both crossovers follow the asphalt on each sloping appr
 	renderer.destroy();
 });
 
-test('every corner of a painted line knows it lies on the edge of that line, on the flat and on a slope', () => {
-	const three = new Scene();
-	const renderer = new RoadRenderer(three);
-	renderer.update(liveShape(neighbourhood()));
-	// How far corners lie from the middle of their line, in halves of its width.
-	const off = { flat: [] as number[], sloping: [] as number[] };
-	three.traverse((o) => {
-		if (!(o instanceof Mesh)) return;
-		const [position, stroke] = ['position', 'stroke'].map((name) => o.geometry.getAttribute(name));
-		if (!stroke) return;
-		for (let i = 0; i < stroke.count; i++) {
-			const [x, y, z] = [stroke.getX(i), stroke.getY(i), stroke.getZ(i)];
-			if (x || y)
-				off[o instanceof BatchedMesh ? 'flat' : 'sloping'].push(
-					Math.abs(x * position.getX(i) + y * position.getZ(i) + z)
-				);
-		}
-	});
-	const most = (list: number[]) => list.reduce((a, b) => Math.max(a, b));
-	expect(most(off.flat.map((d) => Math.abs(d - 1)))).toBeLessThan(0.01);
-	// Cutting a line up to follow a slope adds corners inside it, never outside.
-	expect(most(off.sloping)).toBeCloseTo(1, 2);
-	renderer.destroy();
-});
-
 test('a flat preview respects an existing bridge without its pavement masking its own paint', () => {
 	const three = new Scene();
 	new RoadRenderer(three, { opacity: 0.45, lift: 0.06 }).update(liveShape(readScene('setbacks')));
@@ -421,39 +393,19 @@ test('a flat preview respects an existing bridge without its pavement masking it
 	}
 });
 
-test('the roadway paints first in one plane, then the curbs, then the slabs above them', () => {
+test('the renderer paints every layer in one plane, bottom layer first', () => {
 	const three = new Scene();
 	new RoadRenderer(three).update(liveShape(readScene('setbacks')));
-	const meshes: Mesh<BufferGeometry, MeshLambertMaterial>[] = [];
+	const meshes: Mesh<BufferGeometry, MeshBasicMaterial>[] = [];
 	three.traverse((o) => {
 		if (o instanceof Mesh) meshes.push(o);
 	});
-	expect(meshes.every((m) => m.renderOrder < 0)).toBe(true);
-	const top = (m: Mesh) => {
-		m.geometry.computeBoundingBox();
-		return m.position.y + m.geometry.boundingBox!.max.y;
-	};
-	const faces = meshes.filter((m) => m.material.depthFunc === LessEqualDepth);
-	const flat = meshes.filter((m) => m.material.depthFunc === AlwaysDepth);
-	const [road, slab] = [...new Set(flat.map(top))].sort((a, b) => a - b);
-	expect(new Set(flat.map(top)).size).toBe(2);
-	expect(slab - road).toBeCloseTo(CURB);
-	expect(faces.length).toBeGreaterThan(0);
-	for (const m of faces) expect(top(m)).toBeCloseTo(slab);
-	const orders = (list: Mesh[]) => list.map((m) => m.renderOrder);
-	const on = (height: number) => flat.filter((m) => top(m) === height);
-	expect(Math.max(...orders(on(road)))).toBeLessThan(Math.min(...orders(faces)));
-	expect(Math.max(...orders(faces))).toBeLessThan(Math.min(...orders(on(slab))));
-	const paint = (colour: string) => orders(on(road).filter((m) => m.material.name === colour));
-	expect(Math.max(...paint(COLOURS.asphalt))).toBeLessThan(Math.min(...paint(COLOURS.white)));
-	expect(new Set(on(slab).map((m) => m.material.name))).toContain(COLOURS.concrete);
-});
-
-test('a curb stands along the roadway and stops where a road meets its junction', () => {
-	const slab = road();
-	const edges = slabEdges(slab);
-	const lengthwise = edges.filter(({ a, b }) => a.y === b.y);
-	expect(edges).toEqual(lengthwise);
-	expect(new Set(edges.map(({ a }) => a.y))).toEqual(new Set([1.75, 3.75]));
-	for (const { a, inA } of edges) expect(Math.sign(inA.y - a.y)).toBe(a.y === 1.75 ? 1 : -1);
+	const orders = (colour: string) =>
+		meshes
+			.filter((m) => `#${m.material.color.getHexString()}` === colour)
+			.map((m) => m.renderOrder);
+	expect(new Set(meshes.map((m) => m.getWorldPosition(new Vector3()).y)).size).toBe(1);
+	expect(meshes.every((m) => m.material.depthFunc === AlwaysDepth && m.renderOrder < 0)).toBe(true);
+	expect(Math.max(...orders(COLOURS.concrete))).toBeLessThan(Math.min(...orders(COLOURS.asphalt)));
+	expect(Math.max(...orders(COLOURS.asphalt))).toBeLessThan(Math.min(...orders(COLOURS.white)));
 });

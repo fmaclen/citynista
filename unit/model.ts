@@ -20,6 +20,26 @@ export function example(name: string): GraphData {
 
 export const neighbourhood = () => example('neighbourhood');
 
+// Nine neighbourhoods side by side: about 3,000 roads. At half their size, the
+// junctions crowd each other as they do in a real town.
+export function largeTown(): GraphData {
+	const block = JSON.stringify(neighbourhood());
+	const town: GraphData = { nodes: [], segments: [] };
+	for (let i = 0; i < 9; i++) {
+		const [dx, dy] = [750 * (i % 3), 750 * Math.floor(i / 3)];
+		const { nodes, segments }: GraphData = JSON.parse(
+			block.replace(/(node|segment)-(\d+)/g, (_, kind, n) => `${kind}-${1000 * i + Number(n)}`)
+		);
+		for (const node of nodes) town.nodes.push({ ...node, x: node.x / 2 + dx, y: node.y / 2 + dy });
+		for (const segment of segments) {
+			if (segment.controlX !== undefined) segment.controlX = segment.controlX / 2 + dx;
+			if (segment.controlY !== undefined) segment.controlY = segment.controlY / 2 + dy;
+			town.segments.push(segment);
+		}
+	}
+	return town;
+}
+
 export function liveShape(data: GraphData) {
 	const graph = new Graph();
 	graph.fromJSON(data);

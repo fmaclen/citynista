@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import type { Editor } from '../editor.svelte';
 import { Graph, type Segment } from '../core/graph';
 import { applyEdit, preparePreview, type RoadEdit } from './placement';
-import { CURB } from '../rendering/road-meshes';
 import { RoadRenderer } from '../rendering/road-renderer';
 import { DANGER_COLOR, HOVER_COLOR, SELECT_COLOR } from '../rendering/editor-palette';
 import { nodeRingGeometry } from '../rendering/node-renderer';
@@ -12,9 +11,8 @@ import { getTotalWidth } from '../core/lane-template';
 import { segmentEnds } from '../core/attach';
 import { overlapsRoad, tightTurnAt, watchGrades } from '../core/crossings';
 
-const GHOST_OPACITY = 0.65;
-// Above the curbs of the streets it crosses.
-const GHOST_ELEVATION = CURB + 0.04;
+const GHOST_OPACITY = 0.45;
+const GHOST_ELEVATION = 0.06;
 const CURSOR_Y = 0.3;
 const ARROW_Y = 0.32;
 const ARROW_ORDER = 8;

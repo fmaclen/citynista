@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { SvelteSet } from 'svelte/reactivity';
 import type { CameraState } from '$lib/core/types';
 import { screenSizedMap } from './handle-shapes';
-import { Ground } from './ground';
-import { pixel, SUN } from './materials';
-import { SCENE } from './road-palette';
 import { frameHooks } from './guide-renderer';
 import { fromPage } from '$lib/utils';
 
-const WORLD_SIZE = 7200;
+const WORLD_SIZE = 5000;
+// How deep the slab sits below the ground surface — only visible once the camera
+// can tilt, but it gives the world a solid edge instead of a paper-thin plane.
+const GROUND_DEPTH = 200;
+const GROUND_COLOR = 0x52a06b;
+const SOIL_COLOR = 0x5c4a37;
 export const GRID_SUB = 10;
 const GRID_MAIN = 50;
 const GRID_COLOR = 0xffffff;
@@ -87,8 +89,6 @@ export class SceneManager {
 	private lastMoveTime = 0;
 	// Test/deep-link mode (?topdown) snaps instantly instead of easing.
 	private instantCamera = false;
-	// A view opened from a link is never saved over the city's own.
-	private linkedView = false;
 
 	private lastPersisted = '';
 	private lastPersistTime = 0;
@@ -117,18 +117,9 @@ export class SceneManager {
 		this.renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
 		this.renderer.setSize(container.clientWidth, container.clientHeight);
 		this.renderer.setPixelRatio(window.devicePixelRatio);
-		this.measurePixel();
-		// Asking after each shader holds up the first frame until it has compiled.
-		this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
-		this.renderer.shadowMap.enabled = true;
-		this.renderer.shadowMap.type = THREE.PCFShadowMap;
-		this.renderer.shadowMap.autoUpdate = false;
 		container.appendChild(this.renderer.domElement);
 
-		this.scene.background = new THREE.Color(SCENE.sky);
-		this.scene.fog = this.haze;
-		this.createLight();
-		this.ground = new Ground(this.scene, WORLD_SIZE);
+		this.createGround();
 		this.createGrid();
 
 		this.setupEventListeners();
@@ -138,43 +129,14 @@ export class SceneManager {
 		this.animate();
 	}
 
-	readonly ground: Ground;
-	// The far ground fades into the sky, so the map has depth instead of an edge.
-	private haze = new THREE.Fog(SCENE.sky);
-	private sun = new THREE.DirectionalLight(0xfff1de, 2.4);
-
-	private createLight() {
-		this.scene.add(new THREE.HemisphereLight(0xe6eeff, 0xc2b7a2, 1.65));
-		this.sun.castShadow = true;
-		// About two shadow pixels for each one on screen, up to 4096.
-		const { height } = this.renderer.domElement;
-		this.sun.shadow.mapSize.setScalar(height > 1100 ? 4096 : 2048);
-		this.sun.shadow.radius = 2.5;
-		this.scene.add(this.sun, this.sun.target);
-	}
-
-	// One shadow map follows the view. It moves in steps, so panning and zooming
-	// reuse the last one and its edges hold still on the ground.
-	private aimSun() {
-		const reach = 1.25 ** Math.ceil(Math.log(1.3 * this.getFrustumWidth()) / Math.log(1.25));
-		const step = reach / 5;
-		const x = Math.round(this.targetX / step) * step,
-			z = Math.round(this.targetZ / step) * step;
-		const { shadow, target, position } = this.sun;
-		const { camera } = shadow;
-		if (camera.right === reach && target.position.x === x && target.position.z === z) return false;
-		camera.left = camera.bottom = -reach;
-		camera.right = camera.top = reach;
-		const away = 2 * reach + 200;
-		camera.near = away - reach - 60;
-		camera.far = away + reach + 60;
-		camera.updateProjectionMatrix();
-		shadow.normalBias = (3 * reach) / shadow.mapSize.x;
-		// Upright faces lie almost along the light. Lift them clear of their own shadow.
-		shadow.bias = -0.0007;
-		target.position.set(x, 0, z);
-		position.copy(target.position).addScaledVector(SUN, away);
-		return true;
+	private createGround() {
+		const geometry = new THREE.BoxGeometry(WORLD_SIZE, GROUND_DEPTH, WORLD_SIZE);
+		const grass = new THREE.MeshBasicMaterial({ color: GROUND_COLOR });
+		const soil = new THREE.MeshBasicMaterial({ color: SOIL_COLOR });
+		const ground = new THREE.Mesh(geometry, [soil, soil, grass, soil, soil, soil]);
+		ground.position.y = -GROUND_DEPTH / 2;
+		ground.name = 'ground';
+		this.scene.add(ground);
 	}
 
 	private grid: THREE.Group | null = null;
@@ -247,8 +209,6 @@ export class SceneManager {
 		// arrives, so the key would stay held and the camera would drift.
 		if (CAMERA_KEYS.has(event.code) && !event.metaKey && !event.ctrlKey) {
 			this.heldKeys.add(event.code);
-			// From here on someone is flying it.
-			this.instantCamera = false;
 		}
 	};
 
@@ -374,7 +334,7 @@ export class SceneManager {
 	// the e2e harness and deep links get a deterministic, linear screen-to-world
 	// mapping with no easing settling time.
 	setTopDown() {
-		this.instantCamera = this.linkedView = true;
+		this.instantCamera = true;
 		this.goalAzimuth = this.azimuth = 0;
 		this.goalPolar = this.polar = MIN_POLAR;
 		this.updateCamera();
@@ -383,7 +343,7 @@ export class SceneManager {
 	// True once ?topdown / the screenshot camera has fixed a deterministic view;
 	// the editor then leaves the camera alone instead of applying a city's saved one.
 	isDeterministicCamera() {
-		return this.linkedView;
+		return this.instantCamera;
 	}
 
 	getCameraState(): CameraState {
@@ -412,12 +372,12 @@ export class SceneManager {
 		});
 	}
 
-	// A fixed view for links and headless screenshots (?cam=x,z,zoom), straight
-	// down unless the link also gives a heading and a tilt in degrees.
-	setScreenshotCamera(targetX: number, targetZ: number, zoom: number, heading = 0, tilt = 0) {
-		this.instantCamera = this.linkedView = true;
-		const [azimuth, polar] = [heading, tilt].map(THREE.MathUtils.degToRad);
-		this.applyCameraState({ zoom, targetX, targetZ, azimuth, polar });
+	// Deterministic top-down view at a fixed target/zoom for headless screenshots
+	// (?cam=x,z,zoom). instantCamera disables easing and persistence, so the shot
+	// never writes a camera back over the city.
+	setScreenshotCamera(targetX: number, targetZ: number, zoom: number) {
+		this.instantCamera = true;
+		this.applyCameraState({ zoom, targetX, targetZ, azimuth: 0, polar: MIN_POLAR });
 		this.updateCamera();
 	}
 
@@ -431,16 +391,12 @@ export class SceneManager {
 	}
 
 	private maybePersistCamera() {
-		if (this.linkedView) return;
+		// instantCamera = ?topdown / screenshot — deterministic views never persist.
+		if (this.instantCamera) return;
 		const snapshot = JSON.stringify(this.getCameraState());
 		if (snapshot === this.lastPersisted) return;
 		this.lastPersisted = snapshot;
 		this.onCameraPersist?.(this.getCameraState());
-	}
-
-	private measurePixel() {
-		const { height } = this.renderer.domElement;
-		pixel.value = (2 * Math.tan((CAMERA_FOV * Math.PI) / 360)) / height;
 	}
 
 	private handleResize = () => {
@@ -448,7 +404,6 @@ export class SceneManager {
 		const height = this.container.clientHeight;
 
 		this.renderer.setSize(width, height);
-		this.measurePixel();
 		this.camera.aspect = width / height;
 		this.camera.updateProjectionMatrix();
 		this.updateCamera();
@@ -561,8 +516,6 @@ export class SceneManager {
 
 		this.camera.position.set(this.targetX + offsetX, offsetY, this.targetZ + offsetZ);
 		this.camera.lookAt(this.targetX, 0, this.targetZ);
-		this.haze.near = 2.2 * distance;
-		this.haze.far = 9 * distance + 1800;
 	}
 
 	private animate = () => {
@@ -585,15 +538,13 @@ export class SceneManager {
 
 		this.camera.updateMatrix();
 		const moved = !this.lastView.equals(this.camera.matrix);
-		const changed = this.dirty || !!work;
-		if (changed || moved) {
+		if (this.dirty || moved || work) {
 			this.dirty = false;
 			const worldPerPixel = this.worldPerPixel();
 			// Zoom can replace handles. Size the ones this frame will actually draw.
 			for (const hook of this.beforeFrame) hook(worldPerPixel);
 			for (const [object, most] of this.screenSized)
 				object.scale.setScalar(Math.min(worldPerPixel, most));
-			this.renderer.shadowMap.needsUpdate = this.aimSun() || changed;
 			this.renderer.render(this.scene, this.camera);
 			this.frameCount++;
 			if (moved) {
@@ -678,7 +629,6 @@ export class SceneManager {
 		window.removeEventListener('blur', this.handleBlur);
 		window.removeEventListener('mouseup', this.handleWindowMouseUp);
 
-		this.ground.destroy();
 		this.renderer.domElement.remove();
 		this.renderer.dispose();
 

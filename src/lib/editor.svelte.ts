@@ -6,16 +6,8 @@ import { Graph } from './core/graph';
 import { watchGrades } from './core/crossings';
 import { drawIndex } from './modes/draw-index';
 import { CLEARANCE, heightAlong, nodeHeight } from './core/elevation';
-import { CityStore, loadExample, loadScenery } from './core/city-store';
-import type {
-	Brush,
-	CameraState,
-	CityRecord,
-	CitySummary,
-	GraphData,
-	Lane,
-	Scenery
-} from './core/types';
+import { CityStore, loadExample } from './core/city-store';
+import type { Brush, CameraState, CityRecord, CitySummary, GraphData, Lane } from './core/types';
 import {
 	cloneLanes,
 	defaultHotbar,
@@ -42,13 +34,8 @@ import {
 	type PickedCrosswalk
 } from './core/crosswalks';
 import { RoadRenderer } from './rendering/road-renderer';
-import { BuildingRenderer } from './rendering/buildings';
-import { landOf } from './rendering/land';
-import { housesAlong, streets } from './rendering/lots';
-import { SignRenderer } from './rendering/signs';
+import { COLOURS } from './rendering/road-palette';
 import { Unfolding } from './rendering/unfolding';
-import { PavingRenderer } from './rendering/paving';
-import { TreeRenderer, type Land } from './rendering/trees';
 import { SelectionRenderer } from './rendering/selection-renderer';
 import { HandleRenderer } from './rendering/handle-renderer';
 import { GuideRenderer } from './rendering/guide-renderer';
@@ -86,8 +73,6 @@ const CAMERA_MOVED_KEY = 'citynista:camera-moved';
 const HEIGHT_CHANGED_KEY = 'citynista:height-changed';
 const DRAW_STYLE_KEY = 'citynista:draw-style';
 const GRID_KEY = 'citynista:grid';
-const SURROUNDINGS_KEY = 'citynista:surroundings';
-const SETTLE_MS = 250;
 // A city with more streets than this opens a batch at a time.
 const LARGE = 800;
 
@@ -127,8 +112,6 @@ export class Editor {
 	currentCityId = $state('');
 	currentCityName = $state('');
 	currentExampleId = $state<string | null>(null);
-	scenery = $state.raw<Scenery | null>(null);
-	private sceneryId?: string;
 	saveAsOpen = $state(false);
 	dirty = $state(false);
 	saveError = $state<string | null>(null);
@@ -145,19 +128,8 @@ export class Editor {
 	nodeRenderer!: NodeRenderer;
 	crosswalkRenderer!: CrosswalkRenderer;
 	roadRenderer!: RoadRenderer;
-	private buildings!: BuildingRenderer;
-	private trees!: TreeRenderer;
-	private signs!: SignRenderer;
-	private paving!: PavingRenderer;
-	private shore: Pt[][] = [];
-	private settling: ReturnType<typeof setTimeout> | undefined;
 	// The streets of a large city that has just opened, while it is being drawn.
 	private unfolding: Unfolding | null = null;
-	private housed = '';
-	// The land to plant, until the houses on it are up.
-	private plot: (() => Land) | null = null;
-	private growing = 0;
-	surroundings = $state(true);
 	showConnections = $state(false);
 	selectionRenderer!: SelectionRenderer;
 	taperRenderer!: HandleRenderer;
@@ -327,17 +299,7 @@ export class Editor {
 		);
 		this.crosswalkRenderer = new CrosswalkRenderer(scene, this.sceneManager.beforeFrame);
 		this.roadRenderer = new RoadRenderer(scene);
-		this.buildings = new BuildingRenderer(scene);
-		this.trees = new TreeRenderer(scene);
-		this.signs = new SignRenderer(scene);
-		this.sceneManager.beforeFrame.add((worldPerPixel) => {
-			this.trees.detail(this.sceneManager.camera, container.clientHeight);
-			this.signs.detail(worldPerPixel);
-		});
-		this.paving = new PavingRenderer(scene);
-		this.sceneManager.beforeFrame.add(() =>
-			this.trees.detail(this.sceneManager.camera, container.clientHeight)
-		);
+		scene.background = new THREE.Color(COLOURS.ground);
 		this.selectionRenderer = new SelectionRenderer(
 			this.graph,
 			scene,
@@ -366,7 +328,6 @@ export class Editor {
 		this.cameraMoved = localStorage.getItem(CAMERA_MOVED_KEY) === '1';
 		this.heightChanged = localStorage.getItem(HEIGHT_CHANGED_KEY) === '1';
 		this.sceneManager.setGridVisible(this.gridEnabled);
-		if (localStorage.getItem(SURROUNDINGS_KEY) === '0') this.toggleSurroundings();
 		this.setupCanvasEvents();
 		this.setupHistoryKeys();
 		this.setupClipboardKeys();
@@ -639,7 +600,6 @@ export class Editor {
 		this.wrote(stored);
 		this.currentCityId = city.id;
 		this.currentCityName = city.name;
-		void this.showScenery(city.scenery);
 		this.cityCamera = this.readCameraCache(city.id) ?? city.camera;
 		this.cities = this.cityStore.list();
 		this.graph.fromJSON(city.graph);
@@ -660,8 +620,7 @@ export class Editor {
 			id: this.currentCityId,
 			name: this.currentCityName,
 			graph: this.graph.toJSON(),
-			camera: this.cameraForSave(),
-			scenery: this.sceneryId
+			camera: this.cameraForSave()
 		});
 		if (!this.wrote(saved)) return;
 		// Recording the current city can fail on its own (storage full on boot),
@@ -673,12 +632,7 @@ export class Editor {
 	}
 
 	saveAs(name: string) {
-		const city = this.cityStore.create(
-			name,
-			this.graph.toJSON(),
-			this.cameraForSave(),
-			this.sceneryId
-		);
+		const city = this.cityStore.create(name, this.graph.toJSON(), this.cameraForSave());
 		if (!this.wrote(city)) return false;
 		this.saveAsOpen = false;
 		this.cityStore.setCurrentId(city.id);
@@ -746,7 +700,6 @@ export class Editor {
 
 	private showCity(city: CityRecord, camera: CameraState | null) {
 		this.cityCamera = camera;
-		void this.showScenery(city.scenery);
 		// In ?topdown / screenshot mode the camera is fixed deterministically — don't
 		// clobber it with the city's saved view (or the e2e screen coords drift).
 		if (!this.sceneManager.isDeterministicCamera()) {
@@ -757,97 +710,6 @@ export class Editor {
 		this.clearHistory();
 		this.saveError = null;
 		this.cities = this.cityStore.list();
-	}
-
-	private async showScenery(id?: string) {
-		if (id === this.sceneryId) return;
-		this.sceneryId = id;
-		this.scenery = null;
-		const scenery = id ? await loadScenery(id) : null;
-		// Another city may have opened while this one's scenery loaded.
-		if (id !== this.sceneryId) return;
-		this.scenery = scenery;
-		this.shore = this.sceneManager.ground.update(scenery?.water ?? []);
-		this.paving.update(scenery);
-		this.settle();
-	}
-
-	// Stand the houses along the streets and plant round them. A real town brings
-	// its own. Any other is lined with as many as its streets have room for.
-	private settle() {
-		const drawing = this.roadRenderer.scene;
-		if (!drawing || !this.surroundings) return;
-		if (this.sceneryId ? !this.scenery : this.unfolding) return;
-		const houses = this.scenery?.buildings ?? housesAlong(drawing);
-		const housed = this.scenery ? this.sceneryId! : JSON.stringify(houses);
-		if (housed !== this.housed) {
-			this.housed = housed;
-			this.buildings.update(houses, streets(drawing), this.view());
-			this.buildings.makeWay(drawing);
-			this.plot = () => {
-				const built = (p: Pt, margin: number) => this.buildings.covers(p, margin);
-				const { covers } = this.paving;
-				const { beds } = this.buildings;
-				return landOf(houses, built, beds, this.scenery?.parks, this.shore, covers);
-			};
-		}
-		this.grow();
-	}
-
-	// A mapped town goes up from the view outwards, a little each frame. Houses
-	// that follow the streets are replaced all at once.
-	private view() {
-		const { targetX: x, targetZ: y } = this.sceneManager.getCameraState();
-		return this.scenery ? { x, y } : undefined;
-	}
-
-	// The trees come last, when they can tell what they have to grow round.
-	private grow = () => {
-		cancelAnimationFrame(this.growing);
-		const drawing = this.roadRenderer.scene;
-		if (!drawing || !this.surroundings || !this.housed) return;
-		let more = this.buildings.raise(this.view());
-		if (!more && !this.unfolding) {
-			if (this.plot) this.trees.settle(this.plot());
-			this.plot = null;
-			more = this.trees.update(drawing, this.view());
-		}
-		this.sceneManager.invalidate();
-		if (more) this.growing = requestAnimationFrame(this.grow);
-	};
-
-	// Fit the signs, houses and trees to the streets. While they are hidden there
-	// is nothing to do.
-	private surround() {
-		const drawing = this.roadRenderer.scene;
-		if (!drawing || !this.surroundings) return;
-		this.signs.update(drawing);
-		if (this.housed) {
-			this.buildings.makeWay(drawing);
-			this.grow();
-		}
-		this.settleSoon();
-	}
-
-	// Houses give way at once to a road being moved. New ones wait until it has
-	// come to rest.
-	private settleSoon() {
-		clearTimeout(this.settling);
-		this.settling = setTimeout(() => {
-			if (this.pressedOnCanvas) this.settleSoon();
-			else this.settle();
-		}, SETTLE_MS);
-	}
-
-	toggleSurroundings() {
-		this.surroundings = !this.surroundings;
-		for (const { group } of [this.buildings, this.trees, this.signs])
-			group.visible = this.surroundings;
-		remember(SURROUNDINGS_KEY, this.surroundings ? '1' : '0');
-		// The streets may have changed while they were away.
-		this.surround();
-		this.settle();
-		this.sceneManager.invalidate();
 	}
 
 	async openExample(id: string) {
@@ -904,13 +766,18 @@ export class Editor {
 	renderStats() {
 		const { scene, camera, renderer } = this.sceneManager;
 		let meshes = 0;
+		let triangles = 0;
 		scene.traverse((object) => {
-			if (object instanceof THREE.Mesh && object.visible) meshes++;
+			if (!(object instanceof THREE.Mesh) || !object.visible) return;
+			meshes++;
+			const index = object.geometry.index;
+			triangles +=
+				(index ? index.count : (object.geometry.getAttribute('position')?.count ?? 0)) / 3;
 		});
 		let t = performance.now();
 		for (let i = 0; i < 20; i++) renderer.render(scene, camera);
 		const renderMs = (performance.now() - t) / 20;
-		const { calls, triangles } = renderer.info.render;
+		const calls = renderer.info.render.calls;
 		t = performance.now();
 		this.rebuildRoads();
 		const unchangedUpdateMs = performance.now() - t;
@@ -932,7 +799,7 @@ export class Editor {
 		const fullRebuildMs = performance.now() - t;
 		return {
 			meshes,
-			triangles,
+			triangles: Math.round(triangles),
 			calls,
 			renderMs,
 			unchangedUpdateMs,
@@ -946,7 +813,6 @@ export class Editor {
 		this.graphRevision++;
 		this.sceneManager.invalidate();
 		this.roadRenderer.update(this.graph, this.unfolding ?? undefined);
-		this.surround();
 		this.refreshTaperHandles();
 		this.refreshOffsetHandle();
 		this.refreshCrosswalks();
@@ -1458,12 +1324,7 @@ export class Editor {
 		this.clearSelection();
 		this.setHoveredNode(null);
 		this.setHoveredSegment(null);
-		if (!keepDrawing) {
-			this.roadRenderer.clear();
-			this.buildings.update([]);
-			this.trees.clear();
-			this.housed = '';
-		}
+		if (!keepDrawing) this.roadRenderer.clear();
 		this.graph.fromJSON(data);
 		this.dropStaleConnector();
 		this.unfolding = null;
@@ -1506,12 +1367,6 @@ export class Editor {
 		this.crossingRenderer?.dispose();
 		this.connectionRenderer?.dispose();
 		this.roadRenderer?.destroy();
-		clearTimeout(this.settling);
-		cancelAnimationFrame(this.growing);
-		this.buildings?.destroy();
-		this.trees?.destroy();
-		this.signs?.destroy();
-		this.paving?.destroy();
 		this.sceneManager?.dispose();
 	}
 }

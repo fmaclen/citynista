@@ -1,6 +1,6 @@
 import { perimeter, type EndInfo, type LaneEnd, lateral } from './ends';
 import { cubic, curveBetween, dedupe, dist, dot, neg, offsetPoint, TAPER } from './geometry';
-import type { Junction, Pt } from './model';
+import { type Pt } from './model';
 
 export interface Curb {
 	end: EndInfo;
@@ -168,8 +168,7 @@ export function laneEdges(
 export function outlineOf(
 	ends: EndInfo[],
 	sides: [EndInfo[], EndInfo[]] | null = null,
-	counts?: Counts,
-	known: Junction['curbs'] = {}
+	counts?: Counts
 ): Outline {
 	const curbs = curbsOf(ends, counts);
 	const cycle = [...curbs.values()];
@@ -178,10 +177,8 @@ export function outlineOf(
 		const a = cycle[i];
 		const b = cycle[(i + 1) % cycle.length];
 		const first = sides?.[0].includes(a.end);
-		const round = known[`${a.end.key}~${b.end.key}`];
-		const { pts, lead } = round
-			? { pts: [a.leave, ...round, b.arrive], lead: none }
-			: !sides || first === sides[0].includes(b.end)
+		const { pts, lead } =
+			!sides || first === sides[0].includes(b.end)
 				? cornerCurve(a, b)
 				: {
 						pts: first

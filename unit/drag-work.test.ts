@@ -5,7 +5,7 @@ import { Network } from '../src/lib/core/place';
 import { RoadRenderer } from '../src/lib/rendering/road-renderer';
 import { Unfolding } from '../src/lib/rendering/unfolding';
 import { takeWork } from '../src/lib/road-model/work';
-import { buildModel, example, neighbourhood, liveShape, pieces, readScene } from './model';
+import { buildModel, largeTown, liveShape, neighbourhood, pieces, readScene } from './model';
 
 const nudge = (graph: Graph, id: string) => {
 	const node = graph.nodes.get(id)!;
@@ -41,7 +41,7 @@ test.each(Object.entries(CASES))('moving %s leaves distant meshes alone', (_, mo
 });
 
 test('a move in a large town looks only at the streets around it', () => {
-	const graph = liveShape(example('palmetto-bay'));
+	const graph = liveShape(largeTown());
 	const network = new Network();
 	network.update(graph);
 	takeWork();

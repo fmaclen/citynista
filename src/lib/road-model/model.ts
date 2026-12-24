@@ -80,9 +80,6 @@ export interface Junction {
 	sides?: string[];
 	anchors?: Record<string, Pt>;
 	link?: [string[], string[]];
-	// The curb between two ends, by `from~to`, where their road turns back on
-	// itself inside the junction: half a ring, say.
-	curbs?: Record<string, Pt[]>;
 }
 
 // A junction as drawn: one node's, or those of nodes too close together
