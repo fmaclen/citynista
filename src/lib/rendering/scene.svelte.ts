@@ -97,6 +97,7 @@ export class SceneManager {
 	private isPanning = false;
 	private isOrbiting = false;
 	private spaceDown = false;
+	private cursor = 'default';
 	private heldKeys = new SvelteSet<string>();
 	private lastMouseX = 0;
 	private lastMouseY = 0;
@@ -136,6 +137,8 @@ export class SceneManager {
 		const ground = new THREE.Mesh(geometry, [soil, soil, grass, soil, soil, soil]);
 		ground.position.y = -GROUND_DEPTH / 2;
 		ground.name = 'ground';
+		// Down before the pictures laid on it (picture-renderer.ts) and the roads.
+		ground.renderOrder = -50;
 		this.scene.add(ground);
 	}
 
@@ -323,7 +326,14 @@ export class SceneManager {
 		if (this.isOrbiting) canvas.style.cursor = 'move';
 		else if (this.isPanning) canvas.style.cursor = 'grabbing';
 		else if (this.spaceDown) canvas.style.cursor = 'grab';
-		else canvas.style.cursor = 'default';
+		else canvas.style.cursor = this.cursor;
+	}
+
+	// The pointer's shape while the camera is at rest.
+	setCursor(cursor = 'default') {
+		if (cursor === this.cursor) return;
+		this.cursor = cursor;
+		this.updateCursor();
 	}
 
 	isCameraPanning() {
@@ -570,6 +580,11 @@ export class SceneManager {
 		return this.getFrustumWidth() / height;
 	}
 
+	// How large a pixel looks to the camera, one metre away. Shapes that face the
+	// screen without shrinking in the distance are sized by it.
+	readonly pixelAngle = () =>
+		(2 * Math.tan((CAMERA_FOV * Math.PI) / 360)) / (this.container.clientHeight || 1);
+
 	private pointerRay(screenX: number, screenY: number) {
 		const rect = this.renderer.domElement.getBoundingClientRect();
 		const ndcX = ((screenX - rect.left) / rect.width) * 2 - 1;
@@ -604,13 +619,14 @@ export class SceneManager {
 		return { x: this.targetX, z: this.targetZ };
 	}
 
-	worldToScreen(worldX: number, worldZ: number, height = 0): { x: number; y: number } {
+	worldToScreen(worldX: number, worldZ: number, height = 0) {
 		void this.viewRevision;
 		const rect = this.renderer.domElement.getBoundingClientRect();
 		const ndc = new THREE.Vector3(worldX, height, worldZ).project(this.camera);
 		return {
 			x: rect.left + ((ndc.x + 1) / 2) * rect.width,
-			y: rect.top + ((1 - ndc.y) / 2) * rect.height
+			y: rect.top + ((1 - ndc.y) / 2) * rect.height,
+			behind: ndc.z > 1
 		};
 	}
 

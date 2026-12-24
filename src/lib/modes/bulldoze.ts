@@ -1,14 +1,25 @@
 import type { ModeHandlers } from './types';
 import type { Editor } from '../editor.svelte';
+import { pictureAt } from '../core/pictures';
 import { pickAt, roadPoint } from './picking';
 import { createMarquee } from './marquee';
 import { DANGER_COLOR } from '../rendering/editor-palette';
 
+const CLICK_PX = 4;
+
 export function setupBulldozeMode(editor: Editor): ModeHandlers {
 	const marquee = createMarquee(editor, DANGER_COLOR, 0.4);
+	let pressed: { x: number; y: number } | null = null;
+	const under = (event: MouseEvent) =>
+		pictureAt(editor.graph.pictures.values(), editor.pointed(event));
 
 	const demolishSelection = () => {
-		if (!editor.selectedNodes.size && !editor.selectedSegments.size && !editor.selectedCrosswalk)
+		if (
+			!editor.selectedNodes.size &&
+			!editor.selectedSegments.size &&
+			!editor.selectedCrosswalk &&
+			!editor.selectedPictures.size
+		)
 			return;
 		editor.deleteSelected();
 	};
@@ -29,6 +40,7 @@ export function setupBulldozeMode(editor: Editor): ModeHandlers {
 			return;
 		}
 
+		pressed = { x: event.clientX, y: event.clientY };
 		marquee.begin(event.clientX, event.clientY);
 	};
 
@@ -40,7 +52,9 @@ export function setupBulldozeMode(editor: Editor): ModeHandlers {
 
 		const worldPos = roadPoint(editor, event);
 		const { node, crosswalk, segment } = pickAt(editor, worldPos.x, worldPos.z, worldPos.height);
-		return editor.hover(node?.id ?? null, segment?.id ?? null, crosswalk?.key ?? null);
+		const picture = node || crosswalk || segment ? null : under(event);
+		const changed = editor.setHoveredPicture(picture?.id ?? null);
+		return editor.hover(node?.id ?? null, segment?.id ?? null, crosswalk?.key ?? null) || changed;
 	};
 
 	const onMouseUp = (event: MouseEvent) => {
@@ -52,6 +66,11 @@ export function setupBulldozeMode(editor: Editor): ModeHandlers {
 
 		editor.clearSelection();
 		editor.addSelection(contents.nodeIds, contents.segmentIds);
+		// A click takes a picture. Dragging over the roads on it leaves it alone.
+		const still =
+			pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < CLICK_PX;
+		const picture = still ? under(event) : null;
+		if (picture) editor.selectPictures([picture.id]);
 		demolishSelection();
 	};
 

@@ -13,7 +13,7 @@ import { segmentEnds, attachToEdge } from '../core/attach';
 import { ghostCursor, joinMarks, roadGhost, type Arrow, type Join } from './ghost';
 import { endPlaces, placeAt, sidePlaces } from './lane-places';
 import { clearDrawIndex, directionFrom, endpointAt, roadSnapAt } from './picking';
-import { commitEdit, originAt, splitBlocked, type RoadEdit } from './placement';
+import { clickAt, commitEdit, originAt, splitBlocked, type RoadEdit } from './placement';
 
 // Shift snaps the pending direction to 22.5° increments — or exactly onto
 // the tangent of the road being extended when that is closer.
@@ -94,6 +94,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 	let explicitHeight = false;
 	let cursorHeight = height;
 	let startAt: Pt | null = null;
+	let clicked: Pt | null = null;
 
 	// Whether the last road laid in this chain runs forward (one-way only):
 	// the next one carries its traffic on.
@@ -727,6 +728,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			freeStart = freeHeld;
 			startNodeId = anchorIn(editor.graph, target);
 			startAt = target.kind === 'node' || target.kind === 'segment' ? p : null;
+			clicked = p;
 			chainForward = null;
 			chainFree = [];
 			cutForStart = target.kind === 'segment';
@@ -740,6 +742,7 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 			freeStart = false;
 			cutForStart = false;
 			startAt = null;
+			clicked = null;
 			startNodeId = flow && endId && editor.graph.nodes.has(endId) ? endId : null;
 			chained = startNodeId !== null;
 			chainForward = flow?.forward ?? null;
@@ -832,6 +835,18 @@ export function setupDrawMode(editor: Editor): ModeHandlers {
 		propose();
 	};
 	return {
+		began() {
+			const node = startNodeId === null ? undefined : editor.graph.nodes.get(startNodeId);
+			return node ? (clicked ?? nodePoint(editor.graph, node)) : null;
+		},
+		begin(at) {
+			const pointer = editor.drawPointer;
+			const click = clickAt(editor, at);
+			editor.drawPointer = { x: click.clientX, y: click.clientY };
+			onMouseDown(click);
+			editor.drawPointer = pointer;
+			propose();
+		},
 		adjustElevation(delta) {
 			height = cursorHeight = Math.max(0, cursorHeight + delta);
 			explicitHeight = true;

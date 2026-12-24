@@ -1,7 +1,8 @@
 import { nodeData, segmentData } from './core/graph';
 import { nodeHeight } from './core/elevation';
 import type { Editor } from './editor.svelte';
-import type { JunctionData, NodeData, SegmentData } from './core/types';
+import { pastePictures } from './pictures';
+import type { JunctionData, NodeData, PictureData, SegmentData } from './core/types';
 import { mapJunction } from './core/junction-data';
 import { flowAt } from './core/lane-types';
 import { kindOf } from './road-model/connect';
@@ -20,12 +21,18 @@ interface NodeClipboard {
 	junction: JunctionData;
 }
 
-export type Clipboard = SegmentClipboard | NodeClipboard;
+interface PictureClipboard {
+	kind: 'pictures';
+	pictures: PictureData[];
+}
+
+export type Clipboard = SegmentClipboard | NodeClipboard | PictureClipboard;
 
 export function copySelection(editor: Editor): Clipboard | null {
 	if (editor.selectedSegments.size > 0) return copySegments(editor);
 	if (editor.selectedNodes.size === 1) return copyNodeConnections(editor);
-	return null;
+	const pictures = editor.pickedPictures;
+	return pictures.length ? { kind: 'pictures', pictures } : null;
 }
 
 export function copySegments(editor: Editor): SegmentClipboard | null {
@@ -98,6 +105,8 @@ function copyNodeConnections(editor: Editor): NodeClipboard | null {
 }
 
 export function paste(editor: Editor, clipboard: Clipboard) {
+	if (clipboard.kind === 'pictures')
+		return pastePictures(editor, clipboard.pictures, editor.pointed());
 	if (clipboard.kind === 'node') {
 		if (editor.selectedNodes.size === 1 && editor.selectedSegments.size === 0) {
 			pasteNodeConnections(editor, clipboard);

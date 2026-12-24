@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getContext, setContext, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { fromPage } from './utils';
+import { fromPage, pageHasKeyboard } from './utils';
 import { Graph } from './core/graph';
 import { watchGrades } from './core/crossings';
 import { drawIndex } from './modes/draw-index';
@@ -52,6 +52,10 @@ import { setupBulldozeMode } from './modes/bulldoze';
 import { setupSplitMode } from './modes/split';
 import { setupConnectorMode, type ConnectorEndpoint } from './modes/connector';
 import { setupPlaceMode } from './modes/place';
+import { addPictures, imagesIn } from './pictures';
+import { sweepImages } from './core/shelf';
+import { mix } from './road-model/geometry';
+import { PictureRenderer, type PictureTone } from './rendering/picture-renderer';
 import {
 	copySegments,
 	copySelection,
@@ -62,9 +66,14 @@ import {
 
 export type HandleRef =
 	| { kind: 'curve'; segmentId: string }
-	| { kind: 'taper' | 'offset' | 'crossing' | 'width'; index: number };
+	| { kind: 'taper' | 'offset' | 'crossing' | 'width' | 'corner' | 'turn'; index: number };
 
-type SelectionSnapshot = { nodes: string[]; segments: string[]; crosswalk: string | null };
+type SelectionSnapshot = {
+	nodes: string[];
+	segments: string[];
+	crosswalk: string | null;
+	pictures: string[];
+};
 
 const EDITOR_CONTEXT_KEY = Symbol('editor');
 
@@ -73,6 +82,9 @@ const CAMERA_MOVED_KEY = 'citynista:camera-moved';
 const HEIGHT_CHANGED_KEY = 'citynista:height-changed';
 const DRAW_STYLE_KEY = 'citynista:draw-style';
 const GRID_KEY = 'citynista:grid';
+// How long to wait for the browser's own paste after the keys for it.
+const PASTE_MS = 100;
+const COPIED = 'Citynista';
 // A city with more streets than this opens a batch at a time.
 const LARGE = 800;
 
@@ -137,6 +149,7 @@ export class Editor {
 	offsetRenderer!: HandleRenderer;
 	crossingRenderer!: HandleRenderer;
 	widthRenderer!: HandleRenderer;
+	private pictures!: PictureRenderer;
 	currentOffsetHandle: OffsetHandle | null = null;
 	// The footprint before this selection's consecutive lane edits. A second
 	// drag can still return to the same center or align the opposite edge.
@@ -159,6 +172,8 @@ export class Editor {
 	continuationBrush = $state<Brush | null>(null);
 	activeBrush = $derived(this.continuationBrush ?? this.hotbar[this.activeSlot]);
 	drawStyle = $state<DrawStyle>(storedDrawStyle());
+	// Where a road was started, while the draw style changes.
+	private carriedStart: Pt | null = null;
 	private pendingDrawAnchor: string | null = null;
 	ghost: {
 		graph: Graph;
@@ -171,6 +186,18 @@ export class Editor {
 	canRedo = $state(false);
 	selectedNodes = new SvelteSet<string>();
 	selectedSegments = new SvelteSet<string>();
+	selectedPictures = new SvelteSet<string>();
+	private hoveredPicture: string | null = null;
+	private pictureRevision = $state(0);
+	pickedPictures = $derived.by(() => {
+		void this.pictureRevision;
+		return [...this.selectedPictures].flatMap((id) => {
+			const picture = this.graph.pictures.get(id);
+			return picture ? [{ ...picture }] : [];
+		});
+	});
+	// While setting a picture's size: the marked ends of something in it.
+	measuring = $state.raw<Pt[] | null>(null);
 	pendingPlacement: SegmentClipboard | null = null;
 	private graphRevision = $state(0);
 	laneWarning = $state('');
@@ -311,6 +338,12 @@ export class Editor {
 		this.offsetRenderer = new HandleRenderer(scene, screenSized, 'offset');
 		this.crossingRenderer = new HandleRenderer(scene, screenSized, 'crossing');
 		this.widthRenderer = new HandleRenderer(scene, screenSized, 'taper');
+		this.pictures = new PictureRenderer(
+			scene,
+			this.sceneManager.beforeFrame,
+			this.sceneManager.invalidate,
+			this.sceneManager.pixelAngle
+		);
 		let wpp = 0;
 		this.sceneManager.beforeFrame.add((now) => {
 			if (now === wpp) return;
@@ -321,6 +354,7 @@ export class Editor {
 		this.connectionRenderer = new ConnectionRenderer(scene, screenSized);
 
 		if (loadCurrent) this.loadSavedData();
+		void sweepImages((key) => this.cityStore.mentions(key));
 		this.presentState = this.savedState = JSON.stringify(this.graph.toJSON());
 		this.graph.onSaved = (serialized) => this.recordHistory(serialized);
 		this.sceneManager.onCameraPersist = () => this.saveCameraToCache();
@@ -407,7 +441,10 @@ export class Editor {
 		if (this.mode === mode) {
 			this.modeHandlers?.refresh?.();
 			this.handledInput();
-		} else this.mode = mode;
+		} else {
+			this.carriedStart = this.modeHandlers?.began?.() ?? null;
+			this.mode = mode;
+		}
 	}
 
 	cycleDrawStyle() {
@@ -574,19 +611,76 @@ export class Editor {
 			if (!(e.metaKey || e.ctrlKey)) return;
 			const key = e.key.toLowerCase();
 			if ((key !== 'c' && key !== 'v' && key !== 'x') || !fromPage(e)) return;
-			e.preventDefault();
-			if (key === 'c') {
-				this.clipboard = copySelection(this) ?? this.clipboard;
-			} else if (key === 'x') {
-				const copied = copySegments(this);
-				if (!copied) return;
-				this.clipboard = copied;
-				this.deleteSelected();
-			} else if (this.clipboard) {
-				paste(this, this.clipboard);
+			if (key === 'v') {
+				// The browser follows this with what it has to paste, below. Not every
+				// browser does when no field has the keyboard.
+				clearTimeout(this.pasting);
+				this.pastedEarly = false;
+				this.pasting = setTimeout(() => {
+					this.pasteCopied();
+					this.pastedEarly = true;
+				}, PASTE_MS);
+				return;
 			}
+			const copied =
+				key === 'x' && !this.selectedPictures.size ? copySegments(this) : copySelection(this);
+			if (!copied) return;
+			this.clipboard = copied;
+			void navigator.clipboard?.writeText(COPIED).catch(() => {});
+			if (key === 'x') this.deleteSelected();
 		};
 		window.addEventListener('keydown', this.boundClipboardKeyDown);
+		window.addEventListener('copy', this.handleCopy);
+		window.addEventListener('cut', this.handleCopy);
+		window.addEventListener('paste', this.handlePaste);
+		window.addEventListener('dragover', this.handleDragOver);
+		window.addEventListener('drop', this.handleDrop);
+	}
+
+	private pasting: ReturnType<typeof setTimeout> | undefined;
+	private pastedEarly = false;
+
+	private pasteCopied() {
+		if (this.clipboard) paste(this, this.clipboard);
+	}
+
+	// Leave a note on the computer's clipboard, or a picture copied before this
+	// would still be the last thing on it. Some browsers refuse one of the two
+	// ways to do that, here and on the key press.
+	private readonly handleCopy = (e: ClipboardEvent) => {
+		if (!this.clipboard || !pageHasKeyboard()) return;
+		e.clipboardData?.setData('text/plain', COPIED);
+		e.preventDefault();
+	};
+
+	private readonly handlePaste = (e: ClipboardEvent) => {
+		if (!pageHasKeyboard()) return;
+		clearTimeout(this.pasting);
+		const images = imagesIn(e.clipboardData);
+		if (images.length) void addPictures(this, images, this.pointed());
+		else if (!this.pastedEarly) this.pasteCopied();
+		this.pastedEarly = false;
+	};
+
+	private readonly handleDragOver = (e: DragEvent) => {
+		if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+	};
+
+	private readonly handleDrop = (e: DragEvent) => {
+		if (!e.dataTransfer?.types.includes('Files')) return;
+		e.preventDefault();
+		void addPictures(this, imagesIn(e.dataTransfer), this.pointed(e));
+	};
+
+	// The spot on the map under the pointer, or the middle of the view.
+	pointed(event?: MouseEvent): Pt {
+		const pointer = event ? { x: event.clientX, y: event.clientY } : this.drawPointer;
+		if (pointer) {
+			const { x, z } = this.sceneManager.screenToWorld(pointer.x, pointer.y);
+			return { x, y: z };
+		}
+		const { targetX: x, targetZ: y } = this.sceneManager.getCameraState();
+		return { x, y };
 	}
 
 	startPlacement(clipboard: SegmentClipboard) {
@@ -603,6 +697,7 @@ export class Editor {
 		this.cityCamera = this.readCameraCache(city.id) ?? city.camera;
 		this.cities = this.cityStore.list();
 		this.graph.fromJSON(city.graph);
+		this.refreshPictures();
 		this.rebuildRoads();
 	}
 
@@ -921,6 +1016,8 @@ export class Editor {
 
 	private setupMode(mode: Mode) {
 		if (!this.sceneManager) return;
+		const start = this.carriedStart;
+		this.carriedStart = null;
 
 		if (this.modeHandlers?.cleanup) {
 			this.modeHandlers.cleanup();
@@ -938,6 +1035,7 @@ export class Editor {
 		this.clearSelection();
 		this.setHoveredNode(null);
 		this.setHoveredSegment(null);
+		this.setHoveredPicture(null);
 		if (mode !== 'place') this.pendingPlacement = null;
 		if (mode !== 'draw' && mode !== 'circle') this.continuationBrush = null;
 		if (mode === 'draw' && this.activeBrush && this.drawStyle === 'circle')
@@ -966,6 +1064,7 @@ export class Editor {
 		} else {
 			this.modeHandlers = setupSelectMode(this);
 		}
+		if (start) this.modeHandlers?.begin?.(start);
 
 		if (this.modeHandlers?.onKeyDown) {
 			const handler = this.modeHandlers.onKeyDown;
@@ -1000,12 +1099,86 @@ export class Editor {
 	addSelection(nodes: string[], segments: string[]) {
 		if (!nodes.length && !segments.length) return;
 		this.dropCrosswalks();
+		this.dropPictures();
 		for (const id of nodes) this.selectedNodes.add(id);
 		for (const id of segments) this.selectedSegments.add(id);
 		if (this.selectedSegments.size > 1) this.offsetOrigin = null;
 		this.refreshRevealedNodes();
 		if (nodes.length) this.refreshTaperHandles();
 		if (segments.length) this.refreshSelectionVisuals();
+	}
+
+	// Pictures are picked on their own: roads and pictures are never both selected.
+	selectPictures(ids: string[]) {
+		if (this.selectedNodes.size || this.selectedSegments.size || this.selectedCrosswalk)
+			this.clearSelection();
+		this.stopMeasuring();
+		for (const id of ids) if (this.graph.pictures.has(id)) this.selectedPictures.add(id);
+		this.refreshPictures();
+	}
+
+	deselectPicture(id: string) {
+		this.stopMeasuring();
+		this.selectedPictures.delete(id);
+		this.refreshPictures();
+	}
+
+	private dropPictures() {
+		this.stopMeasuring();
+		if (!this.selectedPictures.size) return;
+		this.selectedPictures.clear();
+		this.refreshPictures();
+	}
+
+	startMeasuring() {
+		this.measure([]);
+		this.refreshPictures();
+	}
+
+	// `to` is where the second end would go.
+	measure(ends: Pt[], to?: Pt) {
+		this.measuring = ends;
+		const [a, b] = to ? [...ends, to] : ends;
+		this.pictures.measure(a && b ? [a, b] : ends);
+		this.readout =
+			a && b ? [{ kind: 'ruler', value: Math.hypot(b.x - a.x, b.y - a.y), ...mix(a, b, 0.5) }] : [];
+	}
+
+	stopMeasuring() {
+		if (!this.measuring) return;
+		this.measuring = null;
+		this.pictures.measure([]);
+		this.readout = [];
+		this.refreshPictures();
+	}
+
+	setHoveredPicture(id: string | null) {
+		if (this.hoveredPicture === id) return false;
+		this.hoveredPicture = id;
+		this.refreshPictures();
+		return true;
+	}
+
+	refreshPictures() {
+		this.pictureRevision++;
+		const tones = new SvelteMap<string, PictureTone>();
+		if (this.hoveredPicture)
+			tones.set(this.hoveredPicture, this.mode === 'bulldoze' ? 'danger' : 'hover');
+		for (const id of this.selectedPictures) tones.set(id, 'selected');
+		this.pictures.update(this.graph.pictures.values(), tones, this.heldPicture());
+		this.sceneManager.invalidate();
+	}
+
+	// The one selected picture, when it can be sized and turned by its corners.
+	heldPicture() {
+		const [id, more] = this.selectedPictures;
+		const picture = more || this.measuring ? undefined : this.graph.pictures.get(id);
+		return picture && !picture.locked ? picture : null;
+	}
+
+	savePictures() {
+		this.refreshPictures();
+		this.graph.save();
 	}
 
 	selectNode(nodeId: string) {
@@ -1058,6 +1231,7 @@ export class Editor {
 		this.blockedGrade = false;
 		this.laneWarning = '';
 		if (this.selectedCrosswalk) this.selectCrosswalk(null);
+		this.dropPictures();
 		this.highlightedLane = null;
 		this.highlightedEdge = null;
 		this.selectionRenderer.clear();
@@ -1168,6 +1342,7 @@ export class Editor {
 		this.offsetRenderer?.light(at('offset'), state);
 		this.crossingRenderer?.light(at('crossing'), state);
 		this.widthRenderer?.light(at('width'), state);
+		this.pictures?.light(at('corner'), state);
 	}
 
 	showRefused(ids: Iterable<string>) {
@@ -1199,6 +1374,7 @@ export class Editor {
 	restoreSelection(selection: SelectionSnapshot) {
 		this.addSelection(selection.nodes, selection.segments);
 		if (selection.crosswalk) this.selectCrosswalk(selection.crosswalk);
+		if (selection.pictures.length) this.selectPictures(selection.pictures);
 	}
 
 	refreshSelectionVisuals() {
@@ -1229,7 +1405,8 @@ export class Editor {
 		selection: SelectionSnapshot = {
 			nodes: [...this.selectedNodes],
 			segments: [...this.selectedSegments],
-			crosswalk: this.selectedCrosswalk
+			crosswalk: this.selectedCrosswalk,
+			pictures: [...this.selectedPictures]
 		}
 	) {
 		const blocked = watchGrades(this.graph);
@@ -1255,6 +1432,14 @@ export class Editor {
 	}
 
 	deleteSelected() {
+		if (this.selectedPictures.size) {
+			if (this.pickedPictures.every((p) => p.locked)) return;
+			for (const id of this.selectedPictures) this.graph.pictures.delete(id);
+			this.setHoveredPicture(null);
+			this.clearSelection();
+			this.savePictures();
+			return;
+		}
 		const refused = this.guardGrades();
 		// A mouth zebra, picked but not among the drawn crosswalks, stays.
 		const crosswalk = drawnCrosswalks(this.roadRenderer.derived).find(
@@ -1326,6 +1511,7 @@ export class Editor {
 		this.setHoveredSegment(null);
 		if (!keepDrawing) this.roadRenderer.clear();
 		this.graph.fromJSON(data);
+		this.refreshPictures();
 		this.dropStaleConnector();
 		this.unfolding = null;
 		if (!keepDrawing && this.graph.segments.size > LARGE) {
@@ -1351,6 +1537,7 @@ export class Editor {
 			window.removeEventListener('keydown', this.boundKeyDown);
 			window.removeEventListener('keyup', this.handleKeyUp);
 		}
+		this.unfolding = null;
 		window.removeEventListener('beforeunload', this.warnUnsaved);
 		if (this.boundMouseUp) window.removeEventListener('mouseup', this.boundMouseUp);
 		if (this.boundHistoryKeyDown) {
@@ -1358,6 +1545,12 @@ export class Editor {
 		}
 		if (this.boundClipboardKeyDown) {
 			window.removeEventListener('keydown', this.boundClipboardKeyDown);
+			clearTimeout(this.pasting);
+			window.removeEventListener('copy', this.handleCopy);
+			window.removeEventListener('cut', this.handleCopy);
+			window.removeEventListener('paste', this.handlePaste);
+			window.removeEventListener('dragover', this.handleDragOver);
+			window.removeEventListener('drop', this.handleDrop);
 		}
 		this.nodeRenderer?.dispose();
 		this.selectionRenderer?.dispose();
@@ -1366,6 +1559,7 @@ export class Editor {
 		this.offsetRenderer?.dispose();
 		this.crossingRenderer?.dispose();
 		this.connectionRenderer?.dispose();
+		this.pictures?.destroy();
 		this.roadRenderer?.destroy();
 		this.sceneManager?.dispose();
 	}

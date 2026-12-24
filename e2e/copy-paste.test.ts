@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { GraphData, JunctionData, JunctionLaneRef, Lane } from '../src/lib/core/types';
-import { openGraph, liveGraph, toScreen } from './app';
+import { ghostGraph, openGraph, liveGraph, toScreen } from './app';
 
 const SEGMENT_0_JUNCTION: JunctionData = {
 	removed: [
@@ -117,11 +117,11 @@ test.describe('segment copy/paste', () => {
 	test('pastes copied segments as new graph elements when selection is empty', async ({ page }) => {
 		await openGraph(page, GRAPH_DATA);
 		await selectSegment(page, -150, -90);
-		await page.keyboard.press('Meta+c');
+		await page.keyboard.press('ControlOrMeta+c');
 		await page.keyboard.press('Escape');
 		await expect(page.locator('aside')).not.toBeVisible();
 
-		await page.keyboard.press('Meta+v');
+		await page.keyboard.press('ControlOrMeta+v');
 		const drop = toScreen(150, 0);
 		await page.mouse.move(drop.x, drop.y);
 		await page.mouse.click(drop.x, drop.y);
@@ -160,17 +160,76 @@ test.describe('segment copy/paste', () => {
 		expect(graph.nodes.find((node) => node.id === 'node-0')?.junction).toEqual(SEGMENT_0_JUNCTION);
 	});
 
+	const copyRoad = async (page: Page) => {
+		await selectSegment(page, -150, -90);
+		await page.keyboard.press('ControlOrMeta+c');
+	};
+	const pasteRoad = async (page: Page) => {
+		await page.keyboard.press('ControlOrMeta+v');
+		const drop = toScreen(150, 0);
+		await expect
+			.poll(async () => {
+				await page.mouse.move(drop.x, drop.y);
+				return (await ghostGraph(page))?.segments.length ?? 0;
+			})
+			.toBeGreaterThan(0);
+		await page.mouse.click(drop.x, drop.y);
+		await expect
+			.poll(async () => (await liveGraph(page)).segments.length)
+			.toBe(GRAPH_DATA.segments.length + 1);
+		expect((await liveGraph(page)).pictures ?? []).toEqual([]);
+	};
+
+	test('a copied road is pasted, not the picture copied before it', async ({ page, context }) => {
+		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		await openGraph(page, GRAPH_DATA);
+		await page.evaluate(async () => {
+			const canvas = document.createElement('canvas');
+			const image = await new Promise<Blob>((done) => canvas.toBlob((blob) => done(blob!)));
+			await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
+			// Some browsers refuse this on a key press.
+			navigator.clipboard.writeText = () => Promise.reject(new Error('refused'));
+		});
+		await copyRoad(page);
+		await pasteRoad(page);
+	});
+
+	test('a road is pasted while some text is selected', async ({ page }) => {
+		await openGraph(page, GRAPH_DATA);
+		await copyRoad(page);
+		await page.getByText('m total').dblclick();
+		expect(await page.evaluate(() => String(getSelection()))).not.toBe('');
+		await pasteRoad(page);
+	});
+
+	test('a road is pasted once where the browser sends no paste, or a late one', async ({
+		page
+	}) => {
+		await openGraph(page, GRAPH_DATA);
+		await page.evaluate(() =>
+			window.addEventListener('paste', (e) => e.isTrusted && e.stopImmediatePropagation(), true)
+		);
+		await copyRoad(page);
+		await pasteRoad(page);
+		await page.evaluate(() =>
+			document.body.dispatchEvent(new ClipboardEvent('paste', { bubbles: true }))
+		);
+		await page.mouse.move(400, 500);
+		await page.mouse.click(400, 500);
+		expect((await liveGraph(page)).segments).toHaveLength(GRAPH_DATA.segments.length + 1);
+	});
+
 	test('cuts a selected segment and pastes it as a new graph element', async ({ page }) => {
 		await openGraph(page, GRAPH_DATA);
 		await selectSegment(page, -150, -90);
-		await page.keyboard.press('Meta+x');
+		await page.keyboard.press('ControlOrMeta+x');
 
 		await expect(page.locator('aside')).not.toBeVisible();
 		await expect
 			.poll(async () => (await liveGraph(page)).segments.map((segment) => segment.id))
 			.toEqual(['segment-1']);
 
-		await page.keyboard.press('Meta+v');
+		await page.keyboard.press('ControlOrMeta+v');
 		const drop = toScreen(150, 0);
 		await page.mouse.move(drop.x, drop.y);
 		await page.mouse.click(drop.x, drop.y);
@@ -188,12 +247,12 @@ test.describe('segment copy/paste', () => {
 		await openGraph(page, NODE_CONNECTION_GRAPH_DATA);
 
 		await selectNode(page, -220, -30);
-		await page.keyboard.press('Meta+c');
+		await page.keyboard.press('ControlOrMeta+c');
 		// A path junction cannot take street controls.
 		await selectNode(page, -60, -30);
-		await page.keyboard.press('Meta+v');
+		await page.keyboard.press('ControlOrMeta+v');
 		await selectNode(page, 100, -30);
-		await page.keyboard.press('Meta+v');
+		await page.keyboard.press('ControlOrMeta+v');
 
 		await expect
 			.poll(async () => {

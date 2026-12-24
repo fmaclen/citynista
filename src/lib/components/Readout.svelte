@@ -9,6 +9,7 @@
 
 	function text(m: Measure) {
 		if (m.kind === 'offset') return `${Number(m.value.toFixed(3))} m`;
+		if (m.kind === 'ruler') return `${m.value.toFixed(2)} m`;
 		if (m.kind === 'angle') return `${m.value}°`;
 		const length = `${m.value.toFixed(1)} m`;
 		if (m.kind === 'radius') return length + ' radius';
@@ -19,7 +20,11 @@
 	const measurements = $derived(
 		editor.readout.map((m) => {
 			const at = editor.sceneManager.worldToScreen(m.x, m.y, m.height);
-			return { x: at.x, y: at.y - (m.kind === 'offset' ? 36 : 0), label: text(m) };
+			return {
+				x: at.x,
+				y: at.y - (m.kind === 'offset' || m.kind === 'ruler' ? 36 : 0),
+				label: text(m)
+			};
 		})
 	);
 

@@ -5,7 +5,7 @@ import { roadAt, roadLine } from './road-line';
 import { STEPS } from '../geometry/alignment';
 
 export interface Measure {
-	kind: 'length' | 'angle' | 'radius' | 'offset';
+	kind: 'length' | 'angle' | 'radius' | 'offset' | 'ruler';
 	value: number;
 	height?: number;
 	grade?: number;

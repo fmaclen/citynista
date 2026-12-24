@@ -5,6 +5,7 @@
 	import FpsCounter from '$lib/components/FpsCounter.svelte';
 	import LaneEditor from '$lib/components/LaneEditor.svelte';
 	import ControlBadges from '$lib/components/ControlBadges.svelte';
+	import PicturePanel from '$lib/components/PicturePanel.svelte';
 	import Readout from '$lib/components/Readout.svelte';
 	import { untrack } from 'svelte';
 	import { takeWork } from '$lib/road-model/work';
@@ -72,7 +73,7 @@
 					// marked, the selected roads' bands, the Crosswalk tool's preview,
 					// the roads a held move shows refused, the connector's movements
 					// lit, the key hints listed, the numbers on the map, the lanes a
-					// road being drawn would join.
+					// road being drawn would join, the pictures selected.
 					w.__editorLook = () => ({
 						lane: editor.highlightedLane,
 						nodes: editor.nodeRenderer.shown,
@@ -87,7 +88,8 @@
 						movements: editor.connectionRenderer.lit,
 						hints: editor.hints,
 						readout: editor.readout,
-						joined: editor.selectionRenderer.joinedShown
+						joined: editor.selectionRenderer.joinedShown,
+						pictures: [...editor.selectedPictures]
 					});
 				}
 
@@ -116,6 +118,7 @@
 	<FpsCounter />
 	<CityBar />
 	<LaneEditor />
+	<PicturePanel />
 	<ControlBadges />
 	<Readout />
 	<div bind:this={containerElement} class="h-full w-full"></div>

@@ -86,6 +86,7 @@ export interface EditorLook {
 	hints: Hint[];
 	readout: Measure[];
 	joined: { id: string; lanes: string[] }[];
+	pictures: string[];
 }
 export const editorLook = (page: Page) =>
 	page.evaluate(() => (window as unknown as { __editorLook: () => EditorLook }).__editorLook());

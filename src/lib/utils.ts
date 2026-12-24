@@ -19,6 +19,11 @@ export function fromPage(event: Event) {
 	return !(target instanceof HTMLElement) || target.tagName === 'BODY';
 }
 
+// The same for copying and pasting, which are sent to whatever text is selected
+// instead of to what has the keyboard.
+export const pageHasKeyboard = () =>
+	!document.activeElement || document.activeElement === document.body;
+
 // A click handler that hands focus back to the page after acting, so
 // shortcuts keep working right after a button is clicked.
 export function press(action: () => void) {
